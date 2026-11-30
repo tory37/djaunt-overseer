@@ -144,7 +144,8 @@ export function whereAreWePrompt(replyPath: string, extraInstructions?: string):
   const extraSentence = extraText === "" ? "" : `Extra instructions: ${extraText} `;
   return singleLine(
     `Where are we? Write your answer only to ${replyPath}, and overwrite that file if it exists. ` +
-      "Do not run any other tool and do not change any code. " +
+      "Before writing it, check for any Slack updates, Jira updates, or PR reviews, etc, where relevant. " +
+      "Only read; do not change any code or post anything. " +
       `Keep it under ${MAX_REPLY_WORDS} words of markdown with these headings: ` +
       "Goal (one line); Done (finished work, with PR, ticket, and branch); " +
       "State (where it stands now: uncommitted work, failing tests); Next (the next concrete step); " +

@@ -89,6 +89,12 @@ describe("whereAreWePrompt", () => {
     expect(prompt).not.toContain("Extra instructions");
   });
 
+  it("asks for a read-only check of Slack, Jira, and PR reviews before the report", () => {
+    const prompt = whereAreWePrompt(REPLY_PATH);
+    expect(prompt).toContain("check for any Slack updates, Jira updates, or PR reviews");
+    expect(prompt).toContain("Only read; do not change any code or post anything.");
+  });
+
   it("puts extra instructions on the same line, before the sentinel sentence", () => {
     const prompt = whereAreWePrompt(REPLY_PATH, "mention the ticket\nand the PR");
     expect(prompt).not.toMatch(/[\r\n]/);
