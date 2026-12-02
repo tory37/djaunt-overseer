@@ -20,6 +20,7 @@ export function registerOfficeCommands(office: OfficeBridge): vscode.Disposable[
         void vscode.window.showInformationMessage("Update Office Simulation to use this button.")))),
     vscode.commands.registerCommand("overseer.office.playShow", (kind?: unknown) => office.runOfficeCommand("officeSim.playShow", kind)),
     vscode.commands.registerCommand("overseer.office.chatterStyle", (style?: unknown) => office.runOfficeCommand("officeSim.chatter", style)),
+    vscode.commands.registerCommand("overseer.office.changeWeather", () => office.runOfficeCommand("officeSim.changeWeather")),
     vscode.commands.registerCommand("overseer.office.switchScene", () => office.runOfficeCommand("officeSim.switchScene")),
     vscode.commands.registerCommand("overseer.office.customizeYou", () => office.runOfficeCommand("officeSim.customizeYou")),
     vscode.commands.registerCommand("overseer.customizePixelGuy", forSession((sessionId) => office.customize(sessionId))),

@@ -149,6 +149,12 @@
         "icon": "$(layout)"
       },
       {
+        "command": "overseer.office.changeWeather",
+        "title": "Change Weather…",
+        "category": "Overseer",
+        "icon": "$(cloud)"
+      },
+      {
         "command": "overseer.office.triggerEvent",
         "title": "Trigger Office Event…",
         "category": "Overseer",
@@ -758,24 +764,29 @@
           "group": "navigation@4"
         },
         {
-          "command": "overseer.office.switchScene",
+          "command": "overseer.office.changeWeather",
           "when": "view == overseer.office",
           "group": "navigation@5"
         },
         {
-          "command": "overseer.office.chatterStyle",
+          "command": "overseer.office.switchScene",
           "when": "view == overseer.office",
           "group": "navigation@6"
         },
         {
-          "command": "overseer.office.customizeYou",
+          "command": "overseer.office.chatterStyle",
           "when": "view == overseer.office",
           "group": "navigation@7"
         },
         {
-          "command": "overseer.office.openSettings",
+          "command": "overseer.office.customizeYou",
           "when": "view == overseer.office",
           "group": "navigation@8"
+        },
+        {
+          "command": "overseer.office.openSettings",
+          "when": "view == overseer.office",
+          "group": "navigation@9"
         }
       ],
       "view/item/context": [
