@@ -35,6 +35,10 @@ export interface OfficeSimulationApi {
   // Starts an invasion now, opening the Office first if it isn't showing: an invasion id, or "random". Nothing happens
   // while one is already on.
   startInvasion(kind?: OfficeInvasionKind | "random"): void;
+  // Starts a superhero event now, opening the Office first if it isn't showing: an event id, or "random". Villains
+  // break in, and a team of DC heroes flies in to beat them and save the office. Nothing happens while an invasion is
+  // on.
+  startHeroEvent(kind?: OfficeHeroEventKind | "random"): void;
   // Starts a group gathering now, opening the Office first if it isn't showing: a gathering id, or "random". The desks
   // in the middle get pushed aside and everyone who isn't busy comes. Nothing happens while one, a show, or an
   // invasion is on, or with too few free to come.
@@ -84,6 +88,10 @@ export interface OfficeSimulationApi {
   // An invasion started, or ended (everyone back on his feet and the mess swept up).
   readonly onDidStartInvasion: vscode.Event<OfficeInvasionKind>;
   readonly onDidEndInvasion: vscode.Event<OfficeInvasionKind>;
+  // A superhero event started, or ended (the heroes gone and the mess swept up). It fires these, not the invasion
+  // ones.
+  readonly onDidStartHeroEvent: vscode.Event<OfficeHeroEventKind>;
+  readonly onDidEndHeroEvent: vscode.Event<OfficeHeroEventKind>;
   // A group gathering started, or ended (the desks back in place).
   readonly onDidStartGathering: vscode.Event<OfficeGatheringKind>;
   readonly onDidEndGathering: vscode.Event<OfficeGatheringKind>;
@@ -120,6 +128,7 @@ export type OfficeMainGuyStatus = "auto" | "busy" | "idle";
 export type OfficeEventKind = "error" | "hack" | "defense";
 export type OfficeShowKind = "guitarist" | "band" | "lunch" | "snacks" | "comedian" | "magician" | "dj";
 export type OfficeInvasionKind = "aliens" | "zombies" | "raiders" | "vampires" | "robots" | "ghosts" | "werewolves" | "slimes" | "mummies" | "demons";
+export type OfficeHeroEventKind = "batSignal" | "justiceLeague" | "teenTitans" | "lanternCorps" | "speedForce";
 export type OfficeGatheringKind =
   | "yoga" | "fireSafety" | "cardDuel" | "danceCircle" | "birthday" | "allHands" | "trivia" | "karaoke" | "campfire" | "teamBuilding";
 export type OfficeVisitorKind =
