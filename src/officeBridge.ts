@@ -152,6 +152,33 @@ export class OfficeBridge implements vscode.WebviewViewProvider, vscode.Disposab
     }
   }
 
+  // A DC hero costume for the session's guy, or None to take it off. A guy without a custom look gets his seed's look
+  // with the hero on, saved as his look (re-roll and reset clear it).
+  async pickHero(sessionId: string): Promise<void> {
+    await this.connect();
+    const office = this.office;
+    if (office === undefined) {
+      await offerInstall();
+      return;
+    }
+    if (typeof office.heroes !== "function") {
+      void vscode.window.showInformationMessage("Update Office Simulation to pick a DC hero.");
+      return;
+    }
+    const saved = this.deps.registry.avatarLook(sessionId) as OfficeLook | undefined;
+    const base = saved ?? office.lookFromSeed(this.deps.registry.avatarSeed(sessionId));
+    const current = saved?.hero ?? "none";
+    const picked = await vscode.window.showQuickPick(
+      [{ label: "None", id: "none" }, ...office.heroes()].map((hero) => ({ label: hero.id === current ? `$(check) ${hero.label}` : hero.label, id: hero.id })),
+      { placeHolder: "DC hero for this session's pixel guy" },
+    );
+    if (picked === undefined) {
+      return;
+    }
+    const { hero: _hero, ...rest } = base;
+    await this.deps.registry.setAvatarLook(sessionId, picked.id === "none" ? rest : { ...rest, hero: picked.id });
+  }
+
   dispose(): void {
     this.listeners.forEach((listener) => listener.dispose());
     this.officeListeners.forEach((listener) => listener.dispose());

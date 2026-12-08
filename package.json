@@ -197,6 +197,18 @@
         "icon": "$(comment-discussion)"
       },
       {
+        "command": "overseer.office.allDCOn",
+        "title": "Office All DC: Everyone Suits Up as a DC Hero",
+        "category": "Overseer",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "overseer.office.allDCOff",
+        "title": "Office All DC Is On: Back to Street Clothes",
+        "category": "Overseer",
+        "icon": "$(person)"
+      },
+      {
         "command": "overseer.office.customizeYou",
         "title": "Customize Your Guy…",
         "category": "Overseer",
@@ -215,6 +227,11 @@
       {
         "command": "overseer.pickPixelGuyRace",
         "title": "Pick Race…",
+        "category": "Overseer"
+      },
+      {
+        "command": "overseer.pickPixelGuyHero",
+        "title": "Pick DC Hero…",
         "category": "Overseer"
       },
       {
@@ -768,14 +785,24 @@
           "group": "navigation@6"
         },
         {
+          "command": "overseer.office.allDCOn",
+          "when": "view == overseer.office && !config.officeSim.allDC",
+          "group": "navigation@7"
+        },
+        {
+          "command": "overseer.office.allDCOff",
+          "when": "view == overseer.office && config.officeSim.allDC",
+          "group": "navigation@7"
+        },
+        {
           "command": "overseer.office.customizeYou",
           "when": "view == overseer.office",
-          "group": "navigation@7"
+          "group": "navigation@8"
         },
         {
           "command": "overseer.office.openSettings",
           "when": "view == overseer.office",
-          "group": "navigation@8"
+          "group": "navigation@9"
         }
       ],
       "view/item/context": [
@@ -1174,12 +1201,24 @@
           "when": "false"
         },
         {
+          "command": "overseer.pickPixelGuyHero",
+          "when": "false"
+        },
+        {
           "command": "overseer.resetPixelGuy",
           "when": "false"
         },
         {
           "command": "overseer.jira.refresh",
           "when": "false"
+        },
+        {
+          "command": "overseer.office.allDCOn",
+          "when": "!config.officeSim.allDC"
+        },
+        {
+          "command": "overseer.office.allDCOff",
+          "when": "config.officeSim.allDC"
         },
         {
           "command": "overseer.office.quietOn",
@@ -1243,8 +1282,12 @@
           "group": "1_look@2"
         },
         {
-          "command": "overseer.resetPixelGuy",
+          "command": "overseer.pickPixelGuyHero",
           "group": "1_look@3"
+        },
+        {
+          "command": "overseer.resetPixelGuy",
+          "group": "1_look@4"
         }
       ]
     },

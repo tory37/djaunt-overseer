@@ -8,6 +8,8 @@ import { SessionIconState } from "./sessionIcons";
 const PORTRAITS_SETTING = "overseer.office.portraits";
 // The Office's setting: with races off, everyone's human.
 const RACES_SETTING = "officeSim.races";
+// The Office's All DC mode: every guy wears a DC hero.
+const ALL_DC_SETTING = "officeSim.allDC";
 
 // Where the portraits come from: the Office's API while it's hooked in.
 export interface PortraitSource {
@@ -32,15 +34,24 @@ export class PortraitIcons implements vscode.Disposable {
   readonly onDidChange = this.changeEmitter.event;
 
   private readonly officeListener: vscode.Disposable;
+  // The Office's own word that seeds' looks changed (All DC dealt a hero), on an Office new enough to say so.
+  private looksListener: vscode.Disposable | undefined;
 
   constructor(private readonly extension: vscode.Extension<unknown>, private readonly office: PortraitSource) {
+    const listenForLooks = () => {
+      this.looksListener?.dispose();
+      const api = office.api;
+      this.looksListener = typeof api?.onDidChangeLooks === "function" ? api.onDidChangeLooks(() => this.redraw()) : undefined;
+    };
+    listenForLooks();
     this.officeListener = office.onDidChangeConnection(() => {
-      this.icons.clear();
-      this.changeEmitter.fire();
+      listenForLooks();
+      this.redraw();
     });
     this.configListener = vscode.workspace.onDidChangeConfiguration((change) => {
       if (change.affectsConfiguration("workbench.colorCustomizations") || change.affectsConfiguration("workbench.colorTheme") ||
-        change.affectsConfiguration(PORTRAITS_SETTING) || change.affectsConfiguration(RACES_SETTING)) {
+        change.affectsConfiguration(PORTRAITS_SETTING) || change.affectsConfiguration(RACES_SETTING) ||
+        change.affectsConfiguration(ALL_DC_SETTING)) {
         this.icons.clear();
         this.changeEmitter.fire();
       }
@@ -74,7 +85,13 @@ export class PortraitIcons implements vscode.Disposable {
     return icon;
   }
 
+  private redraw(): void {
+    this.icons.clear();
+    this.changeEmitter.fire();
+  }
+
   dispose(): void {
+    this.looksListener?.dispose();
     this.configListener.dispose();
     this.themeListener.dispose();
     this.officeListener.dispose();

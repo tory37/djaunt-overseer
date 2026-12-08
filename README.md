@@ -197,7 +197,7 @@ Type "Overseer" in the command palette (Cmd+Shift+P) for every setting:
 - While his session is busy he types at his desk; idle, he wanders, chats, and grabs a coffee; suspended, he sleeps at his desk (`overseer.office.sleepers`). A session that leaves the sidebar walks out the door. Click a guy to open his session. The guy of the session the Session sidebar shows wears a little gold crown.
 - His portrait is the session's row icon in Sessions and Terminals, with the state as a badge in the corner (`overseer.office.portraits`). The row's **Pixel Guy** menu customizes him in the character maker, picks his race, re-rolls him, or resets him.
 - Overseer's scene events and Core's tint play in the Office too, in step with the other views.
-- The room's own settings (scene, critters, fliers, day and night, visitors, shows, chatter, races, and your guy) are the Office's, under `officeSim.*`. The first time Office Simulation is there, Overseer copies over any `overseer.office.*` values you set.
+- The room's own settings (scene, critters, fliers, day and night, visitors, shows, chatter, races, All DC mode, and your guy) are the Office's, under `officeSim.*`. The shield in the Office view's title bar turns All DC on: every guy suits up as a different DC hero. **Pixel Guy → Pick DC Hero…** on a session's row puts one hero on that session's guy. The first time Office Simulation is there, Overseer copies over any `overseer.office.*` values you set.
 
 ### Core and Djaunt views
 Decorative only. They read nothing and do nothing.

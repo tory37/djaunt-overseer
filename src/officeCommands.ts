@@ -15,7 +15,7 @@ export function registerOfficeCommands(office: OfficeBridge): vscode.Disposable[
     // An Office from before Trigger Event only has Play Show.
     vscode.commands.registerCommand("overseer.office.triggerEvent", (id?: unknown) =>
       office.runOfficeCommand("officeSim.triggerEvent", id).catch(() => office.runOfficeCommand("officeSim.playShow"))),
-    ...(["stop", "quietOn", "quietOff", "toggleNight", "openSettings"] as const).map((name) =>
+    ...(["stop", "quietOn", "quietOff", "toggleNight", "openSettings", "allDCOn", "allDCOff"] as const).map((name) =>
       vscode.commands.registerCommand(`overseer.office.${name}`, () => office.runOfficeCommand(`officeSim.${name}`).catch(() =>
         void vscode.window.showInformationMessage("Update Office Simulation to use this button.")))),
     vscode.commands.registerCommand("overseer.office.playShow", (kind?: unknown) => office.runOfficeCommand("officeSim.playShow", kind)),
@@ -25,6 +25,7 @@ export function registerOfficeCommands(office: OfficeBridge): vscode.Disposable[
     vscode.commands.registerCommand("overseer.customizePixelGuy", forSession((sessionId) => office.customize(sessionId))),
     vscode.commands.registerCommand("overseer.rerollPixelGuy", forSession((sessionId) => office.reroll(sessionId))),
     vscode.commands.registerCommand("overseer.pickPixelGuyRace", forSession((sessionId) => office.pickRace(sessionId))),
+    vscode.commands.registerCommand("overseer.pickPixelGuyHero", forSession((sessionId) => office.pickHero(sessionId))),
     vscode.commands.registerCommand("overseer.resetPixelGuy", forSession((sessionId) => office.reset(sessionId))),
   ];
 }

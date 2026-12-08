@@ -54,6 +54,12 @@ export interface OfficeSimulationApi {
   seedWithRace(seed: string, race: string): string;
   // The race a seed gives.
   raceOfSeed(seed: string): string;
+  // The DC hero skins, for a picker. Put one on a look with its hero field.
+  heroes(): readonly { id: string; label: string }[];
+  // Whether All DC mode is on (officeSim.allDC): every guy wears a DC hero, a different one while they go round.
+  allDC(): boolean;
+  // The hero a seed wears in All DC mode (lookFromSeed has it on), or undefined while the mode is off.
+  heroOfSeed(seed: string): string | undefined;
   // Opens the character maker over the Office on a look, showing the Office first if it's hidden, and resolves to the
   // look the person saved, or undefined when they cancel. Save it yourself and send it back in setAgents. A new call
   // cancels one still open.
@@ -89,6 +95,8 @@ export interface OfficeSimulationApi {
   readonly onDidFinishEvent: vscode.Event<OfficeEventKind>;
   // Your guy's look changed (the character maker or the officeSim.yourLook setting).
   readonly onDidChangeYourLook: vscode.Event<OfficeLook>;
+  // The looks seeds give changed (All DC mode went on or off, or a guy was dealt his hero): redraw portraits.
+  readonly onDidChangeLooks: vscode.Event<void>;
   // An Office view started (yours or the Office's own). A good time to send anything that isn't in setAgents.
   readonly onDidOpenView: vscode.Event<void>;
 }
@@ -138,4 +146,6 @@ export interface OfficeLook {
   // The race's three mark colors (horns, scales, wings).
   marks?: [string, string, string];
   tie?: string;
+  // A DC hero id from heroes(), worn over the rest of the look. Missing means no costume.
+  hero?: string;
 }
