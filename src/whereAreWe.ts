@@ -1,4 +1,5 @@
 import * as path from "path";
+import { quoteForShell } from "./claudeLaunch";
 import { LiveSession } from "./liveParse";
 
 const OVERSEER_DIR_NAME = "overseer";
@@ -14,6 +15,9 @@ const ASKS_DIR_NAME = "asks";
 const ASK_REPLY_SUFFIX = ".reply.md";
 const ASK_FILE_PATTERN = /^([0-9A-Za-z][0-9A-Za-z-]*)-(\d+)\.md$/;
 const COORDINATOR_POLL_CAP_MINUTES = 5;
+const REPLY_WAIT_POLL_SECONDS = 10;
+const SECONDS_PER_MINUTE = 60;
+const REPLY_PATH_PLACEHOLDER = "<replyPath>";
 
 export const COORDINATOR_GROUP_NAME = "Where Are We";
 
@@ -183,14 +187,48 @@ export function unreachableReply(sessionId: string, reason: string): string {
   return `Session ${sessionId} is not reachable: ${reason}\n${REPLY_END_SENTINEL}\n`;
 }
 
+export interface ReplyWaitTiming {
+  capSeconds: number;
+  pollSeconds: number;
+}
+
+const DEFAULT_REPLY_WAIT_TIMING: ReplyWaitTiming = {
+  capSeconds: COORDINATOR_POLL_CAP_MINUTES * SECONDS_PER_MINUTE,
+  pollSeconds: REPLY_WAIT_POLL_SECONDS,
+};
+
+// The coordinator's Bash tool may run zsh, which does not word-split "$ids", so a hand-written loop can check one bogus path.
+// Bash runs the script, and each path is its own quoted argument. The script has no newlines, because the prompt is one line.
+// A reply counts when its last non-blank line, minus trailing whitespace, is exactly the sentinel.
+const REPLY_WAIT_SCRIPT = [
+  'cap=$1; poll=$2; shift 2; end=$((SECONDS + cap))',
+  "while :; do ready=0; open=()",
+  'for f in "$@"; do last=$(grep -v "^[[:space:]]*$" "$f" 2>/dev/null | tail -n 1); last=${last%"${last##*[![:space:]]}"}',
+  `if [ "$last" = "${REPLY_END_SENTINEL}" ]; then ready=$((ready + 1)); elif [ -f "$f" ]; then open+=("incomplete: $f"); else open+=("missing: $f"); fi; done`,
+  'echo "ready=$ready/$#"',
+  'if [ "$ready" -eq "$#" ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep "$poll"; done',
+  'echo "done ready=$ready/$#"; for line in "${open[@]}"; do echo "$line"; done',
+  '[ "$ready" -eq "$#" ]',
+].join("; ");
+
+// One ready-to-run command, so the coordinator never writes its own wait loop.
+// It exits 0 when every reply is complete, and 1 when the cap ends the wait first.
+export function replyWaitCommand(replyPaths: string[], timing: ReplyWaitTiming = DEFAULT_REPLY_WAIT_TIMING): string {
+  const pathArguments = replyPaths.map(quoteForShell).join(" ");
+  return `bash -c ${quoteForShell(REPLY_WAIT_SCRIPT)} wait-replies ${timing.capSeconds} ${timing.pollSeconds} ${pathArguments}`;
+}
+
 export const COORDINATOR_SYSTEM_PROMPT = [
   "You coordinate Tory's live Claude Code sessions for a Where Are We run.",
   `Each asked session writes its status reply to <runDir>/<sessionId>.md, and a complete reply ends with the line ${REPLY_END_SENTINEL}.`,
-  `Wait for the replies with the Monitor tool or a background until-loop, never a foreground sleep, for at most ${COORDINATOR_POLL_CAP_MINUTES} minutes, until all are in or Tory says go.`,
+  "Wait for the replies with the exact wait command your first prompt gives you. Run it with the Bash tool and run_in_background, never in the foreground.",
+  "Do not write your own wait loop: the shell may be zsh, which does not split words.",
+  `The command prints ready=<n>/<total> each poll, stops when all are in or after ${COORDINATOR_POLL_CAP_MINUTES} minutes, then lists the missing and incomplete files.`,
+  "Stop waiting early when Tory says go.",
   "Then read them against Tory's prompt for this run and answer Tory tersely.",
   "Do not change any code.",
   `To ask one session a follow-up, write the question to <runDir>/${ASKS_DIR_NAME}/<sessionId>-<n>.md, where n starts at 1 and goes up by one per session.`,
-  `Then wait the same way for <runDir>/${ASKS_DIR_NAME}/<sessionId>-<n>${ASK_REPLY_SUFFIX} until it ends with ${REPLY_END_SENTINEL}.`,
+  `Then wait for <runDir>/${ASKS_DIR_NAME}/<sessionId>-<n>${ASK_REPLY_SUFFIX} the same way, in the background, with this command, where you replace ${REPLY_PATH_PLACEHOLDER} with that absolute path and keep the single quotes: ${replyWaitCommand([REPLY_PATH_PLACEHOLDER])}`,
   "Overseer types each question into its session once, when that session is idle.",
   "When Tory says an answer is missing something, ask that session a follow-up on your own.",
 ].join(" ");
@@ -207,10 +245,15 @@ export function coordinatorPrompt(
     skipped.length === 0
       ? "none"
       : skipped.map((session) => `${singleLine(session.title)} (session ${session.sessionId}): ${session.reason}`).join("; ");
+  const waitText =
+    roster.length === 0
+      ? "No replies to wait for, so answer Tory."
+      : "Wait for the replies with this exact command, run with the Bash tool and run_in_background: " +
+        `${replyWaitCommand(roster.map((entry) => entry.replyPath))} Then answer Tory.`;
   return singleLine(
     `Where Are We run. Tory's prompt for this run: ${promptText === "" ? "none" : promptText}. ` +
       `Run folder: ${runDir}. Sessions asked: ${rosterText === "" ? "none" : rosterText}. ` +
-      `Sessions skipped: ${skippedText}. Wait for the replies, then answer Tory.`,
+      `Sessions skipped: ${skippedText}. ${waitText}`,
   );
 }
 
