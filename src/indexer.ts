@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as readline from "readline";
+import { CLOSE_OUT_COMMAND_TAG, CloseOut, closeOutTarget } from "./closeOut";
 import { createGitRootResolver, GitRootResolver } from "./gitRoots";
 import { commitHashesIn } from "./gitStatus";
 import { encodeProjectDir, isTemporaryPath } from "./paths";
@@ -21,6 +22,7 @@ export interface SessionMeta {
   homeRepo: string | undefined;
   otherReposTouched: string[];
   commitHashes: string[];
+  closeOuts: CloseOut[];
   lastActivityMs: number;
   sizeBytes: number;
 }
@@ -52,6 +54,7 @@ const TRANSCRIPT_EXTENSION = ".jsonl";
 const FILE_EDIT_TOOL_PATTERN = /"name":"(?:Write|Edit|MultiEdit|NotebookEdit)"/;
 const FILE_EDIT_TOOL_NAMES = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const RECAP_SETTINGS_HINT_PATTERN = /\s*\(disable recaps in \/config\)\s*$/;
+const COMMAND_ARGS_PATTERN = /<command-args>([\s\S]*?)<\/command-args>/;
 
 export function displayTitle(meta: SessionMeta): string {
   return meta.customTitle ?? meta.agentName ?? meta.aiTitle ?? meta.firstPrompt ?? meta.sessionId;
@@ -131,6 +134,7 @@ export async function scanTranscript(
   let promptAtRecap: string | undefined;
   const touchedDirectories = new Set<string>();
   const commitHashes = new Set<string>();
+  const closeOuts: CloseOut[] = [];
 
   const lineReader = readline.createInterface({
     input: fs.createReadStream(transcriptFile, { encoding: "utf8" }),
@@ -155,6 +159,12 @@ export async function scanTranscript(
     if (line.includes("tool_result")) {
       for (const commitHash of commitHashesIn(line)) {
         commitHashes.add(commitHash);
+      }
+    }
+    if (line.includes(CLOSE_OUT_COMMAND_TAG)) {
+      const closeOut = readCloseOut(line, sessionId);
+      if (closeOut !== undefined) {
+        closeOuts.push(closeOut);
       }
     }
 
@@ -205,6 +215,7 @@ export async function scanTranscript(
     homeRepo,
     otherReposTouched,
     commitHashes: [...commitHashes],
+    closeOuts,
     lastActivityMs: stats.mtimeMs,
     sizeBytes: stats.size,
   };
@@ -212,6 +223,7 @@ export async function scanTranscript(
 
 interface TranscriptRecord {
   type?: string;
+  uuid?: string;
   subtype?: string;
   content?: unknown;
   timestamp?: string;
@@ -290,6 +302,19 @@ function readFirstPrompt(line: string): string | undefined {
   }
   const promptText = extractPromptText(record.message?.content);
   return promptText === undefined ? undefined : cleanPrompt(promptText);
+}
+
+function readCloseOut(line: string, sessionId: string): CloseOut | undefined {
+  const record = parseRecord(line);
+  if (!record || record.type !== "user" || record.isMeta || record.isSidechain || typeof record.uuid !== "string") {
+    return undefined;
+  }
+  const promptText = extractPromptText(record.message?.content);
+  if (promptText === undefined || !promptText.includes(CLOSE_OUT_COMMAND_TAG)) {
+    return undefined;
+  }
+  const targetSessionId = closeOutTarget(COMMAND_ARGS_PATTERN.exec(promptText)?.[1], sessionId);
+  return targetSessionId === undefined ? undefined : { id: record.uuid, targetSessionId };
 }
 
 function extractPromptText(content: unknown): string | undefined {

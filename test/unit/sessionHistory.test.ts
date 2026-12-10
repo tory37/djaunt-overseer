@@ -19,6 +19,7 @@ function sessionMeta(sessionId: string, overrides: Partial<SessionMeta>): Sessio
     homeRepo: "/src/web",
     otherReposTouched: [],
     commitHashes: [],
+    closeOuts: [],
     lastActivityMs: 0,
     sizeBytes: 0,
     ...overrides,
