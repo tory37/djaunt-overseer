@@ -71,6 +71,12 @@ export interface JiraSectionView {
   searchUrl?: string;
 }
 
+export interface TicketStartFields {
+  key: string;
+  summary?: string;
+  url?: string;
+}
+
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
@@ -87,6 +93,7 @@ const DETAIL_ICONS: Record<string, string> = {
   fixVersions: "milestone",
 };
 const LEADING_DETAIL_FIELDS = [ASSIGNEE_FIELD, "priority", "sprint", "fixVersions"];
+const ENDS_WITH_PUNCTUATION = /[.!?]$/;
 
 export function queryIdentity(query: JiraQuery): string {
   return JSON.stringify([query.name, query.jql, query.fields]);
@@ -306,4 +313,40 @@ function placeField(row: JiraRowView, issue: JiraIssueRow, field: string, nowMs:
     detail.filterChips = filterChips;
   }
   row.details.push(detail);
+}
+
+export function ticketStartFields(issue: JiraIssueRow): TicketStartFields {
+  const summary = cellText(issue, "summary");
+  const fields: TicketStartFields = { key: issue.key };
+  if (summary !== "") {
+    fields.summary = summary;
+  }
+  if (issue.url !== undefined) {
+    fields.url = issue.url;
+  }
+  return fields;
+}
+
+export function ticketSessionName(key: string, summary: string | undefined): string {
+  const oneLineSummary = collapseWhitespace(summary ?? "");
+  return oneLineSummary === "" ? key : `${key} ${oneLineSummary}`;
+}
+
+export function ticketStartPrompt(key: string, summary: string | undefined, url: string | undefined): string {
+  const oneLineSummary = collapseWhitespace(summary ?? "");
+  let ticket = key;
+  if (oneLineSummary !== "") {
+    ticket = `${key}: ${oneLineSummary}`;
+  }
+  const sentenceEnd = ENDS_WITH_PUNCTUATION.test(ticket) ? "" : ".";
+  const parts = [`Let's start work on ${ticket}${sentenceEnd}`];
+  if (url !== undefined) {
+    parts.push(`${url}.`);
+  }
+  parts.push("Read the ticket first.");
+  return parts.join(" ");
+}
+
+function collapseWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }

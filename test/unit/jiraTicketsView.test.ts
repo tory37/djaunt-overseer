@@ -11,6 +11,9 @@ import {
   relativeAge,
   rowView,
   sectionView,
+  ticketSessionName,
+  ticketStartFields,
+  ticketStartPrompt,
 } from "../../src/jiraTicketsView";
 
 const MINUTE_MS = 60_000;
@@ -389,5 +392,71 @@ describe("sectionView", () => {
     const section = sectionView(capped, 0, NOW_MS);
     expect(section.countText).toBe("1+");
     expect(section.isLoading).toBe(true);
+  });
+});
+
+describe("ticketSessionName", () => {
+  it("names the session with the key and summary", () => {
+    expect(ticketSessionName("ABC-1", "Fix the login")).toBe("ABC-1 Fix the login");
+  });
+
+  it("uses the key alone without a summary", () => {
+    expect(ticketSessionName("ABC-1", undefined)).toBe("ABC-1");
+    expect(ticketSessionName("ABC-1", "  \n ")).toBe("ABC-1");
+  });
+
+  it("collapses a multi-line summary to one line", () => {
+    expect(ticketSessionName("ABC-1", "  Fix the\n\n login\t page  ")).toBe("ABC-1 Fix the login page");
+  });
+});
+
+describe("ticketStartPrompt", () => {
+  const url = "https://acme.atlassian.net/browse/ABC-1";
+
+  it("names the ticket, its summary, and its link", () => {
+    expect(ticketStartPrompt("ABC-1", "Fix the login", url)).toBe(
+      `Let's start work on ABC-1: Fix the login. ${url}. Read the ticket first.`,
+    );
+  });
+
+  it("leaves out a missing summary", () => {
+    expect(ticketStartPrompt("ABC-1", undefined, url)).toBe(`Let's start work on ABC-1. ${url}. Read the ticket first.`);
+  });
+
+  it("leaves out a missing link", () => {
+    expect(ticketStartPrompt("ABC-1", "Fix the login", undefined)).toBe("Let's start work on ABC-1: Fix the login. Read the ticket first.");
+  });
+
+  it("collapses a multi-line summary to one line", () => {
+    expect(ticketStartPrompt("ABC-1", "Fix the\r\nlogin  page", undefined)).toBe(
+      "Let's start work on ABC-1: Fix the login page. Read the ticket first.",
+    );
+  });
+
+  it("adds no second period after a summary that ends in punctuation", () => {
+    expect(ticketStartPrompt("ABC-1", "Why does login fail?", undefined)).toBe(
+      "Let's start work on ABC-1: Why does login fail? Read the ticket first.",
+    );
+    expect(ticketStartPrompt("ABC-1", "Fix the login.", undefined)).toBe("Let's start work on ABC-1: Fix the login. Read the ticket first.");
+  });
+
+  it("keeps quotes and dollar signs as written", () => {
+    expect(ticketStartPrompt("ABC-1", `Show "$5" in Tory's cart`, undefined)).toBe(
+      `Let's start work on ABC-1: Show "$5" in Tory's cart. Read the ticket first.`,
+    );
+  });
+});
+
+describe("ticketStartFields", () => {
+  it("reads the key, summary, and link from an issue", () => {
+    expect(ticketStartFields(issue("ABC-1", { summary: "Fix the login" }))).toEqual({
+      key: "ABC-1",
+      summary: "Fix the login",
+      url: "https://acme.atlassian.net/browse/ABC-1",
+    });
+  });
+
+  it("has no summary when the issue has none", () => {
+    expect(ticketStartFields(issue("ABC-1")).summary).toBeUndefined();
   });
 });
