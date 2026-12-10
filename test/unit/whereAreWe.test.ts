@@ -38,6 +38,7 @@ import {
   coordinatorPrompt,
   followUpPrompt,
   parseAskFileName,
+  replyWaitCommand,
   unreachableReply,
 } from "../../src/whereAreWe";
 
@@ -408,10 +409,52 @@ describe("coordinator prompts", () => {
     expect(prompt).toContain("Sessions skipped: none.");
   });
 
+  it("gives the coordinator the wait command for every asked reply, to run in the background", () => {
+    const roster = [
+      { sessionId: "sid-1", title: "Login", replyPath: `${RUN_DIR}/sid-1.md` },
+      { sessionId: "sid-2", title: "Docs", replyPath: `${RUN_DIR}/sid-2.md` },
+    ];
+    const prompt = coordinatorPrompt("", RUN_DIR, roster, []);
+    expect(prompt).toContain(replyWaitCommand([`${RUN_DIR}/sid-1.md`, `${RUN_DIR}/sid-2.md`]));
+    expect(prompt).toContain("run_in_background");
+  });
+
+  it("has no wait command when no session was asked", () => {
+    const prompt = coordinatorPrompt("", RUN_DIR, [], []);
+    expect(prompt).not.toContain("bash -c");
+    expect(prompt).toContain("No replies to wait for");
+  });
+
+  it("tells the coordinator to run the wait command, not its own loop, and how to wait for an ask reply", () => {
+    expect(COORDINATOR_SYSTEM_PROMPT).toContain("run_in_background");
+    expect(COORDINATOR_SYSTEM_PROMPT).toContain("Do not write your own wait loop");
+    expect(COORDINATOR_SYSTEM_PROMPT).toContain(replyWaitCommand(["<replyPath>"]));
+    expect(COORDINATOR_SYSTEM_PROMPT).not.toMatch(/[\r\n]/);
+  });
+
   it("tells the coordinator about the reply files, the ask channel, and no code changes", () => {
     expect(COORDINATOR_SYSTEM_PROMPT).toContain(REPLY_END_SENTINEL);
     expect(COORDINATOR_SYSTEM_PROMPT).toContain("<runDir>/asks/<sessionId>-<n>.md");
     expect(COORDINATOR_SYSTEM_PROMPT).toContain("<runDir>/asks/<sessionId>-<n>.reply.md");
     expect(COORDINATOR_SYSTEM_PROMPT).toContain("Do not change any code.");
+  });
+});
+
+describe("replyWaitCommand", () => {
+  it("runs under bash with the cap, the poll, and each path as its own quoted argument", () => {
+    const command = replyWaitCommand(["/runs/a.md", "/runs/my dir/b.md"], { capSeconds: 30, pollSeconds: 2 });
+    expect(command.startsWith("bash -c '")).toBe(true);
+    expect(command.endsWith(" wait-replies 30 2 '/runs/a.md' '/runs/my dir/b.md'")).toBe(true);
+    expect(command).not.toMatch(/[\r\n]/);
+  });
+
+  it("waits the coordinator cap by default and checks for the sentinel", () => {
+    const command = replyWaitCommand(["/runs/a.md"]);
+    expect(command).toContain(" wait-replies 300 10 '/runs/a.md'");
+    expect(command).toContain(REPLY_END_SENTINEL);
+  });
+
+  it("quotes a single quote in a path", () => {
+    expect(replyWaitCommand(["/runs/it's.md"], { capSeconds: 1, pollSeconds: 1 })).toContain(`'/runs/it'\\''s.md'`);
   });
 });
