@@ -21,12 +21,13 @@ F5 opens the Extension Development Host. Cmd+R reloads only there; in normal VS 
 | File | Job |
 | --- | --- |
 | `extension.ts` | Activate. Wires index, live monitor, registry, tree, commands. |
-| `indexer.ts` | Streams `~/.claude/projects/*/*.jsonl` into `SessionMeta`: title, cwd, branch, repos touched. |
+| `indexer.ts` | Streams `~/.claude/projects/*/*.jsonl` into `SessionMeta`: title, cwd, branch, repos touched, `/djt-close-out` runs (`closeOuts`). |
+| `closeOut.ts` | Pure: the session a `/djt-close-out` run closes out (no args: its own; an id or path: that one; else none), and which close-outs to apply. Each applies once (`overseer.appliedCloseOuts`) and sets the Done status with "Closed out". The first run marks only sessions with no status. |
 | `indexCache.ts` | Cache keyed by path + mtime + size. Bump `CACHE_SCHEMA_VERSION` when `SessionMeta` changes. |
 | `sessionIndex.ts` | Holds the current index and refreshes it on file changes. |
 | `gitRoots.ts` | Directory to git root, memoized. Worktrees map to the main repo. |
 | `liveParse.ts` / `liveSessions.ts` | `claude agents --json` plus a watch on `~/.claude/sessions` for busy/idle status. A busy session whose `sessions/<pid>.json` says `shell` waits for input with a background shell: `isWaitingWithBackgroundShell`. Only Where Are We reads it. |
-| `registry.ts` | globalState: pinned ids, user groups, assignments, labels, title locks, pending sessions, group and session order, pixel guy seeds. One key per field so two windows don't clobber each other. |
+| `registry.ts` | globalState: pinned ids, user groups, assignments, labels, title locks, pending sessions, group and session order, pixel guy seeds, applied close-outs. One key per field so two windows don't clobber each other. |
 | `grouping.ts` | Pure: builds the group list. User groups, then Ungrouped, then the saved order on top. |
 | `sessionTitle.ts` | Pure: the shown session title (locked label, analyzer title, label, indexed title) and the label's ticket keys the title hides. Grouping still reads the label. |
 | `reorder.ts` | Pure: drag reorder (`moveBeside`) and saved-order sort. |
@@ -113,7 +114,7 @@ F5 opens the Extension Development Host. Cmd+R reloads only there; in normal VS 
 - Send slash commands only when the session is idle. Typed input is lost while Claude is busy.
 - Never resume a session that is live elsewhere. Two processes on one transcript corrupt it. Offer a fork.
 - Session names reach the shell. Quote with `quoteForShell` and strip newlines.
-- Keep logic that can be pure in pure modules (`grouping`, `reorder`, `terminalTabOrder`, `repoFilter`, `liveParse`, `ticket`, `linkCandidates`, `candidateEnrichment`, `linkView`, `linkStatus`, `jiraQueries`, `jiraFilter`, `jiraTicketsView`, `claudeLaunch`, `handoff`, `whereAreWe`, `analysisState`, `workstreamEdits`, `legacyDeclarations`, `analysisSeed`, `analyzerDigest`, `analyzerOps`, `analyzerUsage`, `analyzerEval`, `analyzerFlags`, `analyzerGates`, `workstreamDisplay`, `liveTransitions`, `resourceRows`, `sessionFocusState`, `sessionPreviewModel`, `sessionSidebarText`, `sessionTitle`, `tabSpotlight`, `groupIcons`, `repoColors`, `sceneEventSchedule`, `portraitBadge`, `officeAgents`, `officeSettingsMigration`) and test it there. `vscode` can't be imported in unit tests.
+- Keep logic that can be pure in pure modules (`grouping`, `reorder`, `terminalTabOrder`, `repoFilter`, `liveParse`, `ticket`, `linkCandidates`, `candidateEnrichment`, `linkView`, `linkStatus`, `jiraQueries`, `jiraFilter`, `jiraTicketsView`, `claudeLaunch`, `handoff`, `whereAreWe`, `analysisState`, `workstreamEdits`, `legacyDeclarations`, `analysisSeed`, `analyzerDigest`, `analyzerOps`, `analyzerUsage`, `analyzerEval`, `analyzerFlags`, `analyzerGates`, `workstreamDisplay`, `liveTransitions`, `resourceRows`, `sessionFocusState`, `sessionPreviewModel`, `sessionSidebarText`, `sessionTitle`, `tabSpotlight`, `groupIcons`, `repoColors`, `sceneEventSchedule`, `portraitBadge`, `officeAgents`, `officeSettingsMigration`, `closeOut`) and test it there. `vscode` can't be imported in unit tests.
 - The agent is not told about Overseer. Sessions launch as plain `claude`. The extension derives tracking from transcripts.
 - New commands need an entry in `contributes.commands`, a menu `when` clause, and `"when": "false"` under `commandPalette` if they need a tree node.
 

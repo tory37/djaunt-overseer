@@ -143,6 +143,36 @@ describe("indexSessions", () => {
     expect(sessions[0].commitHashes).toEqual(["a20a66b", "b31c4d5e"]);
   });
 
+  it("finds /djt-close-out runs and the session each one closes out", async () => {
+    const otherSessionId = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+    writeTranscript(REPO_CWD, SESSION_ID, [
+      userRecord(REPO_CWD, "fix the login bug", { uuid: "prompt-1" }),
+      userRecord(
+        REPO_CWD,
+        "<command-message>djt-close-out</command-message>\n<command-name>/djt-close-out</command-name>",
+        { uuid: "close-own" },
+      ),
+      userRecord(
+        REPO_CWD,
+        [{ type: "text", text: `<command-name>/djt-close-out</command-name>\n<command-args>${otherSessionId}</command-args>` }],
+        { uuid: "close-other" },
+      ),
+      userRecord(REPO_CWD, "<command-name>/djt-close-out</command-name>\n<command-args>list</command-args>", { uuid: "close-list" }),
+      userRecord(REPO_CWD, "<command-name>/djt-close-out</command-name>", { uuid: "close-sidechain", isSidechain: true }),
+      userRecord(REPO_CWD, "<command-name>/djt-close-out</command-name>", { uuid: "close-meta", isMeta: true }),
+      userRecord(REPO_CWD, "<command-name>/djt-close-out</command-name>"),
+      userRecord(REPO_CWD, "should I run /djt-close-out now?", { uuid: "plain-mention" }),
+      userRecord(REPO_CWD, "<command-name>/djt-close-out-all</command-name>", { uuid: "other-command" }),
+    ]);
+
+    const { sessions } = await indexSessions(projectsRoot, {});
+
+    expect(sessions[0].closeOuts).toEqual([
+      { id: "close-own", targetSessionId: SESSION_ID },
+      { id: "close-other", targetSessionId: otherSessionId },
+    ]);
+  });
+
   it("falls back from agent name to AI title to first prompt", async () => {
     writeTranscript(REPO_CWD, SESSION_ID, [
       userRecord(REPO_CWD, "hello"),
