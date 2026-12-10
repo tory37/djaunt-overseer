@@ -581,7 +581,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       const sessionTerminal = findSessionTerminal(sessionId);
       if (sessionTerminal !== undefined) {
         sessionPreview.close();
-        sessionTerminal.show(true);
+        sessionTerminal.show();
         return;
       }
       if (pinned !== undefined && pinned.terminal === undefined && pinned.pending === undefined) {
