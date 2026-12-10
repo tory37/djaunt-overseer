@@ -1,3 +1,4 @@
+export const CLOSE_OUT_REASON = "Closed out";
 export const CLOSE_OUT_COMMAND_TAG = "<command-name>/djt-close-out</command-name>";
 
 const SESSION_ID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -14,4 +15,32 @@ export function closeOutTarget(commandArgs: string | undefined, ownSessionId: st
     return ownSessionId;
   }
   return SESSION_ID_PATTERN.exec(trimmedArgs)?.[0].toLowerCase();
+}
+
+export interface CloseOutsToApply {
+  sessionIds: string[];
+  appliedIds: string[];
+}
+
+// The first run finds every past close-out at once, so it marks only sessions the user never gave a status.
+export function closeOutsToApply(
+  sessions: { closeOuts: CloseOut[] }[],
+  appliedIds: Iterable<string>,
+  isFirstRun: boolean,
+  statusIdBySession: Record<string, string>,
+): CloseOutsToApply {
+  const alreadyAppliedIds = new Set(appliedIds);
+  const sessionIdsToMark = new Set<string>();
+  const newlyAppliedIds = new Set<string>();
+  for (const closeOut of sessions.flatMap((session) => session.closeOuts)) {
+    if (alreadyAppliedIds.has(closeOut.id)) {
+      continue;
+    }
+    newlyAppliedIds.add(closeOut.id);
+    const hasStatus = statusIdBySession[closeOut.targetSessionId] !== undefined;
+    if (!isFirstRun || !hasStatus) {
+      sessionIdsToMark.add(closeOut.targetSessionId);
+    }
+  }
+  return { sessionIds: [...sessionIdsToMark], appliedIds: [...newlyAppliedIds] };
 }

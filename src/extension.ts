@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { AnalyzerTrigger } from "./analyzerTrigger";
+import { CLOSE_OUT_REASON, closeOutsToApply } from "./closeOut";
 import { registerCommands } from "./commands";
 import { CompactMonitor, registerCompactHookCommands } from "./compactMonitor";
 import { PinnedSession, SessionSection } from "./grouping";
@@ -40,7 +41,8 @@ import { registerSceneEventCommands, SceneEventDirector } from "./sceneEvents";
 import { registerTabSpotlightSync } from "./tabSpotlightSync";
 import { SessionTreeProvider } from "./tree";
 import { ShownSessionTitle, shownSessionTitle } from "./sessionTitle";
-import { SessionStatusDecorations } from "./sessionStatusView";
+import { doneStatusOf } from "./sessionStatuses";
+import { configuredStatuses, SessionStatusDecorations } from "./sessionStatusView";
 import { registerWhereAreWeCommands } from "./whereAreWeCommands";
 import { registerWorkspaceCommands } from "./workspaceCommands";
 
@@ -169,6 +171,28 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }
   };
+  let isApplyingCloseOuts = false;
+  const applyCloseOuts = async (sessions: SessionMeta[]): Promise<void> => {
+    const doneStatus = doneStatusOf(configuredStatuses());
+    if (isApplyingCloseOuts || doneStatus === undefined) {
+      return;
+    }
+    isApplyingCloseOuts = true;
+    try {
+      const storedAppliedIds = registry.appliedCloseOutIds();
+      const isFirstRun = storedAppliedIds === undefined;
+      const { sessionIds, appliedIds } = closeOutsToApply(sessions, storedAppliedIds ?? [], isFirstRun, registry.sessionStatusIds());
+      if (sessionIds.length > 0) {
+        log.appendLine(`Closed out ${sessionIds.join(", ")}; marking ${doneStatus.name}`);
+        await registry.setSessionStatus(sessionIds, doneStatus.id, CLOSE_OUT_REASON);
+      }
+      if (isFirstRun || appliedIds.length > 0) {
+        await registry.addAppliedCloseOuts(appliedIds);
+      }
+    } finally {
+      isApplyingCloseOuts = false;
+    }
+  };
   registry.onDidChange(() => {
     refreshTree();
     void sessionAnalyzer.loadMissingTitles(registry.pinnedSessionIds());
@@ -263,6 +287,7 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     }),
     sessionIndex.onDidChange(refreshTree),
+    sessionIndex.onDidChange((sessions) => void applyCloseOuts(sessions)),
     compactMonitor,
     sessionPreview,
     sessionFocus,

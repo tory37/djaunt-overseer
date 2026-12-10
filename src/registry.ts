@@ -51,6 +51,7 @@ const GROUP_WORKSPACE_KEY = "overseer.workspaceOfGroup";
 const WORKSPACE_SNAPSHOTS_KEY = "overseer.workspaceSnapshots";
 const AVATAR_SEEDS_KEY = "overseer.avatarSeeds";
 const AVATAR_LOOKS_KEY = "overseer.avatarLooks";
+const APPLIED_CLOSE_OUTS_KEY = "overseer.appliedCloseOuts";
 
 export type LinkMark = "pinned" | "removed";
 export type LinkMarks = Record<string, LinkMark>;
@@ -337,6 +338,16 @@ export class Registry {
     }
     await this.write(SESSION_STATUS_KEY, statusIdBySession);
     await this.write(SESSION_STATUS_REASON_KEY, reasonBySession);
+  }
+
+  // Undefined means close-outs were never applied in any window, which the first run needs to know.
+  appliedCloseOutIds(): string[] | undefined {
+    return this.store.get<string[]>(APPLIED_CLOSE_OUTS_KEY);
+  }
+
+  async addAppliedCloseOuts(closeOutIds: string[]): Promise<void> {
+    const storedIds = this.appliedCloseOutIds() ?? [];
+    await this.write(APPLIED_CLOSE_OUTS_KEY, [...new Set([...storedIds, ...closeOutIds])]);
   }
 
   workspaces(): Workspace[] {
