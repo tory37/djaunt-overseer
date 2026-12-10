@@ -3,7 +3,15 @@ import * as vscode from "vscode";
 import { FilterTerm, parseFilter } from "./jiraFilter";
 import { JiraQuery, readJiraQueries } from "./jiraQueries";
 import { JiraService } from "./jiraService";
-import { firstLine, isQueryDue, QueryRunState, queryIdentity, reconcileQueryStates, sectionView } from "./jiraTicketsView";
+import {
+  firstLine,
+  isQueryDue,
+  QueryRunState,
+  queryIdentity,
+  reconcileQueryStates,
+  sectionView,
+  ticketStartFields,
+} from "./jiraTicketsView";
 import { openInBrowser } from "./openUrl";
 
 export const JIRA_PANEL_VIEW_ID = "overseer.jira";
@@ -17,7 +25,8 @@ type PanelMessage =
   | { type: "refresh"; queryIndex: number }
   | { type: "refreshAll" }
   | { type: "open"; url: string }
-  | { type: "editQueries" };
+  | { type: "editQueries" }
+  | { type: "startSession"; key: string };
 
 export class JiraPanelProvider implements vscode.WebviewViewProvider, vscode.Disposable {
   private view: vscode.WebviewView | undefined;
@@ -224,6 +233,19 @@ export class JiraPanelProvider implements vscode.WebviewViewProvider, vscode.Dis
       case "editQueries":
         await editQueries();
         return;
+      case "startSession":
+        await this.startSession(message.key);
+        return;
+    }
+  }
+
+  private async startSession(key: unknown): Promise<void> {
+    if (typeof key !== "string") {
+      return;
+    }
+    const issue = this.states.flatMap((state) => state.issues).find((candidate) => candidate.key === key);
+    if (issue !== undefined) {
+      await vscode.commands.executeCommand("overseer.jira.startSession", ticketStartFields(issue));
     }
   }
 
@@ -329,6 +351,8 @@ function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string):
   .row:last-child { border-bottom: none; }
   .row:hover { background: var(--vscode-list-hoverBackground); }
   .row-top { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+  .row-top .start-session { flex-shrink: 0; width: 18px; height: 18px; margin: -2px 0; opacity: 0; transition: opacity 80ms linear, background-color 80ms linear; }
+  .row:hover .start-session, .row:focus-within .start-session { opacity: 1; }
   .key { flex-shrink: 0; font-family: var(--mono); font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--vscode-textLink-foreground); }
   .status { --status-color: var(--muted); flex: 0 1 auto; min-width: 0; height: 18px; padding: 0 6px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--status-color) 35%, transparent); border-radius: 9px; font-family: var(--mono); font-size: 10.5px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--status-color); background: color-mix(in srgb, var(--status-color) 16%, transparent); }
   .spacer { flex: 1; min-width: 0; }
@@ -353,7 +377,7 @@ function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string):
   .button:hover { background: var(--vscode-button-secondaryHoverBackground); }
   .button .codicon { font-size: var(--icon-size); }
   @media (prefers-reduced-motion: reduce) {
-    .row, .section-header, .button, .icon-button, .chevron .codicon { transition: none; }
+    .row, .section-header, .button, .icon-button, .start-session, .chevron .codicon { transition: none; }
     .codicon-modifier-spin { animation: none; }
   }
 </style>
@@ -652,7 +676,15 @@ function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string):
       age.title = row.ageTitle;
       top.append(age);
     }
+    top.append(startSessionButton(row));
     return top;
+  }
+
+  function startSessionButton(row) {
+    const button = iconButton("play", "Start a session on this ticket", () => vscode.postMessage({ type: "startSession", key: row.key }));
+    button.classList.add("start-session");
+    button.addEventListener("keydown", (event) => event.stopPropagation());
+    return button;
   }
 
   function detailsLine(details) {

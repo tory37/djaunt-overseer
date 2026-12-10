@@ -575,6 +575,12 @@
         "icon": "$(gear)"
       },
       {
+        "command": "overseer.jira.startSession",
+        "title": "Start Session on Ticket",
+        "category": "Overseer",
+        "icon": "$(play)"
+      },
+      {
         "command": "overseer.enableGithub",
         "title": "Enable GitHub Integration",
         "category": "Overseer"
@@ -992,6 +998,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "overseer.jira.startSession",
+          "when": "false"
+        },
         {
           "command": "overseer.whereAreWe.mergeNow",
           "when": "overseer.whereAreWeRunning"

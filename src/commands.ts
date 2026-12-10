@@ -32,6 +32,7 @@ import { askStatusReason, configuredStatuses, pickSessionStatus, shownSessionSta
 import { ShownSessionTitle } from "./sessionTitle";
 import { busySessions, confirmStopBusySessions, runningClaudeSessions, suspendSessions } from "./suspend";
 import { TerminalTabPositions } from "./terminalTabOrder";
+import { TicketStartFields, ticketSessionName, ticketStartPrompt } from "./jiraTicketsView";
 import { TreeNode } from "./tree";
 import { pickTargetWorkspace } from "./workspaceCommands";
 
@@ -614,6 +615,21 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       }
       await registry.pin(sessionId);
       startNewSession(sessionId, sessionName === "" ? undefined : sessionName, startDirectory, log);
+    }),
+    vscode.commands.registerCommand("overseer.jira.startSession", async (ticket?: TicketStartFields) => {
+      if (ticket?.key === undefined) {
+        return;
+      }
+      const startDirectory = await pickDirectory([], `Start work on ${ticket.key}: where should it start?`);
+      if (startDirectory === undefined) {
+        return;
+      }
+      const sessionName = ticketSessionName(ticket.key, ticket.summary);
+      const sessionId = randomUUID();
+      await registry.addPendingSession(sessionId, { cwd: startDirectory, createdAtMs: Date.now() });
+      await registry.setLabel(sessionId, sessionName);
+      await registry.pin(sessionId);
+      startNewSession(sessionId, sessionName, startDirectory, log, ticketStartPrompt(ticket.key, ticket.summary, ticket.url));
     }),
     vscode.commands.registerCommand("overseer.newTerminal", async (clickedNode?: TreeNode) => {
       const groupDirectories =
