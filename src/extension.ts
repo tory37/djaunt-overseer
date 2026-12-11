@@ -120,7 +120,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
   };
-  const statusDecorations = new SessionStatusDecorations(registry);
+  const statusDecorations = new SessionStatusDecorations(registry, liveMonitor, backgroundWork);
   const refreshTerminalDecoration = (terminal: vscode.Terminal): void => {
     const sessionId = sessionIdOfTerminal(terminal);
     if (sessionId !== undefined) {

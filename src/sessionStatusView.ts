@@ -1,5 +1,8 @@
 import * as vscode from "vscode";
+import { BackgroundWorkMonitor } from "./backgroundWorkMonitor";
+import { LiveSessionMonitor } from "./liveSessions";
 import { Registry } from "./registry";
+import { sessionActivityDecoration } from "./sessionActivityDecoration";
 import { MarkedStatus, parseSessionStatuses, SessionStatus, sessionLabelColorId, StatusOption, statusOfSession } from "./sessionStatuses";
 import { findSessionTerminal } from "./terminals";
 
@@ -43,9 +46,15 @@ export class SessionStatusDecorations implements vscode.FileDecorationProvider, 
   readonly onDidChangeFileDecorations = this.decorationChangeEmitter.event;
   private readonly subscriptions: vscode.Disposable[];
 
-  constructor(private readonly registry: Registry) {
+  constructor(
+    private readonly registry: Registry,
+    private readonly liveMonitor: LiveSessionMonitor,
+    private readonly backgroundWork: BackgroundWorkMonitor,
+  ) {
     this.subscriptions = [
       registry.onDidChange(() => this.refresh()),
+      liveMonitor.onDidChange(() => this.refresh()),
+      backgroundWork.onDidChange(() => this.refresh()),
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration(`overseer.${STATUSES_SETTING}`)) {
           this.refresh();
@@ -60,12 +69,21 @@ export class SessionStatusDecorations implements vscode.FileDecorationProvider, 
     }
     const sessionId = uri.path.slice(1);
     const status = sessionStatusFor(this.registry, sessionId);
-    const labelColorId = sessionLabelColorId(status?.color, findSessionTerminal(sessionId) !== undefined);
-    if (labelColorId === undefined) {
+    const liveSession = this.liveMonitor.get(sessionId);
+    const decoration = sessionActivityDecoration({
+      isReady: this.registry.isReady(sessionId) && liveSession !== undefined,
+      tasks: this.backgroundWork.tasksFor(sessionId),
+      hasBackgroundShell: liveSession?.hasBackgroundShell ?? false,
+      statusBadge: status?.badge,
+      statusText: status === undefined ? undefined : status.reason ? `${status.name}: ${status.reason}` : status.name,
+      statusColorId: sessionLabelColorId(status?.color, findSessionTerminal(sessionId) !== undefined),
+      nowMs: Date.now(),
+    });
+    if (decoration === undefined) {
       return undefined;
     }
-    const tooltip = status === undefined ? undefined : status.reason ? `${status.name}: ${status.reason}` : status.name;
-    return new vscode.FileDecoration(status?.badge || undefined, tooltip, new vscode.ThemeColor(labelColorId));
+    const color = decoration.colorId === undefined ? undefined : new vscode.ThemeColor(decoration.colorId);
+    return new vscode.FileDecoration(decoration.badge, decoration.tooltip, color);
   }
 
   // A cleared status needs its old row repainted too, so every pinned row refreshes, not only those with a status.

@@ -10,6 +10,7 @@ import { groupIconColorId } from "./groupIcons";
 import { GroupRef, Registry, TerminalSession, userGroupRef } from "./registry";
 import { moveBeside } from "./reorder";
 import { otherReposLabel } from "./repoFilter";
+import { READY_DESCRIPTION } from "./sessionActivityDecoration";
 import { SessionIconState, sessionIconName, sessionIconSpec } from "./sessionIcons";
 import { CompactMonitor } from "./compactMonitor";
 import { SessionIndex } from "./sessionIndex";
@@ -278,10 +279,12 @@ function sessionTreeItem(
   isReady: boolean,
 ): vscode.TreeItem {
   const state = sessionState(pinned.sessionId, liveSession);
-  // With portraits on, the row shows the session's pixel guy and the state is the badge in his corner.
-  const stateIcon = (iconState: SessionIconState) => portrait?.(iconState) ?? sessionStateIcon(iconState);
   // The menu still follows the running state; only the icon and tooltip say compacting or ready.
   const iconState = overlayIconState(state, isCompacting && liveSession !== undefined, isReady);
+  const isShownReady = iconState === "ready";
+  // With portraits on, the row shows the session's pixel guy with the state in his corner, but ready is too easy to miss there.
+  const stateIcon = (shownState: SessionIconState) =>
+    (isShownReady ? undefined : portrait?.(shownState)) ?? sessionStateIcon(shownState);
   const treeItem = new vscode.TreeItem(pinnedSessionTitle(pinned), vscode.TreeItemCollapsibleState.None);
   treeItem.id = `session:${pinned.sessionId}`;
   treeItem.resourceUri = sessionStatusUri(pinned.sessionId);
@@ -298,7 +301,8 @@ function sessionTreeItem(
     treeItem.description = [`${copyCount} copies running`, treeItem.description].filter(Boolean).join(" · ");
   }
   const backgroundText = backgroundWorkDescription(backgroundTasks, hasBackgroundShell, nowMs);
-  treeItem.description = [backgroundText, treeItem.description].filter(Boolean).join(" · ");
+  const readyText = isShownReady ? READY_DESCRIPTION : "";
+  treeItem.description = [readyText, backgroundText, treeItem.description].filter(Boolean).join(" · ");
   treeItem.command = { command: "overseer.clickSession", title: "Open", arguments: [pinned.sessionId] };
   return treeItem;
 }

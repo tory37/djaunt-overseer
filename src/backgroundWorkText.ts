@@ -55,7 +55,7 @@ function taskLine(task: BackgroundTask, nowMs: number): string {
   return `${TOOLTIP_ICONS[task.kind]} ${name}${PART_SEPARATOR}${timeText}`;
 }
 
-function isWatching(tasks: readonly BackgroundTask[], hasBackgroundShell: boolean): boolean {
+export function isWatching(tasks: readonly BackgroundTask[], hasBackgroundShell: boolean): boolean {
   return hasBackgroundShell || tasks.some((task) => task.kind === "monitor" || task.kind === "shell");
 }
 
