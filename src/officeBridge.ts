@@ -196,6 +196,9 @@ export class OfficeBridge implements vscode.WebviewViewProvider, vscode.Disposab
       events.onDidTint((index) => office.setTint(index)),
       // An event picked in the Office's Trigger Event plays in every view at once. An older Office has no such hook.
       ...(typeof office.onDidRequestEvent === "function" ? [office.onDidRequestEvent((kind) => events.play(kind))] : []),
+      // Customize This Guy on a session's guy in the Office: the same maker as the session row's Pixel Guy menu, saved
+      // per session. An older Office has no such hook (and keeps the look itself).
+      ...(typeof office.onDidRequestCustomize === "function" ? [office.onDidRequestCustomize((id) => void this.customize(id))] : []),
       office.onDidClickAgent((id) => {
         if (id !== "you") {
           void vscode.commands.executeCommand("overseer.clickSession", id);

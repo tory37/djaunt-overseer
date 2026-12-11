@@ -35,6 +35,10 @@ export interface OfficeSimulationApi {
   // Starts an invasion now, opening the Office first if it isn't showing: an invasion id, or "random". Nothing happens
   // while one is already on.
   startInvasion(kind?: OfficeInvasionKind | "random"): void;
+  // Starts a superhero event now, opening the Office first if it isn't showing: an event id, or "random". Villains
+  // break in, and a team of DC heroes flies in to beat them and save the office. Nothing happens while an invasion is
+  // on.
+  startHeroEvent(kind?: OfficeHeroEventKind | "random"): void;
   // Starts a group gathering now, opening the Office first if it isn't showing: a gathering id, or "random". The desks
   // in the middle get pushed aside and everyone who isn't busy comes. Nothing happens while one, a show, or an
   // invasion is on, or with too few free to come.
@@ -54,6 +58,12 @@ export interface OfficeSimulationApi {
   seedWithRace(seed: string, race: string): string;
   // The race a seed gives.
   raceOfSeed(seed: string): string;
+  // The DC hero skins, for a picker. Put one on a look with its hero field.
+  heroes(): readonly { id: string; label: string }[];
+  // Whether All DC mode is on (officeSim.allDC): every guy wears a DC hero, a different one while they go round.
+  allDC(): boolean;
+  // The hero a seed wears in All DC mode (lookFromSeed has it on), or undefined while the mode is off.
+  heroOfSeed(seed: string): string | undefined;
   // Opens the character maker over the Office on a look, showing the Office first if it's hidden, and resolves to the
   // look the person saved, or undefined when they cancel. Save it yourself and send it back in setAgents. A new call
   // cancels one still open.
@@ -78,6 +88,10 @@ export interface OfficeSimulationApi {
   // An invasion started, or ended (everyone back on his feet and the mess swept up).
   readonly onDidStartInvasion: vscode.Event<OfficeInvasionKind>;
   readonly onDidEndInvasion: vscode.Event<OfficeInvasionKind>;
+  // A superhero event started, or ended (the heroes gone and the mess swept up). It fires these, not the invasion
+  // ones.
+  readonly onDidStartHeroEvent: vscode.Event<OfficeHeroEventKind>;
+  readonly onDidEndHeroEvent: vscode.Event<OfficeHeroEventKind>;
   // A group gathering started, or ended (the desks back in place).
   readonly onDidStartGathering: vscode.Event<OfficeGatheringKind>;
   readonly onDidEndGathering: vscode.Event<OfficeGatheringKind>;
@@ -89,6 +103,12 @@ export interface OfficeSimulationApi {
   readonly onDidFinishEvent: vscode.Event<OfficeEventKind>;
   // Your guy's look changed (the character maker or the officeSim.yourLook setting).
   readonly onDidChangeYourLook: vscode.Event<OfficeLook>;
+  // The looks seeds give changed (All DC mode went on or off, or a guy was dealt his hero): redraw portraits.
+  readonly onDidChangeLooks: vscode.Event<void>;
+  // Someone asked to customize one of your agents, by id (right-click him in an Office, Customize This Guy). Open the
+  // character maker on his look with editLook, keep what comes back the way you keep his look, and send it in
+  // setAgents. Until something listens, the Office opens the maker itself and keeps the look over yours.
+  readonly onDidRequestCustomize: vscode.Event<string>;
   // An Office view started (yours or the Office's own). A good time to send anything that isn't in setAgents.
   readonly onDidOpenView: vscode.Event<void>;
 }
@@ -112,6 +132,7 @@ export type OfficeMainGuyStatus = "auto" | "busy" | "idle";
 export type OfficeEventKind = "error" | "hack" | "defense";
 export type OfficeShowKind = "guitarist" | "band" | "lunch" | "snacks" | "comedian" | "magician" | "dj";
 export type OfficeInvasionKind = "aliens" | "zombies" | "raiders" | "vampires" | "robots" | "ghosts" | "werewolves" | "slimes" | "mummies" | "demons";
+export type OfficeHeroEventKind = "batSignal" | "justiceLeague" | "teenTitans" | "lanternCorps" | "speedForce";
 export type OfficeGatheringKind =
   | "yoga" | "fireSafety" | "cardDuel" | "danceCircle" | "birthday" | "allHands" | "trivia" | "karaoke" | "campfire" | "teamBuilding";
 export type OfficeVisitorKind =
@@ -138,4 +159,6 @@ export interface OfficeLook {
   // The race's three mark colors (horns, scales, wings).
   marks?: [string, string, string];
   tie?: string;
+  // A DC hero id from heroes(), worn over the rest of the look. Missing means no costume.
+  hero?: string;
 }

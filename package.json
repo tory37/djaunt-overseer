@@ -185,10 +185,16 @@
         "icon": "$(shield)"
       },
       {
+        "command": "overseer.office.shuffleHeroes",
+        "title": "All DC: Shuffle Everyone's Heroes",
+        "category": "Overseer",
+        "icon": "$(shield)"
+      },
+      {
         "command": "overseer.office.allDCOff",
         "title": "All DC Is On: Back to Street Clothes",
         "category": "Overseer",
-        "icon": "$(person)"
+        "icon": "$(circle-slash)"
       },
       {
         "command": "overseer.office.toggleNight",
@@ -802,19 +808,24 @@
           "group": "navigation@8"
         },
         {
-          "command": "overseer.office.allDCOff",
+          "command": "overseer.office.shuffleHeroes",
           "when": "view == overseer.office && config.officeSim.allDC",
           "group": "navigation@8"
         },
         {
+          "command": "overseer.office.allDCOff",
+          "when": "view == overseer.office && config.officeSim.allDC",
+          "group": "navigation@9"
+        },
+        {
           "command": "overseer.office.customizeYou",
           "when": "view == overseer.office",
-          "group": "navigation@9"
+          "group": "navigation@10"
         },
         {
           "command": "overseer.office.openSettings",
           "when": "view == overseer.office",
-          "group": "navigation@10"
+          "group": "navigation@11"
         }
       ],
       "view/item/context": [
@@ -1238,6 +1249,10 @@
         },
         {
           "command": "overseer.office.allDCOff",
+          "when": "config.officeSim.allDC"
+        },
+        {
+          "command": "overseer.office.shuffleHeroes",
           "when": "config.officeSim.allDC"
         }
       ],
