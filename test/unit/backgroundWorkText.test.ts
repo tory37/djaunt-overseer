@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackgroundTask } from "../../src/backgroundWork";
-import { backgroundWorkDescription, backgroundWorkTooltipLines } from "../../src/backgroundWorkText";
+import { backgroundWorkDescription, backgroundWorkTooltipLines, isRunningInBackground } from "../../src/backgroundWorkText";
 
 const NOW_MS = Date.parse("2026-12-11T12:00:00Z");
 const MINUTE_MS = 60_000;
@@ -100,5 +100,19 @@ describe("backgroundWorkTooltipLines", () => {
     expect(backgroundWorkTooltipLines([task({ kind: "shell", description: "npm test" })], true, NOW_MS)).toEqual([
       "$(terminal) npm test · 3m",
     ]);
+  });
+});
+
+describe("isRunningInBackground", () => {
+  it("is true for an agent, a monitor, a shell task, or a waiting shell", () => {
+    expect(isRunningInBackground([task({})], false)).toBe(true);
+    expect(isRunningInBackground([task({ kind: "monitor" })], false)).toBe(true);
+    expect(isRunningInBackground([task({ kind: "shell" })], false)).toBe(true);
+    expect(isRunningInBackground([], true)).toBe(true);
+  });
+
+  it("is false with nothing or only a pending wakeup", () => {
+    expect(isRunningInBackground([], false)).toBe(false);
+    expect(isRunningInBackground([wakeup(4)], false)).toBe(false);
   });
 });

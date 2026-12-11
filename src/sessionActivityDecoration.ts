@@ -1,12 +1,8 @@
 import { BackgroundTask } from "./backgroundWork";
-import { backgroundWorkDescription, isWatching } from "./backgroundWorkText";
+import { backgroundWorkDescription } from "./backgroundWorkText";
 import { sessionIconSpec } from "./sessionIcons";
 
 export const READY_DESCRIPTION = "READY";
-const READY_BADGE = "●";
-const WATCHING_BADGE = "W";
-const WAKEUP_BADGE = "Z";
-const MAX_AGENT_BADGE_COUNT = 9;
 const PART_SEPARATOR = " · ";
 
 export interface SessionActivityInputs {
@@ -25,11 +21,9 @@ export interface SessionActivityDecoration {
   colorId: string | undefined;
 }
 
-// Ready and background work take the badge slot from the user status, since they need a look now.
+// The badge slot belongs to the user status; ready and background work show in the color and the tooltip.
 export function sessionActivityDecoration(inputs: SessionActivityInputs): SessionActivityDecoration | undefined {
-  const readyBadge = inputs.isReady ? READY_BADGE : "";
-  const activityBadge = readyBadge + backgroundWorkBadge(inputs.tasks, inputs.hasBackgroundShell);
-  const badge = activityBadge === "" ? inputs.statusBadge || undefined : activityBadge;
+  const badge = inputs.statusBadge || undefined;
   const colorId = inputs.isReady ? sessionIconSpec("ready").colorId : inputs.statusColorId;
   const tooltipParts = [
     inputs.isReady ? sessionIconSpec("ready").label : "",
@@ -41,15 +35,4 @@ export function sessionActivityDecoration(inputs: SessionActivityInputs): Sessio
     return undefined;
   }
   return { badge, tooltip, colorId };
-}
-
-function backgroundWorkBadge(tasks: readonly BackgroundTask[], hasBackgroundShell: boolean): string {
-  const agentCount = tasks.filter((task) => task.kind === "subagent").length;
-  if (agentCount > 0) {
-    return String(Math.min(agentCount, MAX_AGENT_BADGE_COUNT));
-  }
-  if (isWatching(tasks, hasBackgroundShell)) {
-    return WATCHING_BADGE;
-  }
-  return tasks.some((task) => task.kind === "wakeup") ? WAKEUP_BADGE : "";
 }

@@ -37,47 +37,34 @@ describe("sessionActivityDecoration", () => {
     expect(sessionActivityDecoration(inputs({}))).toBeUndefined();
   });
 
-  it("marks a ready session with a dot, the ready color, and the ready label", () => {
+  it("marks a ready session with the ready color and label, without a badge", () => {
     expect(sessionActivityDecoration(inputs({ isReady: true }))).toEqual({
-      badge: "●",
+      badge: undefined,
       tooltip: "Ready to look at",
       colorId: "overseer.sessionReady",
     });
   });
 
-  it("shows the agent count for subagents", () => {
-    const decoration = sessionActivityDecoration(inputs({ tasks: agents(2) }));
-    expect(decoration?.badge).toBe("2");
-    expect(decoration?.tooltip).toBe("2 agents");
+  it("keeps the status badge while agents, watching, or a wakeup run", () => {
+    const tasks = [task("wakeup"), task("monitor"), ...agents(2)];
+    const decoration = sessionActivityDecoration(inputs({ tasks, hasBackgroundShell: true, statusBadge: "QA" }));
+    expect(decoration?.badge).toBe("QA");
+    expect(decoration?.tooltip).toBe("2 agents · watching · wakes in 4m");
   });
 
-  it("shows W for a monitor, a background shell task, or a waiting shell", () => {
-    expect(sessionActivityDecoration(inputs({ tasks: [task("monitor")] }))?.badge).toBe("W");
-    expect(sessionActivityDecoration(inputs({ tasks: [task("shell")] }))?.badge).toBe("W");
-    expect(sessionActivityDecoration(inputs({ hasBackgroundShell: true }))?.badge).toBe("W");
+  it("has no badge for background work without a status", () => {
+    expect(sessionActivityDecoration(inputs({ tasks: agents(1) }))).toEqual({
+      badge: undefined,
+      tooltip: "1 agent",
+      colorId: undefined,
+    });
   });
 
-  it("shows Z for a pending wakeup", () => {
-    const decoration = sessionActivityDecoration(inputs({ tasks: [task("wakeup")] }));
-    expect(decoration?.badge).toBe("Z");
-    expect(decoration?.tooltip).toBe("wakes in 4m");
-  });
-
-  it("prefers agents over watching over a wakeup", () => {
-    const tasks = [task("wakeup"), task("monitor"), ...agents(1)];
-    expect(sessionActivityDecoration(inputs({ tasks }))?.badge).toBe("1");
-    expect(sessionActivityDecoration(inputs({ tasks: [task("wakeup"), task("monitor")] }))?.badge).toBe("W");
-  });
-
-  it("caps the agent count at 9", () => {
-    expect(sessionActivityDecoration(inputs({ tasks: agents(12) }))?.badge).toBe("9");
-  });
-
-  it("joins ready and agents into one badge and one tooltip", () => {
+  it("joins ready, background work, and the status into one tooltip", () => {
     const decoration = sessionActivityDecoration(
       inputs({ isReady: true, tasks: [...agents(2), task("monitor")], statusBadge: "IP", statusText: "In Progress" }),
     );
-    expect(decoration?.badge).toBe("●2");
+    expect(decoration?.badge).toBe("IP");
     expect(decoration?.tooltip).toBe("Ready to look at · 2 agents · watching · In Progress");
   });
 

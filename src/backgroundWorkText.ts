@@ -55,7 +55,12 @@ function taskLine(task: BackgroundTask, nowMs: number): string {
   return `${TOOLTIP_ICONS[task.kind]} ${name}${PART_SEPARATOR}${timeText}`;
 }
 
-export function isWatching(tasks: readonly BackgroundTask[], hasBackgroundShell: boolean): boolean {
+// Agents or watching; a pending wakeup alone is not running.
+export function isRunningInBackground(tasks: readonly BackgroundTask[], hasBackgroundShell: boolean): boolean {
+  return tasks.some((task) => task.kind === "subagent") || isWatching(tasks, hasBackgroundShell);
+}
+
+function isWatching(tasks: readonly BackgroundTask[], hasBackgroundShell: boolean): boolean {
   return hasBackgroundShell || tasks.some((task) => task.kind === "monitor" || task.kind === "shell");
 }
 

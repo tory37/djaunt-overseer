@@ -1,7 +1,7 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { BackgroundTask } from "./backgroundWork";
-import { backgroundWorkDescription, backgroundWorkTooltipLines } from "./backgroundWorkText";
+import { backgroundWorkDescription, backgroundWorkTooltipLines, isRunningInBackground } from "./backgroundWorkText";
 import { buildSectionGroups, PinnedSession, pinnedSessionTitle, SessionGroup, SessionSection } from "./grouping";
 import { SessionMeta } from "./indexer";
 import { LiveSession, turnStatus } from "./liveParse";
@@ -88,7 +88,8 @@ export class SessionTreeProvider
     }
     const sessionId = node.pinned.sessionId;
     const portrait = this.portraits.isEnabled()
-      ? (state: SessionIconState) => this.portraits.icon(this.registry.avatarSeed(sessionId), this.registry.avatarLook(sessionId), state)
+      ? (state: SessionIconState, hasSpinner: boolean) =>
+        this.portraits.icon(this.registry.avatarSeed(sessionId), this.registry.avatarLook(sessionId), state, hasSpinner)
       : undefined;
     return sessionTreeItem(
       node.pinned,
@@ -262,9 +263,14 @@ function overlayIconState(state: SessionState, isCompacting: boolean, isReady: b
   return isReady && isIdleAndLive ? "ready" : state;
 }
 
-type PortraitIcon = (state: SessionIconState) => vscode.Uri | undefined;
+type PortraitIcon = (state: SessionIconState, hasSpinner: boolean) => vscode.Uri | undefined;
 
-function sessionStateIcon(state: SessionIconState): vscode.ThemeIcon {
+const BACKGROUND_WORK_ICON = "loading~spin";
+
+function sessionStateIcon(state: SessionIconState, hasSpinner: boolean): vscode.ThemeIcon {
+  if (hasSpinner) {
+    return new vscode.ThemeIcon(BACKGROUND_WORK_ICON, new vscode.ThemeColor(sessionIconSpec(state).colorId));
+  }
   const configuredName = vscode.workspace.getConfiguration("overseer.sessionIcons").get<string>(state);
   return new vscode.ThemeIcon(sessionIconName(state, configuredName), new vscode.ThemeColor(sessionIconSpec(state).colorId));
 }
@@ -282,14 +288,16 @@ function sessionTreeItem(
   // The menu still follows the running state; only the icon and tooltip say compacting or ready.
   const iconState = overlayIconState(state, isCompacting && liveSession !== undefined, isReady);
   const isShownReady = iconState === "ready";
+  const hasBackgroundShell = liveSession?.hasBackgroundShell ?? false;
+  // Ready's bell wins over the background work spinner.
+  const hasSpinner = !isShownReady && isRunningInBackground(backgroundTasks, hasBackgroundShell);
   // With portraits on, the row shows the session's pixel guy with the state in his corner, but ready is too easy to miss there.
   const stateIcon = (shownState: SessionIconState) =>
-    (isShownReady ? undefined : portrait?.(shownState)) ?? sessionStateIcon(shownState);
+    (isShownReady ? undefined : portrait?.(shownState, hasSpinner)) ?? sessionStateIcon(shownState, hasSpinner);
   const treeItem = new vscode.TreeItem(pinnedSessionTitle(pinned), vscode.TreeItemCollapsibleState.None);
   treeItem.id = `session:${pinned.sessionId}`;
   treeItem.resourceUri = sessionStatusUri(pinned.sessionId);
   const nowMs = Date.now();
-  const hasBackgroundShell = liveSession?.hasBackgroundShell ?? false;
   const backgroundLines = backgroundWorkTooltipLines(backgroundTasks, hasBackgroundShell, nowMs);
   treeItem.description = sessionDescription(pinned);
   treeItem.tooltip = sessionTooltip(pinned, sessionIconSpec(iconState).label, status, backgroundLines);

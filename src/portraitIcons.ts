@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import type { OfficeLook, OfficeSimulationApi } from "./officeSimulationApi";
+import { withBodyPulse, withSpinner } from "./portraitAnimation";
 import { badgeColor, badgeStyle } from "./portraitBadge";
 import { SessionIconState } from "./sessionIcons";
 
@@ -20,7 +21,7 @@ interface ContributedTheme {
   path?: unknown;
 }
 
-// The session rows' pixel-guy portraits, as data URIs, cached by seed, look, and state, drawn by the Office Simulation
+// The session rows' pixel-guy portraits, as data URIs, cached by seed, look, state, and spinner, drawn by the Office Simulation
 // extension. Without it the rows keep their codicons. The badge colors are read once per theme or color customization
 // change.
 export class PortraitIcons implements vscode.Disposable {
@@ -55,20 +56,23 @@ export class PortraitIcons implements vscode.Disposable {
     return this.office.api !== undefined && vscode.workspace.getConfiguration().get<boolean>(PORTRAITS_SETTING, true);
   }
 
-  // A session's portrait: his custom look if he has one, else his seed's. Undefined without the Office.
-  icon(seed: string, look: unknown, state: SessionIconState): vscode.Uri | undefined {
+  // A session's portrait: his custom look if he has one, else his seed's, pulsing while he works and with a spinner while
+  // background work runs. Undefined without the Office.
+  icon(seed: string, look: unknown, state: SessionIconState, hasSpinner: boolean): vscode.Uri | undefined {
     const office = this.office.api;
     if (office === undefined) {
       return undefined;
     }
     const custom = look !== null && typeof look === "object" ? (look as OfficeLook) : undefined;
-    const key = `${seed}|${custom === undefined ? "" : JSON.stringify(custom)}|${state}`;
+    const key = `${seed}|${custom === undefined ? "" : JSON.stringify(custom)}|${state}|${hasSpinner}`;
     const cached = this.icons.get(key);
     if (cached !== undefined) {
       return cached;
     }
     const { pulse, dimmed } = badgeStyle(state);
-    const svg = office.portraitSvg(custom ?? office.lookFromSeed(seed), { color: this.badgeColor(state), pulse }, dimmed);
+    const portrait = office.portraitSvg(custom ?? office.lookFromSeed(seed), { color: this.badgeColor(state), pulse }, dimmed);
+    const pulsingPortrait = state === "working" ? withBodyPulse(portrait) : portrait;
+    const svg = hasSpinner ? withSpinner(pulsingPortrait, this.badgeColor("working")) : pulsingPortrait;
     const icon = vscode.Uri.parse(`data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`);
     this.icons.set(key, icon);
     return icon;
