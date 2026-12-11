@@ -1,5 +1,7 @@
 import * as path from "path";
 import * as vscode from "vscode";
+import { BackgroundTask } from "./backgroundWork";
+import { backgroundWorkDescription, backgroundWorkTooltipLines } from "./backgroundWorkText";
 import { buildSectionGroups, PinnedSession, pinnedSessionTitle, SessionGroup, SessionSection } from "./grouping";
 import { SessionMeta } from "./indexer";
 import { LiveSession } from "./liveParse";
@@ -52,6 +54,7 @@ export class SessionTreeProvider
     private readonly compactMonitor: CompactMonitor,
     private readonly analyzerTitles: () => Record<string, string>,
     private readonly portraits: PortraitIcons,
+    private readonly backgroundTasks: (sessionId: string) => BackgroundTask[],
   ) {}
 
   refresh(): void {
@@ -92,6 +95,7 @@ export class SessionTreeProvider
       this.compactMonitor.isCompacting(sessionId),
       status,
       portrait,
+      this.backgroundTasks(sessionId),
     );
   }
 
@@ -261,6 +265,7 @@ function sessionTreeItem(
   isCompacting: boolean,
   status: MarkedStatus | undefined,
   portrait: PortraitIcon | undefined,
+  backgroundTasks: BackgroundTask[],
 ): vscode.TreeItem {
   const state = sessionState(pinned.sessionId, liveSession);
   // With portraits on, the row shows the session's pixel guy and the state is the badge in his corner.
@@ -270,8 +275,11 @@ function sessionTreeItem(
   const treeItem = new vscode.TreeItem(pinnedSessionTitle(pinned), vscode.TreeItemCollapsibleState.None);
   treeItem.id = `session:${pinned.sessionId}`;
   treeItem.resourceUri = sessionStatusUri(pinned.sessionId);
+  const nowMs = Date.now();
+  const hasBackgroundShell = liveSession?.hasBackgroundShell ?? false;
+  const backgroundLines = backgroundWorkTooltipLines(backgroundTasks, hasBackgroundShell, nowMs);
   treeItem.description = sessionDescription(pinned);
-  treeItem.tooltip = sessionTooltip(pinned, sessionIconSpec(iconState).label, status);
+  treeItem.tooltip = sessionTooltip(pinned, sessionIconSpec(iconState).label, status, backgroundLines);
   treeItem.iconPath = stateIcon(iconState);
   treeItem.contextValue = pinned.isTitleLocked === true ? `session.${state}.titleLocked` : `session.${state}`;
   const copyCount = liveSession?.processCount ?? 0;
@@ -279,6 +287,8 @@ function sessionTreeItem(
     treeItem.iconPath = stateIcon("duplicate");
     treeItem.description = [`${copyCount} copies running`, treeItem.description].filter(Boolean).join(" · ");
   }
+  const backgroundText = backgroundWorkDescription(backgroundTasks, hasBackgroundShell, nowMs);
+  treeItem.description = [backgroundText, treeItem.description].filter(Boolean).join(" · ");
   treeItem.command = { command: "overseer.clickSession", title: "Open", arguments: [pinned.sessionId] };
   return treeItem;
 }
@@ -292,7 +302,7 @@ function terminalTreeItem(pinned: PinnedSession, terminalSession: TerminalSessio
   treeItem.description = isOpen ? repoName : `${repoName} · closed`;
   const iconColorId = sessionIconSpec(isOpen ? "running" : "suspended").colorId;
   treeItem.iconPath = new vscode.ThemeIcon("terminal-bash", new vscode.ThemeColor(iconColorId));
-  treeItem.tooltip = sessionTooltip(pinned, `Terminal ${isOpen ? "open" : "closed"}`, status);
+  treeItem.tooltip = sessionTooltip(pinned, `Terminal ${isOpen ? "open" : "closed"}`, status, []);
   treeItem.contextValue = `terminal.${isOpen ? "open" : "closed"}`;
   treeItem.command = { command: "overseer.clickSession", title: "Open", arguments: [pinned.sessionId] };
   return treeItem;
@@ -320,11 +330,19 @@ function sessionPlace(pinned: PinnedSession): string {
 }
 
 // The Session sidebar holds the details; the hover names the session, its state, and where it runs.
-function sessionTooltip(pinned: PinnedSession, stateLabel: string, status: MarkedStatus | undefined): vscode.MarkdownString {
+function sessionTooltip(
+  pinned: PinnedSession,
+  stateLabel: string,
+  status: MarkedStatus | undefined,
+  backgroundLines: string[],
+): vscode.MarkdownString {
   const statusSuffix = status === undefined ? "" : ` · $(${status.icon}) ${escapeMarkdown(status.name)}`;
   const place = sessionPlace(pinned);
   const placeLine = place === "" ? "" : `\n\n${escapeMarkdown(place)}`;
-  const tooltip = new vscode.MarkdownString(`**${escapeMarkdown(pinnedSessionTitle(pinned))}** · ${stateLabel}${statusSuffix}${placeLine}`);
+  const backgroundText = backgroundLines.map((line) => `\n\n${line}`).join("");
+  const tooltip = new vscode.MarkdownString(
+    `**${escapeMarkdown(pinnedSessionTitle(pinned))}** · ${stateLabel}${statusSuffix}${placeLine}${backgroundText}`,
+  );
   tooltip.supportThemeIcons = true;
   return tooltip;
 }

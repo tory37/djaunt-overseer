@@ -7,6 +7,7 @@ export interface LiveSession {
   kind: string;
   status: LiveStatus;
   isWaitingWithBackgroundShell: boolean;
+  hasBackgroundShell: boolean;
   name: string | undefined;
   cwd: string | undefined;
   processCount: number;
@@ -64,6 +65,7 @@ export function parseAgentsJson(agentsJson: string): Map<string, LiveSession> {
       kind,
       status,
       isWaitingWithBackgroundShell: false,
+      hasBackgroundShell: false,
       name: typeof entry.name === "string" ? entry.name : undefined,
       cwd: typeof entry.cwd === "string" ? entry.cwd : undefined,
       processCount: 1,

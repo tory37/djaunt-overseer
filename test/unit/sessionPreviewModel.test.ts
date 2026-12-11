@@ -19,6 +19,7 @@ function liveSession(overrides: Partial<LiveSession>): LiveSession {
     kind: "interactive",
     status: "idle",
     isWaitingWithBackgroundShell: false,
+    hasBackgroundShell: false,
     name: undefined,
     cwd: undefined,
     processCount: 1,

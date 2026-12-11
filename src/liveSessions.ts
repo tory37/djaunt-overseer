@@ -48,7 +48,7 @@ export class LiveSessionMonitor implements vscode.Disposable {
     try {
       const agentsJson = await this.runClaude(["agents", "--json"]);
       const refreshedSessions = parseAgentsJson(agentsJson);
-      await this.markBackgroundShellWaits(refreshedSessions);
+      await this.markBackgroundShells(refreshedSessions);
       if (!sameLiveSessions(this.liveSessions, refreshedSessions)) {
         this.liveSessions = refreshedSessions;
         this.changeEmitter.fire();
@@ -59,16 +59,16 @@ export class LiveSessionMonitor implements vscode.Disposable {
     return this.liveSessions;
   }
 
-  private async markBackgroundShellWaits(liveSessions: Map<string, LiveSession>): Promise<void> {
-    const busySessions = [...liveSessions.values()].filter(
-      (liveSession) => liveSession.status === "busy" && liveSession.pid !== undefined,
-    );
+  // An idle session can hold a background shell too, so every session's file is read; only a busy one counts as waiting.
+  private async markBackgroundShells(liveSessions: Map<string, LiveSession>): Promise<void> {
+    const sessionsWithPid = [...liveSessions.values()].filter((liveSession) => liveSession.pid !== undefined);
     await Promise.all(
-      busySessions.map(async (liveSession) => {
+      sessionsWithPid.map(async (liveSession) => {
         const sessionFileText = await fs.promises
           .readFile(path.join(this.sessionsDir, `${liveSession.pid}.json`), "utf8")
           .catch(() => "");
-        liveSession.isWaitingWithBackgroundShell = sessionFileShowsBackgroundShell(sessionFileText);
+        liveSession.hasBackgroundShell = sessionFileShowsBackgroundShell(sessionFileText);
+        liveSession.isWaitingWithBackgroundShell = liveSession.status === "busy" && liveSession.hasBackgroundShell;
       }),
     );
   }
@@ -161,6 +161,7 @@ function sameLiveSessions(left: Map<string, LiveSession>, right: Map<string, Liv
     const rightSession = right.get(sessionId);
     if (rightSession === undefined || rightSession.status !== leftSession.status ||
       rightSession.isWaitingWithBackgroundShell !== leftSession.isWaitingWithBackgroundShell ||
+      rightSession.hasBackgroundShell !== leftSession.hasBackgroundShell ||
       rightSession.pid !== leftSession.pid ||
       rightSession.processCount !== leftSession.processCount) {
       return false;

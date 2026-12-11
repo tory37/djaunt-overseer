@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { AnalyzerTrigger } from "./analyzerTrigger";
+import { BackgroundWorkMonitor } from "./backgroundWorkMonitor";
 import { CLOSE_OUT_REASON, closeOutsToApply } from "./closeOut";
 import { registerCommands } from "./commands";
 import { CompactMonitor, registerCompactHookCommands } from "./compactMonitor";
@@ -75,6 +76,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   const analyzerTrigger = new AnalyzerTrigger({ liveMonitor, analyzer: sessionAnalyzer, findSessionMeta: findIndexedSession, log });
   const compactMonitor = new CompactMonitor(claudeHome, log);
+  const backgroundWork = new BackgroundWorkMonitor({ claudeHome, liveMonitor, findSessionMeta: findIndexedSession, log });
   // The Office bridge comes later (it needs the session focus); the portraits only reach it when they draw.
   let officeBridge: OfficeBridge | undefined;
   const officeConnection = new vscode.EventEmitter<void>();
@@ -87,6 +89,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const createSectionTree = (section: SessionSection, viewId: string) => {
     const provider = new SessionTreeProvider(
       section, sessionIndex, liveMonitor, registry, compactMonitor, () => sessionAnalyzer.analyzerTitles(), portraitIcons,
+      (sessionId) => backgroundWork.tasksFor(sessionId),
     );
     const view = vscode.window.createTreeView(viewId, {
       treeDataProvider: provider,
@@ -313,6 +316,12 @@ export function activate(context: vscode.ExtensionContext): void {
     ...registerJiraPanelCommands(jiraPanelProvider),
     sessionIndex.onDidChange(() => officePanelProvider.refresh()),
     compactMonitor.onDidChange(refreshTree),
+    backgroundWork,
+    sessionIndex.onDidChange(() => backgroundWork.refresh()),
+    backgroundWork.onDidChange(() => {
+      treeProvider.refresh();
+      terminalTreeProvider.refresh();
+    }),
     sessionAnalyzer.onDidChangeTitles(() => {
       officePanelProvider.refresh();
       treeProvider.refresh();

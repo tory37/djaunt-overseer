@@ -54,6 +54,7 @@ function liveSession(sessionId: string, status: LiveSession["status"], name?: st
     kind: "interactive",
     status,
     isWaitingWithBackgroundShell: false,
+    hasBackgroundShell: false,
     name,
     cwd: "/repo",
     processCount: 1,
@@ -61,7 +62,7 @@ function liveSession(sessionId: string, status: LiveSession["status"], name?: st
 }
 
 function busyWithBackgroundShell(sessionId: string): LiveSession {
-  return { ...liveSession(sessionId, "busy"), isWaitingWithBackgroundShell: true };
+  return { ...liveSession(sessionId, "busy"), isWaitingWithBackgroundShell: true, hasBackgroundShell: true };
 }
 
 describe("where are we paths", () => {
