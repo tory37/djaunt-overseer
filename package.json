@@ -179,6 +179,18 @@
         "icon": "$(bell-slash)"
       },
       {
+        "command": "overseer.office.allDCOn",
+        "title": "All DC: Everyone in the Office Suits Up as a DC Hero",
+        "category": "Overseer",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "overseer.office.allDCOff",
+        "title": "All DC Is On: Back to Street Clothes",
+        "category": "Overseer",
+        "icon": "$(person)"
+      },
+      {
         "command": "overseer.office.toggleNight",
         "title": "Office Day / Night for Ten Minutes",
         "category": "Overseer",
@@ -785,14 +797,24 @@
           "group": "navigation@7"
         },
         {
+          "command": "overseer.office.allDCOn",
+          "when": "view == overseer.office && !config.officeSim.allDC",
+          "group": "navigation@8"
+        },
+        {
+          "command": "overseer.office.allDCOff",
+          "when": "view == overseer.office && config.officeSim.allDC",
+          "group": "navigation@8"
+        },
+        {
           "command": "overseer.office.customizeYou",
           "when": "view == overseer.office",
-          "group": "navigation@8"
+          "group": "navigation@9"
         },
         {
           "command": "overseer.office.openSettings",
           "when": "view == overseer.office",
-          "group": "navigation@9"
+          "group": "navigation@10"
         }
       ],
       "view/item/context": [
@@ -1209,6 +1231,14 @@
         {
           "command": "overseer.office.quietOff",
           "when": "config.officeSim.quiet"
+        },
+        {
+          "command": "overseer.office.allDCOn",
+          "when": "!config.officeSim.allDC"
+        },
+        {
+          "command": "overseer.office.allDCOff",
+          "when": "config.officeSim.allDC"
         }
       ],
       "editor/title": [
