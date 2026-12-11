@@ -37,6 +37,19 @@ describe("Registry", () => {
     expect(registry.linkMarks("old")).toEqual({ "ticket:PROJ-1": "pinned", "pr:9": "pinned", "ticket:PROJ-2": "removed" });
   });
 
+  it("stores ready sessions and skips a write that changes nothing", async () => {
+    const registry = new Registry(memoryStore());
+    let changeCount = 0;
+    registry.onDidChange(() => changeCount++);
+
+    await registry.setReadySessionIds(["a", "b"]);
+    await registry.setReadySessionIds(["a", "b"]);
+
+    expect(registry.readySessionIds()).toEqual(["a", "b"]);
+    expect(registry.isReady("b")).toBe(true);
+    expect(changeCount).toBe(1);
+  });
+
   it("tells never-stored applied close-outs apart from none, and adds to them", async () => {
     const registry = new Registry(memoryStore());
     expect(registry.appliedCloseOutIds()).toBeUndefined();

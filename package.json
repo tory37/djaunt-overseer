@@ -1646,6 +1646,12 @@
           "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(~spin)?$",
           "markdownDescription": "[Codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) for a session that is compacting. Needs **Overseer: Install Compact Hooks**. Set its color with `overseer.sessionCompacting` in `workbench.colorCustomizations`, or in **Overseer: Session Icon Settings…**."
         },
+        "overseer.sessionIcons.ready": {
+          "type": "string",
+          "default": "bell-dot",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(~spin)?$",
+          "markdownDescription": "[Codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) for a session that finished a turn while you looked elsewhere. It clears when you focus the session. Set its color with `overseer.sessionReady` in `workbench.colorCustomizations`, or in **Overseer: Session Icon Settings…**."
+        },
         "overseer.sessionIcons.running": {
           "type": "string",
           "default": "terminal",
@@ -1833,6 +1839,16 @@
           "light": "terminal.ansiBlue",
           "highContrast": "terminal.ansiBlue",
           "highContrastLight": "terminal.ansiBlue"
+        }
+      },
+      {
+        "id": "overseer.sessionReady",
+        "description": "Overseer sidebar icon: ready to look at.",
+        "defaults": {
+          "dark": "terminal.ansiMagenta",
+          "light": "terminal.ansiMagenta",
+          "highContrast": "terminal.ansiMagenta",
+          "highContrastLight": "terminal.ansiMagenta"
         }
       },
       {

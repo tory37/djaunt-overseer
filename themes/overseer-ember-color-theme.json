@@ -229,6 +229,7 @@
     "overseer.sessionWorking": "#FF6B2C",
     "overseer.sessionRunning": "#47D9A4",
     "overseer.sessionCompacting": "#75D9F4",
+    "overseer.sessionReady": "#EA73C4",
     "overseer.sessionElsewhere": "#F6C040",
     "overseer.sessionSuspended": "#948677",
     "overseer.sessionDuplicate": "#FA444E",

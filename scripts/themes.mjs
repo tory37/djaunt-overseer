@@ -14,7 +14,7 @@ export const THEMES = {
     accent: "#D4A017", accentHi: "#F0C24B", onAccent: "#0D0C0A",
     red: "#E0624A", orange: "#E08A55", yellow: "#F0C24B", green: "#5FBF7A", blue: "#6FA8E8", purple: "#9F8AE6", cyan: "#7FD8F0", pink: "#E07AA8",
     kw: "#F0C24B", fn: "#8DB7EC", str: "#9CCB86", num: "#E89A6A", type: "#B4A2EE", cnst: "#7FD8F0", prop: "#C8C0AE", cmt: "#6E6858", punc: "#8E887A",
-    roles: { secondary: "cyan", param: "pink", tag: "red", attr: "orange", brackets: ["pink", "green", "orange", "purple"], elsewhere: "orange", duplicate: "yellow", groupIcons: ["pink", "green", "purple", "orange"] },
+    roles: { secondary: "cyan", param: "pink", tag: "red", attr: "orange", brackets: ["pink", "green", "orange", "purple"], elsewhere: "orange", duplicate: "yellow", ready: "pink", groupIcons: ["pink", "green", "purple", "orange"] },
   },
   ember: {
     label: "Overseer Ember", kind: "dark",
@@ -24,7 +24,7 @@ export const THEMES = {
     accent: "#FF6B2C", accentHi: "#FF9560", onAccent: "#100A07",
     red: "#F0505A", orange: "#FF9560", yellow: "#F2C14E", green: "#54D7A7", blue: "#7F9BF0", purple: "#B48AE8", cyan: "#7FD8F0", pink: "#E07AC0",
     kw: "#FF9560", fn: "#8FA8F2", str: "#7FDDB5", num: "#F2C14E", type: "#D98BCF", cnst: "#7FD8F0", prop: "#C8BCAE", cmt: "#6F6255", punc: "#948677",
-    roles: { secondary: "cyan", param: "pink", tag: "red", attr: "yellow", brackets: ["yellow", "green", "purple", "pink"], elsewhere: "yellow", duplicate: "red", groupIcons: ["green", "purple", "yellow", "pink"] },
+    roles: { secondary: "cyan", param: "pink", tag: "red", attr: "yellow", brackets: ["yellow", "green", "purple", "pink"], elsewhere: "yellow", duplicate: "red", ready: "pink", groupIcons: ["green", "purple", "yellow", "pink"] },
   },
   frost: {
     label: "Overseer Frost", kind: "dark",
@@ -34,7 +34,7 @@ export const THEMES = {
     accent: "#6BA4FF", accentHi: "#A6C8FF", onAccent: "#060B14",
     red: "#F06A6A", orange: "#F0B46B", yellow: "#EED27A", green: "#6BD6B5", blue: "#6BA4FF", purple: "#B58CE8", cyan: "#7FD8F0", pink: "#E88CC4",
     kw: "#B58CE8", fn: "#6BA4FF", str: "#6BD6B5", num: "#F0B46B", type: "#E8A6C8", cnst: "#7FD8F0", prop: "#B9C3D3", cmt: "#5F6B80", punc: "#8590A3",
-    roles: { secondary: "purple", param: "yellow", tag: "pink", attr: "orange", brackets: ["cyan", "orange", "green", "pink"], elsewhere: "orange", duplicate: "yellow", groupIcons: ["green", "yellow", "pink", "orange"] },
+    roles: { secondary: "purple", param: "yellow", tag: "pink", attr: "orange", brackets: ["cyan", "orange", "green", "pink"], elsewhere: "orange", duplicate: "yellow", ready: "pink", groupIcons: ["green", "yellow", "pink", "orange"] },
   },
   parchment: {
     label: "Overseer Parchment", kind: "light",
@@ -44,7 +44,7 @@ export const THEMES = {
     accent: "#86610F", accentHi: "#A87A12", onAccent: "#F8F3E7",
     red: "#B5352A", orange: "#9A5017", yellow: "#785700", green: "#24723F", blue: "#2C66A8", purple: "#674FB6", cyan: "#18687D", pink: "#AD3670",
     kw: "#8A5E00", fn: "#2C66A8", str: "#3A7429", num: "#9A5017", type: "#674FB6", cnst: "#18687D", prop: "#554D40", cmt: "#857B68", punc: "#655D4F",
-    roles: { secondary: "blue", param: "pink", tag: "red", attr: "orange", brackets: ["purple", "green", "orange", "pink"], elsewhere: "orange", duplicate: "yellow", groupIcons: ["green", "purple", "pink", "red"] },
+    roles: { secondary: "blue", param: "pink", tag: "red", attr: "orange", brackets: ["purple", "green", "orange", "pink"], elsewhere: "orange", duplicate: "yellow", ready: "pink", groupIcons: ["green", "purple", "pink", "red"] },
   },
 };
 
@@ -426,11 +426,12 @@ const accentIconColor = (theme) => (theme.kind === "dark" ? theme.accent : mix(t
 const LIGHT_TERMINAL_ICON_DARKEN = 0.15;
 const terminalIconColor = (theme) => (theme.kind === "dark" ? theme.green : mix(theme.green, "#000000", LIGHT_TERMINAL_ICON_DARKEN));
 
-// The tree's session state icons. Elsewhere and duplicate pick hues that stay clear of the accent.
+// The tree's session state icons. Elsewhere, duplicate, and ready pick hues that stay clear of the accent.
 export const sessionStateColors = (theme) => ({
   "overseer.sessionWorking": accentIconColor(theme),
   "overseer.sessionRunning": theme.green,
   "overseer.sessionCompacting": theme.secondary,
+  "overseer.sessionReady": theme[theme.roles.ready],
   "overseer.sessionElsewhere": theme[theme.roles.elsewhere],
   "overseer.sessionSuspended": theme.muted,
   "overseer.sessionDuplicate": theme[theme.roles.duplicate],

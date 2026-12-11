@@ -34,6 +34,7 @@ describe("badgeStyle", () => {
     expect(badgeStyle("working")).toEqual({ pulse: true, dimmed: false });
     expect(badgeStyle("compacting").pulse).toBe(true);
     expect(badgeStyle("running")).toEqual({ pulse: false, dimmed: false });
+    expect(badgeStyle("ready")).toEqual({ pulse: false, dimmed: false });
     expect(badgeStyle("suspended")).toEqual({ pulse: false, dimmed: true });
   });
 });

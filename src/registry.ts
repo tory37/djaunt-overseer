@@ -52,6 +52,7 @@ const WORKSPACE_SNAPSHOTS_KEY = "overseer.workspaceSnapshots";
 const AVATAR_SEEDS_KEY = "overseer.avatarSeeds";
 const AVATAR_LOOKS_KEY = "overseer.avatarLooks";
 const APPLIED_CLOSE_OUTS_KEY = "overseer.appliedCloseOuts";
+const READY_SESSIONS_KEY = "overseer.readySessionIds";
 
 export type LinkMark = "pinned" | "removed";
 export type LinkMarks = Record<string, LinkMark>;
@@ -348,6 +349,23 @@ export class Registry {
   async addAppliedCloseOuts(closeOutIds: string[]): Promise<void> {
     const storedIds = this.appliedCloseOutIds() ?? [];
     await this.write(APPLIED_CLOSE_OUTS_KEY, [...new Set([...storedIds, ...closeOutIds])]);
+  }
+
+  readySessionIds(): string[] {
+    return this.store.get<string[]>(READY_SESSIONS_KEY) ?? [];
+  }
+
+  isReady(sessionId: string): boolean {
+    return this.readySessionIds().includes(sessionId);
+  }
+
+  // Skips an unchanged list, since every write refreshes the tree.
+  async setReadySessionIds(sessionIds: string[]): Promise<void> {
+    const storedIds = this.readySessionIds();
+    const isUnchanged = storedIds.length === sessionIds.length && storedIds.every((sessionId, index) => sessionId === sessionIds[index]);
+    if (!isUnchanged) {
+      await this.write(READY_SESSIONS_KEY, sessionIds);
+    }
   }
 
   workspaces(): Workspace[] {

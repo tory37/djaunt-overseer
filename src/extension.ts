@@ -7,6 +7,8 @@ import { CompactMonitor, registerCompactHookCommands } from "./compactMonitor";
 import { PinnedSession, SessionSection } from "./grouping";
 import { displayTitle, SessionMeta } from "./indexer";
 import { LiveSessionMonitor } from "./liveSessions";
+import { liveTransitions } from "./liveTransitions";
+import { nextReadyIds, readyIdsAfterFocus } from "./readyState";
 import { defaultClaudeHome } from "./paths";
 import { Registry } from "./registry";
 import { SessionIndex } from "./sessionIndex";
@@ -151,9 +153,18 @@ export function activate(context: vscode.ExtensionContext): void {
     repoService.setRepos(await resolveRepos(pinnedSessions(), createGitRootResolver()));
   };
 
+  // Counts only ready sessions pinned in this view and still live, so ids left over from a closed window don't count.
+  const updateReadyBadge = (): void => {
+    const readyCount = treeProvider
+      .pinnedSessions()
+      .filter((pinned) => registry.isReady(pinned.sessionId) && liveMonitor.get(pinned.sessionId) !== undefined).length;
+    const sessionWord = readyCount === 1 ? "session" : "sessions";
+    treeView.badge = readyCount === 0 ? undefined : { value: readyCount, tooltip: `${readyCount} ${sessionWord} ready to look at` };
+  };
   const refreshTree = (): void => {
     treeProvider.refresh();
     terminalTreeProvider.refresh();
+    updateReadyBadge();
     void updateRepos();
   };
   const adoptRevivedTerminals = async (): Promise<void> => {
@@ -212,11 +223,29 @@ export function activate(context: vscode.ExtensionContext): void {
     sessionTitle,
   });
   const sessionFocus = new SessionFocusTracker(sessionPreview);
+  const clearFocusedReady = (): void => {
+    void registry.setReadySessionIds(readyIdsAfterFocus(registry.readySessionIds(), sessionFocus.focusedSessionId()));
+  };
   sessionFocus.onDidChange(() => {
     if (sessionFocus.focusSource() === "terminal") {
       sessionPreview.close();
     }
+    clearFocusedReady();
   });
+  let previousLiveStatuses = liveMonitor.statuses();
+  const updateReadySessions = (): void => {
+    const currentStatuses = liveMonitor.statuses();
+    const transitions = liveTransitions(previousLiveStatuses, currentStatuses);
+    previousLiveStatuses = currentStatuses;
+    const backgroundShellIds = new Set([...currentStatuses.keys()].filter((sessionId) => liveMonitor.get(sessionId)?.hasBackgroundShell));
+    void registry.setReadySessionIds(nextReadyIds({
+      readyIds: registry.readySessionIds(),
+      transitions,
+      currentStatuses,
+      focusedSessionId: sessionFocus.focusedSessionId(),
+      backgroundShellIds,
+    }));
+  };
   const sceneEvents = new SceneEventDirector();
   const officePanelProvider = new OfficeBridge({
     liveMonitor,
@@ -330,6 +359,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     ...registerCompactHookCommands(context, claudeHome, log),
     liveMonitor.onDidChange(() => {
+      updateReadySessions();
       refreshTree();
       void adoptRevivedTerminals();
     }),
@@ -360,6 +390,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.onDidChangeWindowState((windowState) => {
       if (windowState.focused) {
         registry.notifyExternalChange();
+        clearFocusedReady();
         statusConfig.notifyExternalChange();
         void sessionAnalyzer.reloadTitles(registry.pinnedSessionIds());
         repoService.refreshAll();

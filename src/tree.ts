@@ -96,6 +96,7 @@ export class SessionTreeProvider
       status,
       portrait,
       this.backgroundTasks(sessionId),
+      this.registry.isReady(sessionId),
     );
   }
 
@@ -242,7 +243,7 @@ function groupTreeItem(group: SessionGroup, isCollapsed: boolean, iconColorId: s
   return treeItem;
 }
 
-type SessionState = Exclude<SessionIconState, "duplicate" | "compacting">;
+type SessionState = Exclude<SessionIconState, "duplicate" | "compacting" | "ready">;
 
 function sessionState(sessionId: string, liveSession: LiveSession | undefined): SessionState {
   const hasTerminalHere = findSessionTerminal(sessionId) !== undefined;
@@ -250,6 +251,14 @@ function sessionState(sessionId: string, liveSession: LiveSession | undefined): 
     return liveSession?.status === "busy" ? "working" : "running";
   }
   return liveSession === undefined ? "suspended" : "elsewhere";
+}
+
+function overlayIconState(state: SessionState, isCompacting: boolean, isReady: boolean): SessionIconState {
+  if (isCompacting) {
+    return "compacting";
+  }
+  const isIdleAndLive = state === "running" || state === "elsewhere";
+  return isReady && isIdleAndLive ? "ready" : state;
 }
 
 type PortraitIcon = (state: SessionIconState) => vscode.Uri | undefined;
@@ -266,12 +275,13 @@ function sessionTreeItem(
   status: MarkedStatus | undefined,
   portrait: PortraitIcon | undefined,
   backgroundTasks: BackgroundTask[],
+  isReady: boolean,
 ): vscode.TreeItem {
   const state = sessionState(pinned.sessionId, liveSession);
   // With portraits on, the row shows the session's pixel guy and the state is the badge in his corner.
   const stateIcon = (iconState: SessionIconState) => portrait?.(iconState) ?? sessionStateIcon(iconState);
-  // The menu still follows the running state; only the icon and tooltip say compacting.
-  const iconState: SessionIconState = isCompacting && liveSession !== undefined ? "compacting" : state;
+  // The menu still follows the running state; only the icon and tooltip say compacting or ready.
+  const iconState = overlayIconState(state, isCompacting && liveSession !== undefined, isReady);
   const treeItem = new vscode.TreeItem(pinnedSessionTitle(pinned), vscode.TreeItemCollapsibleState.None);
   treeItem.id = `session:${pinned.sessionId}`;
   treeItem.resourceUri = sessionStatusUri(pinned.sessionId);

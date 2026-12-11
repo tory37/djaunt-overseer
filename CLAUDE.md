@@ -27,7 +27,7 @@ F5 opens the Extension Development Host. Cmd+R reloads only there; in normal VS 
 | `sessionIndex.ts` | Holds the current index and refreshes it on file changes. |
 | `gitRoots.ts` | Directory to git root, memoized. Worktrees map to the main repo. |
 | `liveParse.ts` / `liveSessions.ts` | `claude agents --json` plus a watch on `~/.claude/sessions` for busy/idle status. Every session's `sessions/<pid>.json` is read: `shell` sets `hasBackgroundShell`, and on a busy session `isWaitingWithBackgroundShell` (it waits for input with a background shell). Only Where Are We reads the second. |
-| `registry.ts` | globalState: pinned ids, user groups, assignments, labels, title locks, pending sessions, group and session order, pixel guy seeds, applied close-outs. One key per field so two windows don't clobber each other. |
+| `registry.ts` | globalState: pinned ids, user groups, assignments, labels, title locks, pending sessions, group and session order, pixel guy seeds, applied close-outs, ready sessions. One key per field so two windows don't clobber each other. |
 | `grouping.ts` | Pure: builds the group list. User groups, then Ungrouped, then the saved order on top. |
 | `sessionTitle.ts` | Pure: the shown session title (locked label, analyzer title, label, indexed title) and the label's ticket keys the title hides. Grouping still reads the label. |
 | `reorder.ts` | Pure: drag reorder (`moveBeside`) and saved-order sort. |
@@ -61,6 +61,7 @@ F5 opens the Extension Development Host. Cmd+R reloads only there; in normal VS 
 | `analyzerGates.ts` | Pure: the `overseer.analyzer.*` gate settings and `shouldAutoAnalyze`: auto on, not in flight, new prompts (none needed by default), new KB or a new link, cooldown. |
 | `analysisLock.ts` | `<sid>.lock` beside the analysis file: exclusive create with pid and time. Stale after 5 minutes or a dead pid. |
 | `liveTransitions.ts` | Pure: busy-to-idle and left-idle sessions between two live status maps. |
+| `readyState.ts` | Pure: the sessions ready to look at. A session that goes busy to idle while not focused and not on a background shell is ready until you focus it, it goes busy, or it ends. The tree shows it with the `ready` icon over running or elsewhere, and the Sessions view badge counts them. |
 | `analyzerTrigger.ts` | Starts an `idleSeconds` timer on busy to idle, cancels it on busy or end, then calls `autoAnalyze`. |
 | `sessionLinks.ts` | Scans a session's transcript for links when the analyzer, the Session sidebar, or the preview asks. Resumes from the cached offset, at most 2 scans at once. |
 | `sessionSummary.ts` / `sessionSummaries.ts` | Summary for the sidebar and preview: newest of Claude Code's recap (`away_summary`) and an on-click Haiku summary of the transcript tail. |
@@ -117,7 +118,7 @@ F5 opens the Extension Development Host. Cmd+R reloads only there; in normal VS 
 - Send slash commands only when the session is idle. Typed input is lost while Claude is busy.
 - Never resume a session that is live elsewhere. Two processes on one transcript corrupt it. Offer a fork.
 - Session names reach the shell. Quote with `quoteForShell` and strip newlines.
-- Keep logic that can be pure in pure modules (`grouping`, `reorder`, `terminalTabOrder`, `repoFilter`, `liveParse`, `ticket`, `linkCandidates`, `backgroundWork`, `backgroundWorkText`, `candidateEnrichment`, `linkView`, `linkStatus`, `jiraQueries`, `jiraFilter`, `jiraTicketsView`, `claudeLaunch`, `handoff`, `whereAreWe`, `analysisState`, `workstreamEdits`, `legacyDeclarations`, `analysisSeed`, `analyzerDigest`, `analyzerOps`, `analyzerUsage`, `analyzerEval`, `analyzerFlags`, `analyzerGates`, `workstreamDisplay`, `liveTransitions`, `resourceRows`, `sessionFocusState`, `sessionPreviewModel`, `sessionSidebarText`, `sessionTitle`, `tabSpotlight`, `groupIcons`, `repoColors`, `sceneEventSchedule`, `portraitBadge`, `officeAgents`, `officeSettingsMigration`, `closeOut`) and test it there. `vscode` can't be imported in unit tests.
+- Keep logic that can be pure in pure modules (`grouping`, `reorder`, `terminalTabOrder`, `repoFilter`, `liveParse`, `ticket`, `linkCandidates`, `backgroundWork`, `backgroundWorkText`, `candidateEnrichment`, `linkView`, `linkStatus`, `jiraQueries`, `jiraFilter`, `jiraTicketsView`, `claudeLaunch`, `handoff`, `whereAreWe`, `analysisState`, `workstreamEdits`, `legacyDeclarations`, `analysisSeed`, `analyzerDigest`, `analyzerOps`, `analyzerUsage`, `analyzerEval`, `analyzerFlags`, `analyzerGates`, `workstreamDisplay`, `liveTransitions`, `readyState`, `resourceRows`, `sessionFocusState`, `sessionPreviewModel`, `sessionSidebarText`, `sessionTitle`, `tabSpotlight`, `groupIcons`, `repoColors`, `sceneEventSchedule`, `portraitBadge`, `officeAgents`, `officeSettingsMigration`, `closeOut`) and test it there. `vscode` can't be imported in unit tests.
 - The agent is not told about Overseer. Sessions launch as plain `claude`. The extension derives tracking from transcripts.
 - New commands need an entry in `contributes.commands`, a menu `when` clause, and `"when": "false"` under `commandPalette` if they need a tree node.
 

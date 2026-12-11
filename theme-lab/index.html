@@ -456,6 +456,7 @@
         const STATE_LOOK = {
             working: { icon: 'LoaderCircle', key: 'overseer.sessionWorking', label: 'working in this window' },
             compacting: { icon: 'RefreshCw', key: 'overseer.sessionCompacting', label: 'compacting' },
+            ready: { icon: 'BellDot', key: 'overseer.sessionReady', label: 'ready to look at' },
             running: { icon: 'SquareTerminal', key: 'overseer.sessionRunning', label: 'running in this window' },
             elsewhere: { icon: 'AppWindow', key: 'overseer.sessionElsewhere', label: 'running outside this window' },
             suspended: { icon: 'Pause', key: 'overseer.sessionSuspended', label: 'suspended' },
@@ -468,11 +469,12 @@
             blocked: { key: 'overseer.statusRed', badge: 'B', name: 'Blocked' },
         };
 
-        // The row description is only the ticket keys the shown title hides.
+        // The row description leads with background work, then the ticket keys the shown title hides.
         const SESSION_GROUPS = [
             { name: 'Login sprint', kind: 'user', sessions: [
                 { title: 'Login session timeout', detail: 'PROJ-2571', state: 'working' },
                 { title: 'Refresh window PR', detail: '', state: 'running', status: 'review', isSelected: true },
+                { title: 'Retry queue cleanup', detail: '1 agent · watching', state: 'ready' },
             ] },
             { name: 'Billing export', kind: 'user', sessions: [
                 { title: 'Chunked billing export', detail: 'OPS-4410', state: 'elsewhere' },

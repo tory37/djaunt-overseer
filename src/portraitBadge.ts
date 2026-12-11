@@ -21,6 +21,7 @@ const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const DEFAULT_BADGE_COLORS: Record<SessionIconState, { dark: string; light: string }> = {
   working: { dark: "#0DBC79", light: "#00BC00" },
   compacting: { dark: "#2472C8", light: "#0451A5" },
+  ready: { dark: "#BC3FBC", light: "#BC05BC" },
   running: { dark: "#0DBC79", light: "#00BC00" },
   elsewhere: { dark: "#E5E510", light: "#949800" },
   suspended: { dark: "#C5C5C5", light: "#424242" },
