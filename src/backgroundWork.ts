@@ -26,6 +26,9 @@ const TASK_ID_TAG_PATTERN = /<task-id>\s*([^<\s]+)\s*<\/task-id>/;
 const STATUS_TAG_PATTERN = /<status>\s*([^<\s]+)\s*<\/status>/;
 // Launch acks name the id TaskStop takes: "agentId: a…", "with ID: b…", "(task b…".
 const LAUNCH_ACK_TASK_ID_PATTERN = /(?:agentId: |with ID: |\(task )([A-Za-z0-9_-]+)/;
+const MONITOR_LIFETIME_PATTERN = /expires in (\d+)([smh])\b/;
+const MONITOR_EXPIRED_EVENT_MARKER = "<event>[Monitor expired";
+const UNIT_MS: Record<string, number> = { s: 1000, m: 60 * 1000, h: 60 * 60 * 1000 };
 // Claude Code writes these as user records, but the user did not type them.
 const NON_PROMPT_PREFIXES = [
   "<local-command-stdout>",
@@ -58,9 +61,9 @@ export function foldBackgroundWork(state: BackgroundWorkState, lines: readonly u
 export function inFlightTasks(state: BackgroundWorkState, nowMs: number): BackgroundTask[] {
   return Object.values(state.openTasks)
     .filter((task) => {
-      const isExpiredWakeup = task.endsAtMs !== undefined && task.endsAtMs <= nowMs;
+      const isPastEnd = task.endsAtMs !== undefined && task.endsAtMs <= nowMs;
       const isStale = nowMs - task.startedAtMs > STALE_TASK_MS;
-      return !isExpiredWakeup && !isStale;
+      return !isPastEnd && !isStale;
     })
     .sort((left, right) => left.startedAtMs - right.startedAtMs);
 }
@@ -167,14 +170,20 @@ function foldToolResult(openTasks: Record<string, BackgroundTask>, toolResult: T
     return;
   }
   const taskId = LAUNCH_ACK_TASK_ID_PATTERN.exec(resultText)?.[1];
-  if (taskId !== undefined) {
-    openTasks[toolUseId] = { ...task, taskId };
-  }
+  const endsAtMs = task.kind === "monitor" ? monitorEndsAtMs(task.startedAtMs, resultText) : undefined;
+  openTasks[toolUseId] = { ...task, ...(taskId !== undefined && { taskId }), ...(endsAtMs !== undefined && { endsAtMs }) };
+}
+
+function monitorEndsAtMs(startedAtMs: number, ackText: string): number | undefined {
+  const lifetime = MONITOR_LIFETIME_PATTERN.exec(ackText);
+  return lifetime === null ? undefined : startedAtMs + Number(lifetime[1]) * UNIT_MS[lifetime[2]];
 }
 
 function closeFromNotification(openTasks: Record<string, BackgroundTask>, notificationText: string): void {
   const status = STATUS_TAG_PATTERN.exec(notificationText)?.[1]?.toLowerCase();
-  if (status === undefined || !FINAL_TASK_STATUSES.has(status)) {
+  // A Monitor's notices carry no status; its last one is an expiry event.
+  const isFinal = (status !== undefined && FINAL_TASK_STATUSES.has(status)) || notificationText.includes(MONITOR_EXPIRED_EVENT_MARKER);
+  if (!isFinal) {
     return;
   }
   const toolUseId = TOOL_USE_ID_TAG_PATTERN.exec(notificationText)?.[1];

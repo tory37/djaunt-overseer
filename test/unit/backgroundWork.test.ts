@@ -124,6 +124,27 @@ describe("foldBackgroundWork", () => {
     expect(openIds(asTextBlockTurn)).toEqual([]);
   });
 
+  it("keeps a monitor open through its events and closes it on the expiry event, which has no status or tool use id", () => {
+    const monitorNotice = (event: string) =>
+      JSON.stringify({
+        type: "queue-operation",
+        operation: "enqueue",
+        timestamp: isoAt(5 * MINUTE_MS),
+        content: `<task-notification>\n<task-id>bpcb4ksao</task-id>\n<summary>Monitor event: "Watch"</summary>\n<event>${event}</event>\n</task-notification>`,
+      });
+    const state = foldAll([toolUse("toolu_mon", "Monitor", { description: "Watch" }), toolResult("toolu_mon", MONITOR_ACK), monitorNotice("deploy 50%")]);
+    expect(openIds(state)).toEqual(["toolu_mon"]);
+
+    const expired = foldBackgroundWork(state, [monitorNotice("[Monitor expired after 30m with 1 event delivered. Re-arm it if you still need the watch.]")]);
+    expect(openIds(expired)).toEqual([]);
+  });
+
+  it("ends a monitor at the lifetime its launch ack names", () => {
+    const state = foldAll([toolUse("toolu_mon", "Monitor", { description: "Watch" }), toolResult("toolu_mon", MONITOR_ACK)]);
+    expect(inFlightTasks(state, START_MS + 29 * MINUTE_MS)).toHaveLength(1);
+    expect(inFlightTasks(state, START_MS + 30 * MINUTE_MS)).toHaveLength(0);
+  });
+
   it("closes a task whose result is an error", () => {
     const state = foldAll([
       toolUse("toolu_bad", "Bash", { command: "nope", run_in_background: true }),
