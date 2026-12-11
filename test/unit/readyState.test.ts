@@ -11,7 +11,6 @@ function inputs(overrides: Partial<ReadyInputs>): ReadyInputs {
     transitions: NO_TRANSITIONS,
     currentStatuses: new Map<string, LiveStatus>(),
     focusedSessionId: undefined,
-    backgroundShellIds: new Set<string>(),
     ...overrides,
   };
 }
@@ -32,16 +31,6 @@ describe("nextReadyIds", () => {
       transitions: { becameIdle: ["a"], leftIdle: [] },
       currentStatuses: new Map([["a", "idle"]]),
       focusedSessionId: "a",
-    }));
-
-    expect(next).toEqual([]);
-  });
-
-  it("doesn't mark a session that waits on a background shell", () => {
-    const next = nextReadyIds(inputs({
-      transitions: { becameIdle: ["a"], leftIdle: [] },
-      currentStatuses: new Map([["a", "idle"]]),
-      backgroundShellIds: new Set(["a"]),
     }));
 
     expect(next).toEqual([]);

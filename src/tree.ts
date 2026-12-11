@@ -4,7 +4,7 @@ import { BackgroundTask } from "./backgroundWork";
 import { backgroundWorkDescription, backgroundWorkTooltipLines } from "./backgroundWorkText";
 import { buildSectionGroups, PinnedSession, pinnedSessionTitle, SessionGroup, SessionSection } from "./grouping";
 import { SessionMeta } from "./indexer";
-import { LiveSession } from "./liveParse";
+import { LiveSession, turnStatus } from "./liveParse";
 import { LiveSessionMonitor } from "./liveSessions";
 import { groupIconColorId } from "./groupIcons";
 import { GroupRef, Registry, TerminalSession, userGroupRef } from "./registry";
@@ -248,7 +248,7 @@ type SessionState = Exclude<SessionIconState, "duplicate" | "compacting" | "read
 function sessionState(sessionId: string, liveSession: LiveSession | undefined): SessionState {
   const hasTerminalHere = findSessionTerminal(sessionId) !== undefined;
   if (hasTerminalHere) {
-    return liveSession?.status === "busy" ? "working" : "running";
+    return liveSession !== undefined && turnStatus(liveSession) === "busy" ? "working" : "running";
   }
   return liveSession === undefined ? "suspended" : "elsewhere";
 }

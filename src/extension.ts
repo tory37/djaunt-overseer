@@ -232,18 +232,16 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     clearFocusedReady();
   });
-  let previousLiveStatuses = liveMonitor.statuses();
+  let previousTurnStatuses = liveMonitor.turnStatuses();
   const updateReadySessions = (): void => {
-    const currentStatuses = liveMonitor.statuses();
-    const transitions = liveTransitions(previousLiveStatuses, currentStatuses);
-    previousLiveStatuses = currentStatuses;
-    const backgroundShellIds = new Set([...currentStatuses.keys()].filter((sessionId) => liveMonitor.get(sessionId)?.hasBackgroundShell));
+    const currentStatuses = liveMonitor.turnStatuses();
+    const transitions = liveTransitions(previousTurnStatuses, currentStatuses);
+    previousTurnStatuses = currentStatuses;
     void registry.setReadySessionIds(nextReadyIds({
       readyIds: registry.readySessionIds(),
       transitions,
       currentStatuses,
       focusedSessionId: sessionFocus.focusedSessionId(),
-      backgroundShellIds,
     }));
   };
   const sceneEvents = new SceneEventDirector();

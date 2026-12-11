@@ -75,6 +75,11 @@ export function parseAgentsJson(agentsJson: string): Map<string, LiveSession> {
 }
 
 // `claude agents --json` reports busy while a session waits for input with a background shell; only sessions/<pid>.json says "shell".
+// The agents list calls a session busy while its turn waits on a background shell or Monitor; its session file says shell.
+export function turnStatus(liveSession: LiveSession): LiveStatus {
+  return liveSession.status === "busy" && liveSession.hasBackgroundShell ? "idle" : liveSession.status;
+}
+
 export function sessionFileShowsBackgroundShell(sessionFileText: string): boolean {
   try {
     const sessionFile: unknown = JSON.parse(sessionFileText);

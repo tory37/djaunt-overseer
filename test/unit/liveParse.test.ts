@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAgentsJson, sessionFileShowsBackgroundShell } from "../../src/liveParse";
+import { LiveSession, parseAgentsJson, sessionFileShowsBackgroundShell, turnStatus } from "../../src/liveParse";
 
 describe("parseAgentsJson", () => {
   it("keeps interactive and running background sessions, drops finished ones", () => {
@@ -47,5 +47,29 @@ describe("sessionFileShowsBackgroundShell", () => {
 
   it.each([["not json"], ["null"], ["[]"], ["{}"], ["{\"status\": 3}"]])("is false for %s", (sessionFileText) => {
     expect(sessionFileShowsBackgroundShell(sessionFileText)).toBe(false);
+  });
+});
+
+describe("turnStatus", () => {
+  const session = (status: LiveSession["status"], hasBackgroundShell: boolean): LiveSession => ({
+    sessionId: "a",
+    agentId: undefined,
+    pid: 1,
+    kind: "interactive",
+    status,
+    isWaitingWithBackgroundShell: status === "busy" && hasBackgroundShell,
+    hasBackgroundShell,
+    name: undefined,
+    cwd: undefined,
+    processCount: 1,
+  });
+
+  it("counts a busy session waiting on a background shell or Monitor as idle", () => {
+    expect(turnStatus(session("busy", true))).toBe("idle");
+  });
+
+  it("keeps the agents list status otherwise", () => {
+    expect(turnStatus(session("busy", false))).toBe("busy");
+    expect(turnStatus(session("idle", true))).toBe("idle");
   });
 });

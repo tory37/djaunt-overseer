@@ -2,7 +2,7 @@ import { execFile } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
-import { LiveSession, LiveStatus, parseAgentsJson, sessionFileShowsBackgroundShell } from "./liveParse";
+import { LiveSession, LiveStatus, parseAgentsJson, sessionFileShowsBackgroundShell, turnStatus } from "./liveParse";
 import { executableNames, loginShellLookupCommand, resolveLoginShell } from "./loginShell";
 
 const POLL_INTERVAL_MS = 15_000;
@@ -35,6 +35,10 @@ export class LiveSessionMonitor implements vscode.Disposable {
 
   statuses(): Map<string, LiveStatus> {
     return new Map([...this.liveSessions].map(([sessionId, liveSession]) => [sessionId, liveSession.status]));
+  }
+
+  turnStatuses(): Map<string, LiveStatus> {
+    return new Map([...this.liveSessions].map(([sessionId, liveSession]) => [sessionId, turnStatus(liveSession)]));
   }
 
   refresh(): Promise<Map<string, LiveSession>> {
