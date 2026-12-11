@@ -26,7 +26,7 @@ F5 opens the Extension Development Host. Cmd+R reloads only there; in normal VS 
 | `indexCache.ts` | Cache keyed by path + mtime + size. Bump `CACHE_SCHEMA_VERSION` when `SessionMeta` changes. |
 | `sessionIndex.ts` | Holds the current index and refreshes it on file changes. |
 | `gitRoots.ts` | Directory to git root, memoized. Worktrees map to the main repo. |
-| `liveParse.ts` / `liveSessions.ts` | `claude agents --json` plus a watch on `~/.claude/sessions` for busy/idle status. Every session's `sessions/<pid>.json` is read: `shell` sets `hasBackgroundShell`, and on a busy session `isWaitingWithBackgroundShell` (it waits for input with a background shell). Only Where Are We reads the second. |
+| `liveParse.ts` / `liveSessions.ts` | `claude agents --json` plus a watch on `~/.claude/sessions` for busy/idle status. Every session's `sessions/<pid>.json` is read: `shell` sets `hasBackgroundShell`, and on a busy session `isWaitingWithBackgroundShell` (it waits for input with a background shell). Only Where Are We reads the second. `turnStatus` counts that busy session idle; the tree and ready state use it. |
 | `registry.ts` | globalState: pinned ids, user groups, assignments, labels, title locks, pending sessions, group and session order, pixel guy seeds, applied close-outs, ready sessions. One key per field so two windows don't clobber each other. |
 | `grouping.ts` | Pure: builds the group list. User groups, then Ungrouped, then the saved order on top. |
 | `sessionTitle.ts` | Pure: the shown session title (locked label, analyzer title, label, indexed title) and the label's ticket keys the title hides. Grouping still reads the label. |
