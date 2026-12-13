@@ -37,4 +37,22 @@ describe("coreLegends", () => {
       (t: number) => Math.max(0, Math.min(1, t)), { devicePixelRatio: 1 }, class { constructor(public x: number, public y: number) {} });
     expect(seen).toBe(12);
   });
+
+  it("sheds particles at the same rate at any frame rate", () => {
+    const shedIn = new Function("context", "palette", "width", "height", "window", "framesPerSecond", `
+      ${CREATURES_SCRIPT}
+      nextPassAt = Infinity;
+      let shed = 0;
+      for (let frame = 0; frame < 60 * framesPerSecond; frame++) {
+        drawCreatures(frame / framesPerSecond, "behind");
+        atRate(36, () => shed++);
+      }
+      return shed / 60;
+    `);
+    for (const framesPerSecond of [60, 30, 15]) {
+      const perSecond = shedIn(fakeContext(), {}, 320, 260, { devicePixelRatio: 1 }, framesPerSecond);
+      expect(perSecond).toBeGreaterThan(32);
+      expect(perSecond).toBeLessThan(40);
+    }
+  });
 });

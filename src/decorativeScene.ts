@@ -11,10 +11,17 @@ import {
   HACK_REVEAL_SECONDS,
 } from "./sceneEventSchedule";
 
+const FRAMES_PER_SECOND = 30;
+const BATTERY_FRAMES_PER_SECOND = 15;
+// The timer ends this long before the frame is due, so the animation frame after it lands on the due one.
+const FRAME_LEAD_MS = 5;
+
 // The shared shell for the decorative canvas views. The scene script gets canvas, context, width, height,
-// palette, color shading, and the 3D helpers, and must define draw(seconds, event). The loop pauses while the view is
-// hidden. A scene event (ERROR, HACK, or DEFENSE, from SceneEventDirector) recolors the palette while it plays, and the scene's
-// optional drawEvent(seconds, event) draws its part of the bit on top.
+// palette, color shading, and the 3D helpers, and must define draw(seconds, event). The loop runs at a
+// capped rate, slower on battery, and pauses while the view is hidden. A scene event (ERROR, HACK, or DEFENSE, from
+// SceneEventDirector) recolors the palette while it plays, and the scene's optional drawEvent(seconds, event) draws its
+// part of the bit on top.
+// Every canvas call crosses to the GPU process on its own, so a scene draws its many small shapes in a few calls.
 export function resolveDecorativeScene(webviewView: vscode.WebviewView, title: string, readoutsHtml: string, sceneScript: string): void {
   webviewView.webview.options = { enableScripts: true, localResourceRoots: [] };
   webviewView.webview.html = sceneHtml(crypto.randomBytes(16).toString("base64"), title, readoutsHtml, sceneScript);
@@ -77,6 +84,29 @@ ${readoutsHtml}
     };
   }
 
+  const FRAME_LEAD_MS = ${FRAME_LEAD_MS};
+  let frameInterval = 1000 / ${FRAMES_PER_SECOND};
+  let frameTimer = 0, frame = 0, nextFrameAt = 0;
+
+  // Drops whatever is pending first, so there is never a second loop.
+  function restartLoop() {
+    clearTimeout(frameTimer);
+    cancelAnimationFrame(frame);
+    nextFrameAt = 0;
+    if (!document.hidden) frame = requestAnimationFrame(loop);
+  }
+
+  async function watchBattery() {
+    try {
+      const battery = await navigator.getBattery();
+      const pace = () => { frameInterval = 1000 / (battery.charging ? ${FRAMES_PER_SECOND} : ${BATTERY_FRAMES_PER_SECOND}); };
+      battery.addEventListener("chargingchange", pace);
+      pace();
+    } catch {
+      // No battery API here: keep the normal rate.
+    }
+  }
+
   let width = 0, height = 0;
   new ResizeObserver(() => {
     const scale = window.devicePixelRatio || 1;
@@ -85,6 +115,7 @@ ${readoutsHtml}
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
     context.setTransform(scale, 0, 0, scale, 0, 0);
+    restartLoop();
   }).observe(canvas);
 
   function rotate([x, y, z], spin, tilt) {
@@ -100,13 +131,62 @@ ${readoutsHtml}
   }
 
   // Reads any CSS color back as numbers through the canvas, so a theme color can be shaded.
-  function rgbOf(color) {
+  function rgbaOf(color) {
     context.fillStyle = color;
     const normalized = context.fillStyle;
-    if (normalized.startsWith("#")) return [1, 3, 5].map((start) => parseInt(normalized.slice(start, start + 2), 16));
-    return (normalized.match(/[0-9.]+/g) || ["136", "136", "136"]).slice(0, 3).map(Number);
+    if (normalized.startsWith("#")) return [...[1, 3, 5].map((start) => parseInt(normalized.slice(start, start + 2), 16)), 1];
+    const [red, green, blue, alpha = 1] = (normalized.match(/[0-9.]+/g) || ["136", "136", "136"]).map(Number);
+    return [red, green, blue, alpha];
   }
+  const rgbOf = (color) => rgbaOf(color).slice(0, 3);
   const shade = ([red, green, blue], factor) => "rgb(" + [red, green, blue].map((channel) => Math.round(Math.min(255, channel * factor))).join(",") + ")";
+
+  // A pixel buffer for the shapes a scene has too many of. The scene blends them into pixels, then show() puts them on
+  // the canvas in one call.
+  function pixelLayer() {
+    const layerCanvas = document.createElement("canvas");
+    const layerContext = layerCanvas.getContext("2d");
+    let image = null;
+    const layer = { pixels: null, columns: 0, rows: 0, clear, show };
+
+    function clear(columns, rows) {
+      if (image !== null && layer.columns === columns && layer.rows === rows) {
+        layer.pixels.fill(0);
+        return;
+      }
+      layerCanvas.width = columns;
+      layerCanvas.height = rows;
+      image = layerContext.createImageData(columns, rows);
+      Object.assign(layer, { pixels: new Uint32Array(image.data.buffer), columns, rows });
+    }
+
+    // left and top are whole device pixels, so nothing is resampled.
+    function show(left, top) {
+      layerContext.putImageData(image, 0, 0);
+      context.save();
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.globalAlpha = 1;
+      context.drawImage(layerCanvas, left, top);
+      context.restore();
+    }
+    return layer;
+  }
+
+  const alphaOf = (pixel) => (pixel >>> 24) / 255;
+
+  // Mixes a color into one pixel (red in the low byte, alpha in the high one). The two alphas are what the color adds
+  // and what the old pixel keeps, so it can go over the old pixel or under it.
+  function blendPixel(pixels, at, red, green, blue, addedAlpha, keptAlpha) {
+    const alpha = addedAlpha + keptAlpha;
+    if (alpha <= 0) return;
+    const share = addedAlpha / alpha;
+    const pixel = pixels[at];
+    const oldRed = pixel & 255, oldGreen = (pixel >>> 8) & 255, oldBlue = (pixel >>> 16) & 255;
+    pixels[at] = (alpha * 255 + 0.5) << 24
+      | (oldBlue + (blue - oldBlue) * share + 0.5) << 16
+      | (oldGreen + (green - oldGreen) * share + 0.5) << 8
+      | (oldRed + (red - oldRed) * share + 0.5);
+  }
 
   const easeInOut = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   const clamp01 = (t) => Math.max(0, Math.min(1, t));
@@ -299,9 +379,11 @@ ${readoutsHtml}
 ${sceneScript}
   extension.postMessage({ type: "ready" });
 
-  let frame = 0;
   function loop(now) {
-    frame = requestAnimationFrame(loop);
+    // Paced by the clock, not by now: a frame asked for from a timer can run at once, with a time from before the timer.
+    const clock = performance.now();
+    nextFrameAt = Math.max(nextFrameAt, clock) + frameInterval;
+    frameTimer = setTimeout(() => { frame = requestAnimationFrame(loop); }, Math.max(0, nextFrameAt - clock - FRAME_LEAD_MS));
     context.clearRect(0, 0, width, height);
     if (width > 0 && height > 0) {
       const seconds = now / 1000;
@@ -332,11 +414,9 @@ ${sceneScript}
     }
     context.globalAlpha = 1;
   }
-  document.addEventListener("visibilitychange", () => {
-    cancelAnimationFrame(frame);
-    if (!document.hidden) frame = requestAnimationFrame(loop);
-  });
-  frame = requestAnimationFrame(loop);
+  document.addEventListener("visibilitychange", restartLoop);
+  watchBattery();
+  restartLoop();
 })();
 </script>
 </body>

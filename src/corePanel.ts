@@ -43,19 +43,70 @@ const GLOBE_SCRIPT = `
     return [width / 2 + x * radius * perspective, height / 2 - y * radius * perspective, z];
   }
 
-  function strokePath(points, spin, tilt, radius, color, lineWidth, near, far) {
-    context.strokeStyle = typeof color === "function" ? color(points[0][1]) : color;
+  // Segments and dots of one color and nearly one alpha share a single canvas path. The batches are reused every frame.
+  const ALPHA_STEP = 0.05;
+  const batches = [];
+  let batchCount = 0;
+
+  function addToBatch(color, z, near, far, ...coordinates) {
+    const steps = Math.ceil(Math.abs(near - far) / ALPHA_STEP) || 1;
+    const alpha = clamp01(depthAlpha(Math.round(((z + 1) / 2) * steps) / steps * 2 - 1, near, far));
+    let index = 0;
+    while (index < batchCount && (batches[index].color !== color || batches[index].alpha !== alpha)) index++;
+    if (index === batches.length) batches.push({ coordinates: [] });
+    const batch = batches[index];
+    if (index === batchCount) {
+      Object.assign(batch, { color, alpha, count: 0 });
+      batchCount++;
+    }
+    for (const coordinate of coordinates) batch.coordinates[batch.count++] = coordinate;
+  }
+
+  function strokeSegments(lineWidth) {
     context.lineWidth = lineWidth;
-    for (let index = 1; index < points.length; index++) {
-      if (typeof color === "function") context.strokeStyle = color((points[index - 1][1] + points[index][1]) / 2);
-      const [ax, ay, az] = project(rotate(points[index - 1], spin, tilt), radius);
-      const [bx, by, bz] = project(rotate(points[index], spin, tilt), radius);
-      context.globalAlpha = depthAlpha((az + bz) / 2, near, far);
+    for (let index = 0; index < batchCount; index++) {
+      const { color, alpha, coordinates, count } = batches[index];
+      context.strokeStyle = color;
+      context.globalAlpha = alpha;
       context.beginPath();
-      context.moveTo(ax, ay);
-      context.lineTo(bx, by);
+      for (let at = 0; at < count; at += 4) {
+        context.moveTo(coordinates[at], coordinates[at + 1]);
+        context.lineTo(coordinates[at + 2], coordinates[at + 3]);
+      }
       context.stroke();
     }
+    batchCount = 0;
+  }
+
+  function fillDots() {
+    for (let index = 0; index < batchCount; index++) {
+      const { color, alpha, coordinates, count } = batches[index];
+      context.fillStyle = color;
+      context.globalAlpha = alpha;
+      context.beginPath();
+      for (let at = 0; at < count; at += 3) {
+        const size = coordinates[at + 2];
+        context.rect(coordinates[at] - size / 2, coordinates[at + 1] - size / 2, size, size);
+      }
+      context.fill();
+    }
+    batchCount = 0;
+  }
+
+  function strokePath(points, spin, tilt, radius, color, lineWidth, near, far) {
+    strokePaths([points], spin, tilt, radius, () => color, lineWidth, near, far);
+  }
+
+  function strokePaths(paths, spin, tilt, radius, colorAt, lineWidth, near, far) {
+    paths.forEach((points) => {
+      let [fromX, fromY, fromZ] = project(rotate(points[0], spin, tilt), radius);
+      for (let index = 1; index < points.length; index++) {
+        const [toX, toY, toZ] = project(rotate(points[index], spin, tilt), radius);
+        addToBatch(colorAt((points[index - 1][1] + points[index][1]) / 2), (fromZ + toZ) / 2, near, far, fromX, fromY, toX, toY);
+        [fromX, fromY, fromZ] = [toX, toY, toZ];
+      }
+    });
+    strokeSegments(lineWidth);
   }
 
   function circle(segments, pointAt) {
@@ -70,6 +121,9 @@ const GLOBE_SCRIPT = `
     const ring = Math.sqrt(1 - y * y);
     return circle(48, (angle) => [Math.cos(angle) * ring, y, Math.sin(angle) * ring]);
   });
+  // Lines in one path don't add up where they cross, so crossing lines go in separate paths. All the meridians meet at
+  // the poles, and two paths keep most of the glow there.
+  const globeLines = [meridians.filter((_, index) => index % 2 === 0), meridians.filter((_, index) => index % 2 === 1), parallels];
   const orbit = circle(64, (angle) => [Math.cos(angle) * 1.32, Math.sin(angle) * 0.3, Math.sin(angle) * 1.28]);
 
   function slerpLifted(from, to, t) {
@@ -106,6 +160,8 @@ const GLOBE_SCRIPT = `
   const LOGOS = ${JSON.stringify(ORBIT_LOGOS)};
   const LOGO_SIZE = 0.55;
   const LOGO_THICKNESS = 0.12;
+  // From a logo's center to its farthest possible corner, in logo sizes.
+  const LOGO_REACH = Math.hypot(0.5, 0.5, LOGO_THICKNESS / 2);
   const LIGHT = [-0.35, 0.55, 0.76].map((component, _, vector) => component / Math.hypot(...vector));
   // Each logo becomes a cap shape plus one wall quad per outline edge. A wall's normal points out of its edge.
   const logoSolids = LOGOS.map((logo) => {
@@ -132,6 +188,7 @@ const GLOBE_SCRIPT = `
     const spread = (factor) => (slot * factor) % 1;
     return {
       logo,
+      layer: pixelLayer(),
       phase: (slot / flyerCount) * Math.PI * 2,
       node: spread(0.618) * Math.PI * 2,
       inclination: -0.6 + spread(0.414) * 1.2,
@@ -166,44 +223,85 @@ const GLOBE_SCRIPT = `
     return { flyer, center, across, up, normal };
   }
 
-  // An opaque extruded solid, painter's order: walls far to near, then the cap that faces the viewer. Every face is
+  // One wall and its outline on a pixel layer, under what is there already: solid inside the quad, then fading out. The
+  // quad is centered on (centerX, centerY) with sides (edgeX, edgeY) and (slideX, slideY), all in layer pixels.
+  function plotWall({ pixels, columns, rows }, centerX, centerY, edgeX, edgeY, slideX, slideY, outline, red, green, blue) {
+    const reach = outline / 2 + 0.5;
+    const halfWidth = (Math.abs(edgeX) + Math.abs(slideX)) / 2 + reach, halfHeight = (Math.abs(edgeY) + Math.abs(slideY)) / 2 + reach;
+    const firstColumn = Math.max(0, Math.floor(centerX - halfWidth)), endColumn = Math.min(columns, Math.ceil(centerX + halfWidth));
+    const endRow = Math.min(rows, Math.ceil(centerY + halfHeight));
+    const edgeLength = Math.hypot(edgeX, edgeY) || 1, slideLength = Math.hypot(slideX, slideY) || 1;
+    const halfArea = Math.abs(edgeX * slideY - edgeY * slideX) / 2;
+    for (let row = Math.max(0, Math.floor(centerY - halfHeight)); row < endRow; row++) {
+      for (let column = firstColumn; column < endColumn; column++) {
+        const at = row * columns + column;
+        const covered = alphaOf(pixels[at]);
+        if (covered === 1) continue;
+        const x = column + 0.5 - centerX, y = row + 0.5 - centerY;
+        const pastEdge = (Math.abs(x * edgeY - y * edgeX) - halfArea) / edgeLength;
+        const pastSlide = (Math.abs(x * slideY - y * slideX) - halfArea) / slideLength;
+        if (pastEdge >= reach || pastSlide >= reach) continue;
+        const coverage = pastEdge <= 0 && pastSlide <= 0 ? 1
+          : Math.min(1, reach - distanceToOutline(x, y, edgeX / 2, edgeY / 2, slideX / 2, slideY / 2));
+        if (coverage > 0) blendPixel(pixels, at, red, green, blue, coverage * (1 - covered), covered);
+      }
+    }
+  }
+
+  // From (x, y) to the nearest side of a centered quad with these half sides.
+  function distanceToOutline(x, y, halfEdgeX, halfEdgeY, halfSlideX, halfSlideY) {
+    return Math.sqrt(Math.min(
+      squaredDistanceToSide(x - halfSlideX, y - halfSlideY, halfEdgeX, halfEdgeY),
+      squaredDistanceToSide(x + halfSlideX, y + halfSlideY, halfEdgeX, halfEdgeY),
+      squaredDistanceToSide(x - halfEdgeX, y - halfEdgeY, halfSlideX, halfSlideY),
+      squaredDistanceToSide(x + halfEdgeX, y + halfEdgeY, halfSlideX, halfSlideY)));
+  }
+
+  // The side runs from -half to +half around the origin.
+  function squaredDistanceToSide(x, y, halfX, halfY) {
+    const along = Math.max(-1, Math.min(1, (x * halfX + y * halfY) / (halfX * halfX + halfY * halfY || 1)));
+    const awayX = x - along * halfX, awayY = y - along * halfY;
+    return awayX * awayX + awayY * awayY;
+  }
+
+  // An opaque extruded solid, walls near to far, each under the last, then the cap that faces the viewer. Every face is
   // lit by its angle to one light. Logo x runs along across, logo y (down) along -up, depth along normal.
   function drawSolid({ flyer, center, across, up, normal }, radius) {
     const perspective = 3 / (3 - center[2]);
     const scale = radius * LOGO_SIZE * perspective;
     const originX = width / 2 + center[0] * radius * perspective;
     const originY = height / 2 - center[1] * radius * perspective;
-    const screenX = (x, y, z) => originX + scale * (x * across[0] - y * up[0] + z * normal[0]);
-    const screenY = (x, y, z) => originY - scale * (x * across[1] - y * up[1] + z * normal[1]);
     const base = rgbOf(logoTintAt(Math.hypot(originX - width / 2, originY - height / 2)).dot);
     const distance = 0.7 + 0.3 * clamp01((center[2] / flyer.orbitRadius + 1) / 2);
     const half = LOGO_THICKNESS / 2;
     const nearZ = normal[2] >= 0 ? half : -half;
+
+    const { a: deviceScale, e: shiftX, f: shiftY } = context.getTransform();
+    const reach = Math.ceil((LOGO_REACH * radius * LOGO_SIZE * 3 / (3 - flyer.orbitRadius) + 1) * deviceScale);
+    const layerLeft = Math.round(originX * deviceScale + shiftX) - reach;
+    const layerTop = Math.round(originY * deviceScale + shiftY) - reach;
+    const solidX = originX * deviceScale + shiftX - layerLeft, solidY = originY * deviceScale + shiftY - layerTop;
+    const solidScale = scale * deviceScale;
+    const slideX = solidScale * LOGO_THICKNESS * normal[0], slideY = -solidScale * LOGO_THICKNESS * normal[1];
+    flyer.layer.clear(reach * 2, reach * 2);
+    const { walls } = flyer.logo;
+    walls.forEach((wall) => {
+      wall.depth = (wall.fromX + wall.toX) * across[2] - (wall.fromY + wall.toY) * up[2];
+    });
+    walls.sort((first, second) => second.depth - first.depth);
+    walls.forEach(({ fromX, fromY, toX, toY, normalX, normalY }) => {
+      const light = Math.abs(normalX * dot(across, LIGHT) - normalY * dot(up, LIGHT));
+      const wallShade = distance * (0.2 + 0.5 * light);
+      const middleX = (fromX + toX) / 2, middleY = (fromY + toY) / 2;
+      plotWall(flyer.layer,
+        solidX + solidScale * (middleX * across[0] - middleY * up[0]), solidY - solidScale * (middleX * across[1] - middleY * up[1]),
+        solidScale * ((toX - fromX) * across[0] - (toY - fromY) * up[0]), -solidScale * ((toX - fromX) * across[1] - (toY - fromY) * up[1]),
+        slideX, slideY, deviceScale, Math.min(255, base[0] * wallShade), Math.min(255, base[1] * wallShade), Math.min(255, base[2] * wallShade));
+    });
+    flyer.layer.show(layerLeft, layerTop);
+
     context.globalAlpha = 1;
-    context.lineWidth = 1;
     context.lineJoin = "round";
-
-    flyer.logo.walls
-      .map((wall) => {
-        const outward = [0, 1, 2].map((axis) => wall.normalX * across[axis] - wall.normalY * up[axis]);
-        const middleX = (wall.fromX + wall.toX) / 2, middleY = (wall.fromY + wall.toY) / 2;
-        return { wall, depth: middleX * across[2] - middleY * up[2], light: Math.abs(dot(outward, LIGHT)) };
-      })
-      .sort((first, second) => first.depth - second.depth)
-      .forEach(({ wall, light }) => {
-        const color = shade(base, distance * (0.2 + 0.5 * light));
-        context.fillStyle = color;
-        context.strokeStyle = color;
-        context.beginPath();
-        context.moveTo(screenX(wall.fromX, wall.fromY, half), screenY(wall.fromX, wall.fromY, half));
-        context.lineTo(screenX(wall.toX, wall.toY, half), screenY(wall.toX, wall.toY, half));
-        context.lineTo(screenX(wall.toX, wall.toY, -half), screenY(wall.toX, wall.toY, -half));
-        context.lineTo(screenX(wall.fromX, wall.fromY, -half), screenY(wall.fromX, wall.fromY, -half));
-        context.closePath();
-        context.fill();
-        context.stroke();
-      });
-
     context.save();
     context.transform(scale * across[0], -scale * across[1], -scale * up[0], scale * up[1],
       originX + scale * nearZ * normal[0], originY - scale * nearZ * normal[1]);
@@ -219,6 +317,7 @@ const GLOBE_SCRIPT = `
   // One event's moving parts: where the HACK infection starts, and the DEFENSE packets, sparks, and impact rings.
   let eventState = { start: null, origin: nodes[0], packets: [], sparks: [], rings: [], nextPacketAt: 0, lastHitAt: -9, shattered: false };
   let lastDrawSeconds = 0;
+  let frameSeconds = 0;
 
   function stateFor(event, seconds) {
     if (event === null || event.start === eventState.start) return eventState;
@@ -236,15 +335,16 @@ const GLOBE_SCRIPT = `
 
   // DEFENSE: hostile packets streak in from past the panel edges. Before the shield is up they hit the globe; after,
   // they burst on the shield. Safe shatters whatever is still in flight.
-  function drawDefense(seconds, event, radius, spin, tilt, dt) {
+  function drawDefense(seconds, event, radius, spin, tilt) {
     const state = eventState;
     const centerX = width / 2, centerY = height / 2;
     const shieldUp = event.beat >= 1 && (event.beat > 1 || event.beatAge > 0.4);
-    if (event.beat < 3 && seconds >= state.nextPacketAt) {
+    state.nextPacketAt = Math.max(state.nextPacketAt, seconds - frameSeconds);
+    while (event.beat < 3 && seconds >= state.nextPacketAt) {
       const angle = Math.random() * Math.PI * 2;
       const reach = Math.hypot(width, height) * 0.55;
       state.packets.push({ angle, distance: reach, speed: (event.beat === 2 ? 420 : 260) + Math.random() * 140 });
-      state.nextPacketAt = seconds + [0.14, 0.09, 0.04][event.beat] * (0.6 + Math.random() * 0.8);
+      state.nextPacketAt += [0.14, 0.09, 0.04][event.beat] * (0.6 + Math.random() * 0.8);
     }
     if (event.beat === 3 && !state.shattered) {
       state.shattered = true;
@@ -269,7 +369,7 @@ const GLOBE_SCRIPT = `
     const stopAt = shieldUp ? radius * SHIELD_RADIUS * 1.02 : radius * 0.95;
     context.lineCap = "round";
     state.packets = state.packets.filter((packet) => {
-      packet.distance -= packet.speed * dt;
+      packet.distance -= packet.speed * frameSeconds;
       const x = centerX + Math.cos(packet.angle) * packet.distance;
       const y = centerY + Math.sin(packet.angle) * packet.distance;
       if (packet.distance <= stopAt) {
@@ -305,13 +405,13 @@ const GLOBE_SCRIPT = `
     }
   }
 
-  function drawSparksAndRings(seconds, dt) {
+  function drawSparksAndRings(seconds) {
     const state = eventState;
     state.sparks = state.sparks.filter((spark) => {
-      spark.age += dt;
+      spark.age += frameSeconds;
       if (spark.age >= spark.life) return false;
-      spark.x += spark.vx * dt;
-      spark.y += spark.vy * dt;
+      spark.x += spark.vx * frameSeconds;
+      spark.y += spark.vy * frameSeconds;
       context.globalAlpha = 1 - spark.age / spark.life;
       context.fillStyle = spark.age < 0.08 ? "#fff" : spark.color;
       context.fillRect(spark.x - 1.25, spark.y - 1.25, 2.5, 2.5);
@@ -334,7 +434,7 @@ const GLOBE_SCRIPT = `
     const spin = seconds * 0.35;
     const tilt = 0.45 + Math.sin(seconds * 0.4) * 0.15;
     const radius = Math.min(width, height) * 0.36;
-    const dt = Math.min(0.1, Math.max(0, seconds - lastDrawSeconds));
+    frameSeconds = Math.min(0.1, Math.max(0, seconds - lastDrawSeconds));
     lastDrawSeconds = seconds;
     const state = stateFor(event, seconds);
     const hacking = event !== null && event.kind === "hack";
@@ -375,7 +475,7 @@ const GLOBE_SCRIPT = `
     drawCreatures(seconds, "behind");
     placed.filter((slab) => slab.center[2] < 0).forEach((slab) => drawSolid(slab, radius));
 
-    meridians.concat(parallels).forEach((path) => strokePath(path, spin, tilt, radius, (y) => tintAt(y).line, 1, 0.35, 0.06));
+    globeLines.forEach((lines) => strokePaths(lines, spin, tilt, radius, (y) => tintAt(y).line, 1, 0.35, 0.06));
 
     if (sweeping && event === null) {
       const scanRing = Math.sqrt(1 - scanY * scanY);
@@ -402,11 +502,11 @@ const GLOBE_SCRIPT = `
         context.fillRect(x - size / 2, y - size / 2, size, size);
         return;
       }
-      context.globalAlpha = depthAlpha(z, nearScan ? 1 : 0.85, 0.12) * (hitFlicker && Math.random() < 0.5 ? 0.2 : 1);
-      context.fillStyle = nearScan || (bursting && burstAge < 0.15) ? tintList[tintIndex].ring : tintAt(node[1]).dot;
-      const size = (nearScan ? 2.4 : 1.6) * (3 / (3 - z));
-      context.fillRect(x - size / 2, y - size / 2, size, size);
+      const flicker = hitFlicker && Math.random() < 0.5 ? 0.2 : 1;
+      const color = nearScan || (bursting && burstAge < 0.15) ? tintList[tintIndex].ring : tintAt(node[1]).dot;
+      addToBatch(color, z, (nearScan ? 1 : 0.85) * flicker, 0.12 * flicker, x, y, (nearScan ? 2.4 : 1.6) * (3 / (3 - z)));
     });
+    fillDots();
 
     if (bursting && event === null) {
       const color = tintList[tintIndex].ring;
@@ -424,21 +524,23 @@ const GLOBE_SCRIPT = `
       });
     }
 
-    if (seconds >= nextArcAt) {
+    nextArcAt = Math.max(nextArcAt, seconds - frameSeconds);
+    while (seconds >= nextArcAt) {
       const from = nodes[Math.floor(Math.random() * NODE_COUNT)];
       const to = nodes[Math.floor(Math.random() * NODE_COUNT)];
-      arcs.push({ from, to, born: seconds });
-      nextArcAt = seconds + (hacking ? 0.05 + Math.random() * 0.08 : 0.4 + Math.random() * 0.6);
+      arcs.push({ from, to, born: nextArcAt });
+      nextArcAt += hacking ? 0.05 + Math.random() * 0.08 : 0.4 + Math.random() * 0.6;
     }
+    const arcPaths = [];
     for (let index = arcs.length - 1; index >= 0; index--) {
       const age = (seconds - arcs[index].born) / 1.4;
       if (age >= 1) { arcs.splice(index, 1); continue; }
       const head = Math.min(1, age * 2);
       const tail = Math.max(0, age * 2 - 1);
       const steps = 24;
-      const path = Array.from({ length: steps + 1 }, (_, step) => slerpLifted(arcs[index].from, arcs[index].to, tail + (head - tail) * (step / steps)));
-      strokePath(path, spin, tilt, radius, hacking ? hackLight : restTint.dot, hacking ? 2 : 1.25, 0.95, 0.15);
+      arcPaths.push(Array.from({ length: steps + 1 }, (_, step) => slerpLifted(arcs[index].from, arcs[index].to, tail + (head - tail) * (step / steps))));
     }
+    strokePaths(arcPaths, spin, tilt, radius, () => hacking ? hackLight : restTint.dot, hacking ? 2 : 1.25, 0.95, 0.15);
 
     strokePath(orbit, spin * 0.6, tilt + 0.5, radius, palette.dim, 1, 0.4, 0.08);
     const satelliteAngle = seconds * 1.1;
@@ -462,8 +564,8 @@ const GLOBE_SCRIPT = `
         context.stroke();
       });
     }
-    if (defending) drawDefense(seconds, event, radius, spin, tilt, dt);
-    if (event !== null) drawSparksAndRings(seconds, dt);
+    if (defending) drawDefense(seconds, event, radius, spin, tilt);
+    if (event !== null) drawSparksAndRings(seconds);
     context.globalAlpha = 1;
 
     if (seconds - lastReadoutAt > 0.125) {
@@ -555,7 +657,7 @@ const GLOBE_SCRIPT = `
       const progress = clamp01((event.age - 0.2) / (HACK_REVEAL_SECONDS - 0.3));
       const percent = Math.min(100, Math.floor(easeInOut(progress) * 100 + Math.sin(event.age * 23) * 2 * (1 - progress)));
       drawProgress("BYPASSING FIREWALL", percent, light, palette.matrix, 0.5);
-      if (hexLines.length === 0 || Math.random() < 0.4) {
+      if (hexLines.length === 0 || Math.random() < 1 - Math.pow(0.6, frameSeconds * 60)) {
         hexLines.push(Array.from({ length: 4 }, () => Math.floor(Math.random() * 0x10000).toString(16).toUpperCase().padStart(4, "0")).join(" "));
         hexLines = hexLines.slice(-3);
       }

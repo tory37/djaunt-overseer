@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import { CorePanelProvider } from "../../src/corePanel";
+import { DragonPanelProvider } from "../../src/dragonPanel";
+import type { SceneEventDirector } from "../../src/sceneEvents";
+import { EVENT_SECONDS } from "../../src/sceneEventSchedule";
+import { FakeBattery, SceneHost, SceneHostOptions } from "../fakes/sceneHost";
+
+const noEvents = { attach: () => undefined } as unknown as SceneEventDirector;
+const djauntScene = (options?: SceneHostOptions) => new SceneHost((view) => new DragonPanelProvider(noEvents).resolveWebviewView(view), options);
+const coreScene = (options?: SceneHostOptions) => new SceneHost((view) => new CorePanelProvider(noEvents).resolveWebviewView(view), options);
+
+function framesIn(scene: SceneHost, seconds: number): number {
+  const before = scene.frameTimes.length;
+  scene.play(seconds);
+  return scene.frameTimes.length - before;
+}
+
+async function sceneOnBattery(battery: FakeBattery): Promise<SceneHost> {
+  const scene = djauntScene({ getBattery: async () => battery });
+  await settle();
+  scene.play(0.5);
+  return scene;
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+function expectFramesPerSecond(scene: SceneHost, expected: number): void {
+  const perSecond = framesIn(scene, 2) / 2;
+  expect(Math.abs(perSecond - expected)).toBeLessThanOrEqual(1);
+}
+
+describe("decorative scene pacing", () => {
+  it("draws about 30 times a second without a battery API", async () => {
+    const scene = djauntScene();
+    await settle();
+    expectFramesPerSecond(scene, 30);
+  });
+
+  it("keeps its rate when the browser runs a frame at once with an old time", async () => {
+    const battery = new FakeBattery(true);
+    const scene = djauntScene({ immediateFrames: true, getBattery: async () => battery });
+    await settle();
+    expectFramesPerSecond(scene, 30);
+    battery.setCharging(false);
+    scene.play(0.5);
+    expectFramesPerSecond(scene, 15);
+  });
+
+  it("keeps the normal rate when the battery API rejects", async () => {
+    const scene = djauntScene({ getBattery: () => Promise.reject(new Error("not allowed")) });
+    await settle();
+    expectFramesPerSecond(scene, 30);
+  });
+
+  it("draws about 15 times a second on battery and follows the charger", async () => {
+    const battery = new FakeBattery(false);
+    const scene = await sceneOnBattery(battery);
+    expectFramesPerSecond(scene, 15);
+    battery.setCharging(true);
+    scene.play(0.5);
+    expectFramesPerSecond(scene, 30);
+    battery.setCharging(false);
+    scene.play(0.5);
+    expectFramesPerSecond(scene, 15);
+  });
+
+  it("stops while hidden and draws again when shown", () => {
+    const scene = djauntScene();
+    scene.play(1);
+    scene.setHidden(true);
+    expect(framesIn(scene, 5)).toBe(0);
+    scene.setHidden(false);
+    expectFramesPerSecond(scene, 30);
+  });
+
+  it("runs one loop however fast the view hides and shows", () => {
+    const scene = djauntScene();
+    for (let round = 0; round < 40; round++) {
+      scene.setHidden(true);
+      scene.play(0.003);
+      scene.setHidden(false);
+      scene.setHidden(false);
+      scene.play(0.007);
+    }
+    expectFramesPerSecond(scene, 30);
+  });
+});
+
+// Each canvas call crosses to the GPU process, and thousands of them per frame are what made these views expensive.
+describe("canvas calls per frame", () => {
+  const busiestFrame = (scene: SceneHost, seconds: number) =>
+    Math.max(...Array.from({ length: seconds * 10 }, () => scene.callsPerFrame(0.1)));
+
+  it("stays under 50 through a whole Djaunt loop", () => {
+    expect(busiestFrame(djauntScene(), 16)).toBeLessThan(50);
+  });
+
+  it("stays under 200 for the idle Core", () => {
+    const secondsBeforeFirstCreature = 4.8;
+    expect(busiestFrame(coreScene(), secondsBeforeFirstCreature)).toBeLessThan(200);
+  });
+});
+
+function wordsPerFrame(scene: SceneHost, seconds = 0.5): number {
+  scene.callsPerFrame(seconds);
+  return (scene.calls.get("fillText") ?? 0) / scene.frameTimes.length;
+}
+
+describe("scene events", () => {
+  // A fixed roll keeps the creatures that write letters away.
+  const globals = { Math: Object.create(Math, { random: { value: () => 0.5 } }) };
+
+  for (const kind of Object.keys(EVENT_SECONDS) as (keyof typeof EVENT_SECONDS)[]) {
+    it(`plays ${kind} in both views and goes back to idle`, () => {
+      for (const scene of [djauntScene({ globals }), coreScene({ globals })]) {
+        scene.play(0.5);
+        const wordsWhenIdle = wordsPerFrame(scene);
+        scene.send({ type: "sceneEvent", kind, variant: 1 });
+        expect(wordsPerFrame(scene, EVENT_SECONDS[kind])).toBeGreaterThan(wordsWhenIdle);
+        scene.play(0.1);
+        expect(wordsPerFrame(scene)).toBe(wordsWhenIdle);
+      }
+    });
+  }
+});

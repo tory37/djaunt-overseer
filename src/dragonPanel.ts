@@ -116,6 +116,34 @@ const DRAGON_SCRIPT = `
     tintBurst = isBurst ? { start: null, from: tintBurst.to, to: index } : { start: -1, from: index, to: index };
   });
 
+  const cloud = pixelLayer();
+
+  // One square in device pixels. Its edges take the smaller of the two overlaps, the way the GPU softens a fillRect.
+  function plotSquare(left, top, size, [red, green, blue, colorAlpha], alpha) {
+    const { pixels, columns, rows } = cloud;
+    const right = left + size, bottom = top + size;
+    const firstColumn = Math.max(0, Math.floor(left)), endColumn = Math.min(columns, Math.ceil(right));
+    const endRow = Math.min(rows, Math.ceil(bottom));
+    for (let row = Math.max(0, Math.floor(top)); row < endRow; row++) {
+      const rowCoverage = Math.min(bottom, row + 1) - Math.max(top, row);
+      for (let column = firstColumn; column < endColumn; column++) {
+        const coverage = Math.min(rowCoverage, Math.min(right, column + 1) - Math.max(left, column));
+        const at = row * columns + column;
+        const over = coverage * colorAlpha * alpha;
+        blendPixel(pixels, at, red, green, blue, over, alphaOf(pixels[at]) * (1 - over));
+      }
+    }
+  }
+
+  const tintInks = (tint) => ({ dot: rgbaOf(tint.dot), line: rgbaOf(tint.line), ring: rgbaOf(tint.ring) });
+
+  // How far the loop has pulled a point toward its scatter spot: in from it, at home, then back out.
+  function loopGather(loop, delay) {
+    if (loop < 2) return 1 - easeInOut(clamp01((loop / 2 - delay) / (1 - delay)));
+    if (loop < 13.5) return 0;
+    return easeInOut(clamp01(((loop - 13.5) / 2.5 - delay) / (1 - delay)));
+  }
+
   function draw(seconds, event) {
     const half = Math.min(width, sceneHeight()) * 0.4;
     if (half < 12 || dragon.points.length === 0) return;
@@ -138,14 +166,16 @@ const DRAGON_SCRIPT = `
     const front = bursting ? 1.15 * (1 - Math.pow(1 - burstAge, 2)) : 9;
     // Events recolor the whole scene, so the mark shows the theme's own look under them.
     const tintList = tints();
-    const oldTint = event === null ? tintList[bursting ? tintBurst.from : tintBurst.to] : tintList[0];
-    const newTint = event === null ? tintList[tintBurst.to] : tintList[0];
+    const newTint = tintInks(event === null ? tintList[tintBurst.to] : tintList[0]);
+    const oldTint = event === null && bursting ? tintInks(tintList[tintBurst.from]) : newTint;
 
+    cloud.clear(canvas.width, canvas.height);
+    const { a: scale, e: shiftX, f: shiftY } = context.getTransform();
+    const cosSpin = Math.cos(spin), sinSpin = Math.sin(spin), cosTilt = Math.cos(tilt), sinTilt = Math.sin(tilt);
+    let alpha = 1;
     dragon.points.forEach((point) => {
-      const assemble = easeInOut(clamp01((loop / 2 - point.delay) / (1 - point.delay)));
-      const explode = easeInOut(clamp01(((loop - 13.5) / 2.5 - point.delay) / (1 - point.delay)));
       const spread = defenseSpread(event, point, seconds);
-      const gather = spread >= 0 ? spread : forcedGather >= 0 ? forcedGather : loop < 2 ? 1 - assemble : explode;
+      const gather = spread >= 0 ? spread : forcedGather >= 0 ? forcedGather : loopGather(loop, point.delay);
       const [hx, hy, hz] = point.home;
       let x = hx + (point.scatter[0] - hx) * gather;
       const y = hy + (point.scatter[1] - hy) * gather;
@@ -156,7 +186,10 @@ const DRAGON_SCRIPT = `
         glitchRow = Math.sin(band * 91.7 + glitchSeed * 13.3) > (erroring ? 0 : 0.55);
         if (glitchRow) x += Math.sin(band * 7.1 + glitchSeed) * (erroring ? 0.5 : 0.25);
       }
-      const [rx, ry, rz] = rotate([x, y, z], spin, tilt);
+      const rx = x * cosSpin + z * sinSpin;
+      const turnedZ = z * cosSpin - x * sinSpin;
+      const ry = y * cosTilt - turnedZ * sinTilt;
+      const rz = y * sinTilt + turnedZ * cosTilt;
       const perspective = 3 / (3 - rz);
       const screenX = centerX + rx * half * perspective;
       const screenY = centerY - ry * half * perspective;
@@ -164,11 +197,14 @@ const DRAGON_SCRIPT = `
       const onFront = bursting && Math.abs(fromCenter - front) < 0.08;
       const tint = !bursting || fromCenter < front ? newTint : oldTint;
       const lit = glitchRow || onFront || Math.abs(rx - scanX) < 0.05;
-      context.fillStyle = lit ? (onFront ? newTint.ring : tint.ring) : point.kind === "side" ? tint.line : tint.dot;
-      context.globalAlpha = depthAlpha(rz, point.kind === "side" ? 0.7 : 1, 0.15) * (glitchRow && Math.random() < 0.3 ? 0.2 : 1);
+      const ink = lit ? (onFront ? newTint.ring : tint.ring) : point.kind === "side" ? tint.line : tint.dot;
+      const pointAlpha = depthAlpha(rz, point.kind === "side" ? 0.7 : 1, 0.15) * (glitchRow && Math.random() < 0.3 ? 0.2 : 1);
+      // A point scattered past the depth range keeps the last point's alpha, as the canvas does with a globalAlpha outside 0-1.
+      if (pointAlpha >= 0 && pointAlpha <= 1) alpha = pointAlpha;
       const dot = (point.kind === "side" ? 1.4 : 1.8) * perspective;
-      context.fillRect(screenX - dot / 2, screenY - dot / 2, dot, dot);
+      plotSquare((screenX - dot / 2) * scale + shiftX, (screenY - dot / 2) * scale + shiftY, dot * scale, ink, alpha);
     });
+    cloud.show(0, 0);
 
     stageLabel.textContent = STAGES.find(([end]) => loop < end)[1];
     clockLabel.textContent = "t+" + loop.toFixed(2).padStart(5, "0");

@@ -14,6 +14,7 @@ export const CREATURES_SCRIPT = `
   // Lightning bolts: device-pixel polylines that last a few frames.
   const bolts = [];
   let lastCreatureSeconds;
+  let creatureFrameSeconds = 0;
   // size scales the body, seconds is the crossing time range, path the way it moves, setup adds to its pass.
   const creatures = [
     { draw: drawDragon },
@@ -86,6 +87,13 @@ export const CREATURES_SCRIPT = `
   function emit(layer, [x, y], [velocityX, velocityY], color, life, size, gravity = -20, shape = "square") {
     if (particles.length >= MAX_PARTICLES) particles.shift();
     particles.push({ layer, x, y, velocityX, velocityY, color, life, maxLife: life, size, gravity, shape });
+  }
+
+  // Runs the action this many times a second on average, at any frame rate.
+  function atRate(perSecond, action) {
+    const expected = perSecond * creatureFrameSeconds;
+    const times = Math.floor(expected) + (Math.random() < expected % 1 ? 1 : 0);
+    for (let count = 0; count < times; count++) action();
   }
 
   // A jagged bolt from a local point, outward along a local angle.
@@ -244,11 +252,11 @@ export const CREATURES_SCRIPT = `
     if (breathing) {
       const mouth = toDevice([headX + 0.14, headY + 0.01]);
       const ahead = toDevice([headX + 0.24, headY + 0.03]);
-      for (let spark = 0; spark < 9; spark++) {
+      atRate(540, () => {
         const spread = 0.35;
         emit(layer, mouth, [(ahead[0] - mouth[0]) * (4 + Math.random() * 3) + (Math.random() - 0.5) * spread * 200, (ahead[1] - mouth[1]) * (4 + Math.random() * 3) + (Math.random() - 0.5) * spread * 200],
           palette.fire[Math.floor(Math.random() * 3)], 0.45 + Math.random() * 0.35, 3 + Math.random() * 4);
-      }
+      });
     }
   }
 
@@ -271,9 +279,9 @@ export const CREATURES_SCRIPT = `
       fillEllipse(endX, endY, 0.04, 0.026);
       context.fillStyle = shade(yellow, tone);
       fillEllipse(endX, endY, 0.016, 0.012);
-      if (Math.random() < 0.5) {
+      atRate(30, () => {
         emit(layer, toDevice([endX, endY]), [(Math.random() - 0.5) * 30, -10 - Math.random() * 30], palette.fire[Math.floor(Math.random() * 3)], 0.5 + Math.random() * 0.5, 1.5 + Math.random() * 2.5);
-      }
+      });
     });
 
     context.fillStyle = shade(orange, tone);
@@ -291,10 +299,10 @@ export const CREATURES_SCRIPT = `
     context.fillRect(0.162, -0.065, 0.012, 0.01);
 
     drawFeatherWing([0.02, -0.03], flap, shade(orange, tone), shade(yellow, tone));
-    if (Math.random() < 0.6) {
+    atRate(36, () => {
       const tip = toDevice(wingMapper([0.02, -0.03], flap)([-0.25, 0.6]));
       emit(layer, tip, [(Math.random() - 0.5) * 20, -5 - Math.random() * 20], palette.fire[Math.floor(Math.random() * 2)], 0.4 + Math.random() * 0.3, 1 + Math.random() * 2);
-    }
+    });
   }
 
   function drawZapdos(seconds, tone, pass, layer) {
@@ -320,11 +328,11 @@ export const CREATURES_SCRIPT = `
     fillPolygon([[0.17, -0.072], [0.19, -0.066], [0.17, -0.062]]);
 
     drawSpikyWing([0.02, -0.03], flap, body, dark);
-    if (Math.random() < 0.7) {
+    atRate(42, () => {
       const tip = toDevice(wingMapper([0.02, -0.03], flap)([-0.12, 0.62]));
       emit(layer, tip, [(Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80], Math.random() < 0.4 ? "#fff" : palette.fire[0], 0.08 + Math.random() * 0.12, 1.5 + Math.random() * 2, 0);
-    }
-    if (Math.random() < 0.035) strike(layer, [0, 0], Math.PI * (0.25 + Math.random() * 1.5), 0.4 + Math.random() * 0.3);
+    });
+    atRate(2.1, () => strike(layer, [0, 0], Math.PI * (0.25 + Math.random() * 1.5), 0.4 + Math.random() * 0.3));
   }
 
   function drawArticuno(seconds, tone, pass, layer) {
@@ -341,10 +349,10 @@ export const CREATURES_SCRIPT = `
       });
       context.fillStyle = shade(ribbon === 1 ? light : blue, tone);
       fillTube(streamer, taper(22, 0.05, 0.014));
-      if (Math.random() < 0.35) {
+      atRate(21, () => {
         const [x, y] = streamer[Math.floor(10 + Math.random() * 12)];
         emit(layer, toDevice([x, y]), [(Math.random() - 0.5) * 10, 4 + Math.random() * 8], palette.ice[Math.floor(Math.random() * 2)], 1.2 + Math.random() * 1, 2 + Math.random() * 2, 12, "flake");
-      }
+      });
     });
 
     context.fillStyle = shade(light, tone);
@@ -362,10 +370,10 @@ export const CREATURES_SCRIPT = `
     context.fillRect(0.162, -0.085, 0.012, 0.01);
 
     drawFeatherWing([0.02, -0.03], flap, shade(light, tone), shade(blue, tone), shade(pale, tone));
-    if (Math.random() < 0.5) {
+    atRate(30, () => {
       const tip = toDevice(wingMapper([0.02, -0.03], flap)([-0.25, 0.6]));
       emit(layer, tip, [(Math.random() - 0.5) * 12, 6 + Math.random() * 10], palette.ice[0], 1.4 + Math.random() * 0.8, 2 + Math.random() * 2, 10, "flake");
-    }
+    });
   }
 
   // Any creature but the last one, the Unown a little more often.
@@ -415,18 +423,18 @@ export const CREATURES_SCRIPT = `
 
   function drawCreatures(seconds, layer) {
     if (layer === "behind") {
-      const elapsed = lastCreatureSeconds === undefined ? 0 : Math.min(0.1, Math.max(0, seconds - lastCreatureSeconds));
+      creatureFrameSeconds = lastCreatureSeconds === undefined ? 0 : Math.min(0.1, Math.max(0, seconds - lastCreatureSeconds));
       lastCreatureSeconds = seconds;
       for (let index = particles.length - 1; index >= 0; index--) {
         const particle = particles[index];
-        particle.life -= elapsed;
+        particle.life -= creatureFrameSeconds;
         if (particle.life <= 0) { particles.splice(index, 1); continue; }
-        particle.x += particle.velocityX * elapsed;
-        particle.y += particle.velocityY * elapsed;
-        particle.velocityY += particle.gravity * elapsed;
+        particle.x += particle.velocityX * creatureFrameSeconds;
+        particle.y += particle.velocityY * creatureFrameSeconds;
+        particle.velocityY += particle.gravity * creatureFrameSeconds;
       }
       for (let index = bolts.length - 1; index >= 0; index--) {
-        bolts[index].life -= elapsed;
+        bolts[index].life -= creatureFrameSeconds;
         if (bolts[index].life <= 0) bolts.splice(index, 1);
       }
       if (pass === null && seconds >= nextPassAt) launch(pickCreature(), seconds);

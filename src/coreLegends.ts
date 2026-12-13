@@ -90,11 +90,11 @@ export const LEGENDS_SCRIPT = `
     puffs.forEach(([x, y, radius], index) => fillEllipse(x + 0.01, y - radius * 0.3 + Math.sin(seconds * 4 + index) * 0.008, radius * 0.6, radius * 0.4));
 
     drawGallop(seconds, "near", body, shade(pale, tone));
-    if (Math.random() < 0.6) {
+    atRate(36, () => {
       const spark = toDevice([(Math.random() - 0.5) * 0.4, -0.1 + (Math.random() - 0.5) * 0.12]);
       emit(layer, spark, [(Math.random() - 0.5) * 70, (Math.random() - 0.5) * 70], Math.random() < 0.4 ? "#fff" : palette.fire[0], 0.08 + Math.random() * 0.12, 1.5 + Math.random() * 2, 0);
-    }
-    if (Math.random() < 0.03) strike(layer, [-0.01, -0.12], -Math.PI * (0.2 + Math.random() * 0.6), 0.35 + Math.random() * 0.25);
+    });
+    atRate(1.8, () => strike(layer, [-0.01, -0.12], -Math.PI * (0.2 + Math.random() * 0.6), 0.35 + Math.random() * 0.25));
   }
 
   function drawEntei(seconds, tone, pass, layer) {
@@ -128,10 +128,10 @@ export const LEGENDS_SCRIPT = `
     context.fillRect(head[0] + 0.1, head[1] + 0.012, 0.02, 0.006);
 
     drawGallop(seconds, "near", body, shade(INK, 1.6));
-    if (Math.random() < 0.7) {
+    atRate(42, () => {
       const ember = toDevice([(Math.random() - 0.4) * 0.3, -0.13 + Math.random() * 0.04]);
       emit(layer, ember, [(Math.random() - 0.5) * 25, -15 - Math.random() * 30], palette.fire[Math.floor(Math.random() * 3)], 0.5 + Math.random() * 0.5, 1.5 + Math.random() * 2.5);
-    }
+    });
   }
 
   function drawSuicune(seconds, tone, pass, layer) {
@@ -171,10 +171,10 @@ export const LEGENDS_SCRIPT = `
     drawEye([head[0] + 0.05, head[1] - 0.02], palette.fire[2]);
 
     drawGallop(seconds, "near", body, shade(pale, tone));
-    if (Math.random() < 0.5) {
+    atRate(30, () => {
       const drop = toDevice([-0.2 - Math.random() * 0.4, Math.random() * 0.1]);
       emit(layer, drop, [(Math.random() - 0.5) * 12, 5 + Math.random() * 12], palette.ice[Math.floor(Math.random() * 2)], 0.8 + Math.random() * 0.8, 1.5 + Math.random() * 2, 15, Math.random() < 0.4 ? "bubble" : "flake");
-    }
+    });
   }
 
   function drawCelebi(seconds, tone, pass, layer) {
@@ -219,10 +219,10 @@ export const LEGENDS_SCRIPT = `
     context.fillStyle = "#fff";
     fillEllipse(head[0] + 0.07, head[1] - 0.012, 0.012, 0.014);
 
-    if (Math.random() < 0.7) {
+    atRate(42, () => {
       const glint = toDevice([-0.08 + (Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.15]);
       emit(layer, glint, [(Math.random() - 0.5) * 15, (Math.random() - 0.5) * 15], Math.random() < 0.5 ? palette.scales : palette.ice[0], 0.8 + Math.random() * 0.8, 2 + Math.random() * 2, 8, "star");
-    }
+    });
   }
 
   // Jirachi: a three-point star hat with a wish tag hanging from each point, a sleepy face, and two long streamers.
@@ -282,10 +282,10 @@ export const LEGENDS_SCRIPT = `
       context.restore();
     });
 
-    if (Math.random() < 0.45) {
+    atRate(27, () => {
       const glint = toDevice([-0.1 - Math.random() * 0.4, 0.05 + (Math.random() - 0.5) * 0.12]);
       emit(layer, glint, [(Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10], Math.random() < 0.7 ? palette.fire[0] : palette.ice[0], 1 + Math.random(), 2.5 + Math.random() * 3, 0, "star");
-    }
+    });
   }
 
   // Kyogre swims through the air like the sea: a broad blue body, red sea lines, four paddling fins, and bubbles.
@@ -337,14 +337,14 @@ export const LEGENDS_SCRIPT = `
     fin([0.12, 0.07], 0.2 - paddle * 0.4, 1.1, body, shade(pale, tone));
     fin([-0.1, 0.07], 0.2 + paddle * 0.4, 0.9, body, shade(pale, tone));
 
-    if (Math.random() < 0.35) {
+    atRate(21, () => {
       const bubble = toDevice([0.3 - Math.random() * 0.7, (Math.random() - 0.5) * 0.2]);
       emit(layer, bubble, [(Math.random() - 0.5) * 10, -12 - Math.random() * 20], palette.ice[Math.floor(Math.random() * 2)], 1.2 + Math.random() * 1.2, 3 + Math.random() * 5, -6, "bubble");
-    }
-    if (Math.random() < 0.3) {
+    });
+    atRate(18, () => {
       const drip = toDevice([(Math.random() - 0.5) * 0.4, 0.12]);
       emit(layer, drip, [(Math.random() - 0.5) * 8, 10 + Math.random() * 10], palette.ice[1], 0.8 + Math.random() * 0.6, 1.5 + Math.random() * 1.5, 60);
-    }
+    });
   }
 
   // Groudon doesn't fly: it leaps across in a big arc, arms out, raining lava.
@@ -400,14 +400,14 @@ export const LEGENDS_SCRIPT = `
     context.fillStyle = shade(pale, tone);
     [-0.02, 0, 0.02].forEach((spread) => fillPolygon([[hand[0], hand[1] + spread - 0.01], [hand[0] + 0.055, hand[1] + spread * 1.5], [hand[0], hand[1] + spread + 0.01]]));
 
-    if (Math.random() < 0.75) {
+    atRate(45, () => {
       const drop = toDevice([(Math.random() - 0.5) * 0.35, 0.08 + Math.random() * 0.08]);
       emit(layer, drop, [(Math.random() - 0.5) * 30, 10 + Math.random() * 30], palette.fire[Math.floor(Math.random() * 3)], 0.6 + Math.random() * 0.6, 2 + Math.random() * 3, 120);
-    }
-    if (Math.random() < 0.3) {
+    });
+    atRate(18, () => {
       const ember = toDevice([(Math.random() - 0.5) * 0.3, -0.1]);
       emit(layer, ember, [(Math.random() - 0.5) * 20, -20 - Math.random() * 20], palette.fire[0], 0.4 + Math.random() * 0.4, 1.5 + Math.random() * 1.5);
-    }
+    });
   }
 
   // A drift of Unown: a word in a row, or a few letters scattered. Each bobs, sways, and blinks its one eye.
