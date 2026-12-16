@@ -43,7 +43,8 @@ import {
   unreachableReply,
 } from "../../src/whereAreWe";
 
-const CLAUDE_HOME = path.join("/home/me/.claude");
+// Native separators, so expected paths match what the source builds on Windows too.
+const CLAUDE_HOME = path.normalize("/home/me/.claude");
 const BRIEFS_DIR = path.join(CLAUDE_HOME, "overseer", "briefs");
 const RUN_ID = "2026-11-23T09-05-12";
 const REPLY_PATH = path.join(BRIEFS_DIR, RUN_ID, "sid-1.md");

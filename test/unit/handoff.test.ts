@@ -10,7 +10,8 @@ import {
   writeHandoffPrompt,
 } from "../../src/handoff";
 
-const CLAUDE_HOME = path.join("/home/me/.claude");
+// Native separators, so expected paths match what the source builds on Windows too.
+const CLAUDE_HOME = path.normalize("/home/me/.claude");
 const HANDOFFS_DIR = path.join(CLAUDE_HOME, "overseer", "handoffs");
 const DRAFTS_DIR = path.join(HANDOFFS_DIR, "drafts");
 const DRAFT_PATH = path.join(DRAFTS_DIR, "old-sid.md");
