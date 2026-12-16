@@ -123,6 +123,7 @@ const GIT_COMMIT_MESSAGE_PATTERN = /\bgit\b[^\n;&|]*?\bcommit\b[^\n;&|]*?\s-[a-z
 const HEREDOC_START_PATTERN = /^\$\(cat <<.*\n/;
 const ONELINE_COMMIT_PATTERN = /^([0-9a-f]{7,40}) (.+)$/;
 const LEADING_CD_PATTERN = /^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*(?:&&|;)/;
+const HOME_PREFIX_PATTERN = /^~(?=\/|$)/;
 // Claude Code writes these as user records, but the user did not type them.
 const NON_PROMPT_PREFIXES = [
   "<local-command-stdout>",
@@ -528,11 +529,15 @@ function resolveDirectory(cwd: string | undefined, namedDirectory: string | unde
   if (namedDirectory === undefined) {
     return cwd;
   }
-  const unquotedDirectory = namedDirectory.replace(/^["']|["']$/g, "").replace(/^~(?=\/|$)/, os.homedir());
-  if (path.isAbsolute(unquotedDirectory) || cwd === undefined) {
-    return unquotedDirectory;
+  const unquotedDirectory = namedDirectory.replace(/^["']|["']$/g, "");
+  // Joined, not concatenated: on Windows `~/src` would otherwise mix `/` into the `\` home folder.
+  const expandedDirectory = HOME_PREFIX_PATTERN.test(unquotedDirectory)
+    ? path.join(os.homedir(), unquotedDirectory.slice(1))
+    : unquotedDirectory;
+  if (path.isAbsolute(expandedDirectory) || cwd === undefined) {
+    return expandedDirectory;
   }
-  return path.resolve(cwd, unquotedDirectory);
+  return path.resolve(cwd, expandedDirectory);
 }
 
 // Claude Code records the commit sha on the result line itself, outside the block, so the raw line is searched too.

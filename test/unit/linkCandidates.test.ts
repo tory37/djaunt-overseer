@@ -256,12 +256,12 @@ describe("collector candidates", () => {
   it("names the repo from git -C and keeps the full hash Claude Code recorded", () => {
     const fullSha = "5c4cd8906" + "a".repeat(31);
     const state = scanAll([
-      toolUse("c1", "Bash", { command: "git -C ../api commit -m x" }, { cwd: "/repo/web-app" }),
+      toolUse("c1", "Bash", { command: "git -C ../api commit -m x" }, { cwd: path.resolve("/repo/web-app") }),
       commitResult("c1", "[main 5c4cd8906] x", fullSha),
     ]);
     const commit = find(summarizeAllCandidates(state), "commit", "5c4cd8906");
 
-    expect(commit).toMatchObject({ directory: "/repo/api", fullHash: fullSha });
+    expect(commit).toMatchObject({ directory: path.resolve("/repo/api"), fullHash: fullSha });
     expect(summarizeAllCandidates(state).filter((candidate) => candidate.kind === "commit")).toHaveLength(1);
   });
 
