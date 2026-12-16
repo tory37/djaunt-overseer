@@ -26,6 +26,7 @@ import {
   recentConversation,
   shownPreviewLinks,
 } from "./sessionPreviewModel";
+import { activeEditorColumn } from "./terminals";
 
 export const SESSION_PREVIEW_VIEW_TYPE = "overseer.sessionPreview";
 const MAX_PREVIEW_COMMITS = 20;
@@ -153,7 +154,7 @@ export class SessionPreview implements vscode.Disposable {
     const panel = vscode.window.createWebviewPanel(
       SESSION_PREVIEW_VIEW_TYPE,
       "Session Preview",
-      { viewColumn: vscode.ViewColumn.Active, preserveFocus: true },
+      { viewColumn: activeEditorColumn(), preserveFocus: true },
       { enableScripts: true, localResourceRoots: [mediaRoot] },
     );
     const codiconStylesheet = panel.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, "codicons", "codicon.css"));

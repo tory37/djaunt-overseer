@@ -26,6 +26,11 @@ function envSessionIdOf(terminal: vscode.Terminal): string | undefined {
   return creationOptions.env?.[SESSION_ID_ENV_VAR] ?? undefined;
 }
 
+// VS Code auto-locks terminal editor groups, and a locked group takes new tabs only when named, so name the current one.
+export function activeEditorColumn(): vscode.ViewColumn {
+  return vscode.window.tabGroups.activeTabGroup.viewColumn;
+}
+
 export function sessionIdOfTerminal(terminal: vscode.Terminal): string | undefined {
   return terminalTrackings.get(terminal)?.adoptedSessionId ?? envSessionIdOf(terminal);
 }
@@ -150,7 +155,7 @@ export function openShellTerminal(sessionId: string, title: string, cwd: string,
     name: title,
     cwd,
     env: { [SESSION_ID_ENV_VAR]: sessionId },
-    location: vscode.TerminalLocation.Editor,
+    location: { viewColumn: activeEditorColumn() },
     iconPath: new vscode.ThemeIcon("terminal-bash"),
     color: new vscode.ThemeColor(TERMINAL_ICON_COLOR_ID),
   });
@@ -224,7 +229,7 @@ function launchClaudeTerminal(
     shellPath: loginShell,
     shellArgs: ["-l", "-i", "-c", launchShellCommand(claudeCommand)],
     env: { [SESSION_ID_ENV_VAR]: sessionId },
-    location: vscode.TerminalLocation.Editor,
+    location: { viewColumn: activeEditorColumn() },
     iconPath: new vscode.ThemeIcon("terminal"),
     color: new vscode.ThemeColor(TERMINAL_ICON_COLOR_ID),
   });
