@@ -10,7 +10,7 @@ const PROCESS_TABLE_SCRIPT =
 export type ProcessTableReader = () => Promise<Map<number, ProcessEntry>>;
 
 // On Windows the terminal runs Git Bash, which runs Claude as a child process instead of exec'ing it.
-// A live process's parents don't change, so each Claude pid's launch shells are read once and kept while it lives.
+// A live process's parents don't change, so each Claude pid's launch shells are read once and kept while the process lives.
 export class ClaudeAncestry {
   private readonly launchShellPidsByClaudePid = new Map<number, number[]>();
   private readonly retryAtMsByClaudePid = new Map<number, number>();
@@ -20,6 +20,7 @@ export class ClaudeAncestry {
     private readonly platform: NodeJS.Platform = process.platform,
     private readonly readTable: ProcessTableReader = readWindowsProcessTable,
     private readonly nowMs: () => number = Date.now,
+    private readonly isPidAlive: (pid: number) => boolean = isProcessAlive,
   ) {}
 
   async ancestorsOf(claudePids: number[]): Promise<Map<number, number[]>> {
@@ -29,7 +30,7 @@ export class ClaudeAncestry {
     const livePids = new Set(claudePids);
     for (const cachedMap of [this.launchShellPidsByClaudePid, this.retryAtMsByClaudePid]) {
       for (const cachedPid of [...cachedMap.keys()]) {
-        if (!livePids.has(cachedPid)) {
+        if (!livePids.has(cachedPid) && !this.isPidAlive(cachedPid)) {
           cachedMap.delete(cachedPid);
         }
       }
@@ -61,6 +62,16 @@ export class ClaudeAncestry {
       this.pendingRead = undefined;
     });
     return this.pendingRead;
+  }
+}
+
+// Signal 0 only checks the process exists; EPERM means it exists but belongs to someone else.
+export function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
