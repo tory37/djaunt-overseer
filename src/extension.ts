@@ -11,6 +11,7 @@ import { liveTransitions } from "./liveTransitions";
 import { nextReadyIds, readyIdsAfterFocus } from "./readyState";
 import { defaultClaudeHome } from "./paths";
 import { Registry } from "./registry";
+import { withUnorderedIdsFirst } from "./reorder";
 import { SessionIndex } from "./sessionIndex";
 import { JIRA_PANEL_VIEW_ID, JiraPanelProvider, registerJiraPanelCommands } from "./jiraPanel";
 import { JiraService } from "./jiraService";
@@ -161,7 +162,17 @@ export function activate(context: vscode.ExtensionContext): void {
     const sessionWord = readyCount === 1 ? "session" : "sessions";
     treeView.badge = readyCount === 0 ? undefined : { value: readyCount, tooltip: `${readyCount} ${sessionWord} ready to look at` };
   };
+  // Unsaved sessions sort by recency, so each one gets a saved place once; otherwise a finished turn moves it to the top.
+  const saveUnorderedSessions = async (): Promise<void> => {
+    const savedOrder = registry.sessionOrder();
+    const shownSessionIds = pinnedSessions().map((pinned) => pinned.sessionId);
+    const completedOrder = withUnorderedIdsFirst(savedOrder, shownSessionIds);
+    if (completedOrder !== savedOrder) {
+      await registry.setSessionOrder(completedOrder);
+    }
+  };
   const refreshTree = (): void => {
+    void saveUnorderedSessions();
     treeProvider.refresh();
     terminalTreeProvider.refresh();
     updateReadyBadge();
