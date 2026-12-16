@@ -8,7 +8,7 @@ import { SessionIconState, sessionIconSpec } from "./sessionIcons";
 export interface BadgeColorSources {
   // workbench.colorCustomizations.
   colorCustomizations: Record<string, unknown> | undefined;
-  // workbench.colorTheme.
+  // The active theme's name.
   themeName: string | undefined;
   // The active theme's colors, when it is one of ours.
   themeColors: Record<string, unknown> | undefined;

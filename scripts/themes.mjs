@@ -859,7 +859,6 @@ function sleekColors(theme) {
     "tab.unfocusedInactiveBackground": theme.side,
     "tab.border": TRANSPARENT,
 
-    "modernUI.shellBackground": theme.deep,
     "modernActivityBar.border": TRANSPARENT,
     "modernActivityBar.activeBackground": theme.select,
     "modernActivityBarItem.activeBackground": theme.select,
@@ -978,6 +977,7 @@ const COLOR_TEXT_PAIRS = [
   ["textLink.foreground", "sideBar.background"],
   ["badge.foreground", "badge.background"],
   ["activityBarBadge.foreground", "activityBarBadge.background"],
+  ["modernActivityBar.activeForeground", "modernActivityBar.activeBackground"],
   ...["added", "untracked", "modified", "deleted", "conflicting", "renamed"].map((state) => [`gitDecoration.${state}ResourceForeground`, "sideBar.background"]),
   ...[1, 2, 3, 4, 5, 6].map((index) => [`editorBracketHighlight.foreground${index}`, "editor.background"]),
 ];
