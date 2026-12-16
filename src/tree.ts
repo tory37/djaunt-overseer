@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import * as path from "path";
 import * as vscode from "vscode";
 import { BackgroundTask } from "./backgroundWork";
@@ -125,7 +126,9 @@ export class SessionTreeProvider
     }
   }
 
-  private async dropSessions(draggedSessions: DraggedSession[], targetNode: TreeNode | undefined): Promise<void> {
+  // A drop on blank space has no group to land in, so it asks for a new one.
+  private async dropSessions(draggedSessions: DraggedSession[], droppedOnNode: TreeNode | undefined): Promise<void> {
+    const targetNode = droppedOnNode ?? (await this.promptNewGroupNode());
     if (targetNode === undefined) {
       return;
     }
@@ -148,6 +151,16 @@ export class SessionTreeProvider
       .sessionOrder()
       .filter((sessionId) => !reorderedGroupSessionIds.includes(sessionId));
     await this.registry.setSessionOrder([...otherOrderedSessionIds, ...reorderedGroupSessionIds]);
+  }
+
+  private async promptNewGroupNode(): Promise<GroupNode | undefined> {
+    const groupName = await vscode.window.showInputBox({ prompt: "New group name", placeHolder: "PROJ-2567 login timeout" });
+    if (!groupName) {
+      return undefined;
+    }
+    const newGroup = await this.registry.createGroup(groupName, randomUUID());
+    const group: SessionGroup = { ref: userGroupRef(newGroup.id), kind: "user", label: newGroup.name, sessions: [] };
+    return { kind: "group", group };
   }
 
   private async dropGroups(draggedGroupRefs: GroupRef[], targetNode: TreeNode | undefined): Promise<void> {
