@@ -10,7 +10,7 @@ window.OVERSEER_THEMES = {
       "side": "#0E0F13",
       "header": "#16181D",
       "raised": "#1B1E24",
-      "border": "#262A32",
+      "border": "#E0B04A8C",
       "hover": "#181B20",
       "select": "#232730",
       "fg": "#E6E8EC",

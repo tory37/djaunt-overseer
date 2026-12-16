@@ -812,24 +812,27 @@ function detailColors(theme) {
 }
 
 const SLEEK_FOCUS_ALPHA = "99";
+const SLEEK_INACTIVE_WINDOW_ALPHA = "4D";
 const SLEEK_SHADOW = "#00000066";
 const SECTION_LINE_KEYS = [
   "titleBar.border", "statusBar.border", "statusBar.noFolderBorder", "editorGroup.focusedEmptyBorder",
   "activityBar.border", "modernActivityBar.border", "sideBar.border", "sideBarTitle.border", "sideBarSectionHeader.border", "sideBarActivityBarTop.border",
   "panel.border", "panelTitle.border", "panelSection.border", "panelSectionHeader.border", "terminal.border",
   "editorGroup.border", "editorGroupHeader.border", "sideBySideEditor.horizontalBorder", "sideBySideEditor.verticalBorder", "diffEditor.border",
-  "menu.separatorBackground", "pickerGroup.border", "window.inactiveBorder",
+  "menu.separatorBackground", "pickerGroup.border",
   "widget.border", "editorWidget.border", "editorHoverWidget.border", "editorSuggestWidget.border", "menu.border",
   "notifications.border", "notificationToast.border", "notificationCenter.border", "peekView.border",
   "surface.border", "editor.border", "modernPanel.border", "editorGroupHeader.tabsBorder", "window.activeBorder",
 ];
 
+const sleekSectionLine = (theme) => withAlpha(theme.accent, RAIL_ALPHA);
+
 // The chrome is one dark plane with the editor lifted off it. The accent draws the lines between sections and marks what is active or focused.
 function sleekColors(theme) {
   const focusRing = withAlpha(theme.accent, SLEEK_FOCUS_ALPHA);
-  const sectionLine = withAlpha(theme.accent, RAIL_ALPHA);
   return {
-    ...Object.fromEntries(SECTION_LINE_KEYS.map((key) => [key, sectionLine])),
+    ...Object.fromEntries(SECTION_LINE_KEYS.map((key) => [key, sleekSectionLine(theme)])),
+    "window.inactiveBorder": withAlpha(theme.accent, SLEEK_INACTIVE_WINDOW_ALPHA),
     "widget.shadow": SLEEK_SHADOW,
     focusBorder: focusRing,
     "list.focusOutline": focusRing,
@@ -1021,6 +1024,7 @@ const COLOR_ID_PREFIX = "overseer.";
 function siteTheme(theme) {
   const palette = Object.fromEntries(SITE_PALETTE_KEYS.map((key) => [key, theme[key]]));
   palette.editor = theme.canvas.editor;
+  if (isSleek(theme)) palette.border = sleekSectionLine(theme);
   const links = Object.fromEntries(
     Object.entries(linkStatusColors(theme)).map(([colorId, hex]) => [colorId.slice(COLOR_ID_PREFIX.length), hex]),
   );
