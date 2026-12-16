@@ -95,6 +95,7 @@
 
         const OVERSEER_THEMES = window.OVERSEER_THEMES;
         const DEFAULT_THEME_ID = 'hoard';
+        const SHOWCASE_THEME_ID = 'obsidian';
         const CARD_FRAME_ALPHA = '73';
 
         // Colors resolve from the nearest container's --ov-* variables, so each mock shows its own theme.
@@ -766,7 +767,7 @@
         );
 
         const OverseerShowcase = () => {
-            const [selectedThemeId, setSelectedThemeId] = useState(DEFAULT_THEME_ID);
+            const [selectedThemeId, setSelectedThemeId] = useState(SHOWCASE_THEME_ID);
             return (
                 <div className="space-y-3">
                     <ThemeSwitcher selectedThemeId={selectedThemeId} onSelect={setSelectedThemeId} />

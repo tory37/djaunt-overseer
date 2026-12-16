@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
+import { activeThemeName } from "./activeThemeName";
 import type { OfficeLook, OfficeSimulationApi } from "./officeSimulationApi";
 import { withBodyPulse, withSpinner } from "./portraitAnimation";
 import { badgeColor, badgeStyle } from "./portraitBadge";
@@ -86,7 +87,7 @@ export class PortraitIcons implements vscode.Disposable {
   }
 
   private badgeColor(state: SessionIconState): string {
-    const themeName = vscode.workspace.getConfiguration("workbench").get<string>("colorTheme");
+    const themeName = activeThemeName();
     const kind = vscode.window.activeColorTheme.kind;
     return badgeColor(state, {
       colorCustomizations: vscode.workspace.getConfiguration("workbench").get<Record<string, unknown>>("colorCustomizations"),
