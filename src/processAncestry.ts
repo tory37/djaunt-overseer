@@ -1,4 +1,11 @@
 export const MAX_ANCESTOR_DEPTH = 3;
+const LAUNCH_SHELL_PROCESS_NAME = "bash.exe";
+
+export interface ProcessEntry {
+  parentPid: number;
+  createdMs: number;
+  name: string;
+}
 
 export interface ClaudeProcess {
   sessionId: string;
@@ -6,36 +13,40 @@ export interface ClaudeProcess {
   ancestorPids: number[];
 }
 
-// Parses lines of "<pid> <parent pid>"; lines that don't parse are skipped.
-export function parseProcessTable(processTableText: string): Map<number, number> {
-  const parentPidByPid = new Map<number, number>();
+// Parses lines of "<pid> <parent pid> <created ms> <name>"; lines that don't parse are skipped.
+export function parseProcessTable(processTableText: string): Map<number, ProcessEntry> {
+  const processesByPid = new Map<number, ProcessEntry>();
   for (const line of processTableText.split(/\r?\n/)) {
-    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(line);
     if (match !== null) {
-      parentPidByPid.set(Number(match[1]), Number(match[2]));
+      processesByPid.set(Number(match[1]), { parentPid: Number(match[2]), createdMs: Number(match[3]), name: match[4] });
     }
   }
-  return parentPidByPid;
+  return processesByPid;
 }
 
-export function ancestorPidsOf(parentPidByPid: Map<number, number>, pid: number, maxDepth = MAX_ANCESTOR_DEPTH): number[] {
-  const ancestorPids: number[] = [];
+// Overseer's Windows terminal is Git Bash running bash running claude, so only bash parents can be its terminal.
+// Windows keeps a dead parent's pid, so a parent created after its child is a reused pid and ends the walk.
+export function launchShellPidsOf(processesByPid: Map<number, ProcessEntry>, pid: number, maxDepth = MAX_ANCESTOR_DEPTH): number[] {
+  const launchShellPids: number[] = [];
   const seenPids = new Set([pid]);
-  let currentPid = pid;
-  while (ancestorPids.length < maxDepth) {
-    const parentPid = parentPidByPid.get(currentPid);
-    if (parentPid === undefined || parentPid === 0 || seenPids.has(parentPid)) {
+  let child = processesByPid.get(pid);
+  while (child !== undefined && launchShellPids.length < maxDepth) {
+    const parentPid = child.parentPid;
+    const parent = processesByPid.get(parentPid);
+    const isReusedPid = parent !== undefined && child.createdMs > 0 && parent.createdMs > child.createdMs;
+    if (parent === undefined || seenPids.has(parentPid) || isReusedPid || parent.name.toLowerCase() !== LAUNCH_SHELL_PROCESS_NAME) {
       break;
     }
-    ancestorPids.push(parentPid);
+    launchShellPids.push(parentPid);
     seenPids.add(parentPid);
-    currentPid = parentPid;
+    child = parent;
   }
-  return ancestorPids;
+  return launchShellPids;
 }
 
 // A pid that is Claude's own always maps to its session. An ancestor maps only while one session claims it;
-// a shared ancestor (the editor, say) and everything above it are left out, so a terminal never matches two sessions.
+// a shared ancestor and everything above it are left out, so a terminal never matches two sessions.
 export function sessionIdsByTerminalPid(claudeProcesses: ClaudeProcess[]): Map<number, string> {
   const claudePids = new Set(claudeProcesses.map((claude) => claude.pid));
   const claimingSessionIdsByPid = new Map<number, Set<string>>();

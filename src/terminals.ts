@@ -18,6 +18,7 @@ export const SESSION_ID_ENV_VAR = "OVERSEER_SESSION_ID";
 // Terminals revived after a window reload can lose their env, so they are matched to sessions by pid instead.
 // A terminal whose session changed under it is also here, and this entry wins over its stale env.
 const adoptedTerminalSessionIds = new WeakMap<vscode.Terminal, string>();
+const claudeAdoptedTerminals = new WeakSet<vscode.Terminal>();
 const claudeAncestry = new ClaudeAncestry();
 
 export function sessionIdOfTerminal(terminal: vscode.Terminal): string | undefined {
@@ -29,7 +30,7 @@ export function findSessionTerminal(sessionId: string): vscode.Terminal | undefi
   return vscode.window.terminals.find((terminal) => sessionIdOfTerminal(terminal) === sessionId);
 }
 
-async function liveSessionIdsByTerminalPid(liveSessions: Map<string, LiveSession>): Promise<Map<number, string>> {
+export async function liveSessionIdsByTerminalPid(liveSessions: Map<string, LiveSession>): Promise<Map<number, string>> {
   const claudeSessions = [...liveSessions.values()].filter(
     (liveSession): liveSession is LiveSession & { pid: number } => liveSession.pid !== undefined,
   );
@@ -46,10 +47,10 @@ async function liveSessionIdsByTerminalPid(liveSessions: Map<string, LiveSession
 // On macOS and Linux the terminal execs claude, so its process ID is Claude's pid; on Windows Claude runs a few processes below it.
 // A plain shell has no Claude pid, so its pid is saved at launch and matched here.
 export async function adoptTerminalsByPid(
-  liveSessions: Map<string, LiveSession>,
+  sessionIdsByClaudeTerminalPid: Map<number, string>,
   shellPidsBySessionId: Record<string, number | undefined>,
 ): Promise<boolean> {
-  const sessionIdsByPid = await liveSessionIdsByTerminalPid(liveSessions);
+  const sessionIdsByPid = new Map(sessionIdsByClaudeTerminalPid);
   for (const [sessionId, shellPid] of Object.entries(shellPidsBySessionId)) {
     if (shellPid !== undefined) {
       sessionIdsByPid.set(shellPid, sessionId);
@@ -61,9 +62,15 @@ export async function adoptTerminalsByPid(
       continue;
     }
     const terminalPid = await terminal.processId;
-    const matchedSessionId = terminalPid === undefined ? undefined : sessionIdsByPid.get(terminalPid);
+    if (terminalPid === undefined) {
+      continue;
+    }
+    const matchedSessionId = sessionIdsByPid.get(terminalPid);
     if (matchedSessionId !== undefined) {
       adoptedTerminalSessionIds.set(terminal, matchedSessionId);
+      if (sessionIdsByClaudeTerminalPid.has(terminalPid)) {
+        claudeAdoptedTerminals.add(terminal);
+      }
       adoptedAny = true;
     }
   }
@@ -77,25 +84,32 @@ export interface SessionSwitch {
 
 // /clear and /resume start a new session in the same Claude process, so the terminal follows its pid to the new session.
 // A plain shell is skipped: on Windows a claude typed into it is its child and would otherwise take over its row.
+// A terminal adopted for a Claude that has since exited is let go, so resume never shows the shell it left behind.
 export async function followSwitchedSessions(
-  liveSessions: Map<string, LiveSession>,
+  sessionIdsByClaudeTerminalPid: Map<number, string>,
   shellSessionIds: Set<string>,
-): Promise<SessionSwitch[]> {
-  const sessionIdsByPid = await liveSessionIdsByTerminalPid(liveSessions);
+): Promise<{ sessionSwitches: SessionSwitch[]; releasedAny: boolean }> {
   const sessionSwitches: SessionSwitch[] = [];
+  let releasedAny = false;
   for (const terminal of vscode.window.terminals) {
     const fromSessionId = sessionIdOfTerminal(terminal);
     if (fromSessionId !== undefined && shellSessionIds.has(fromSessionId)) {
       continue;
     }
     const terminalPid = await terminal.processId;
-    const toSessionId = terminalPid === undefined ? undefined : sessionIdsByPid.get(terminalPid);
+    const toSessionId = terminalPid === undefined ? undefined : sessionIdsByClaudeTerminalPid.get(terminalPid);
+    if (toSessionId === undefined && claudeAdoptedTerminals.has(terminal)) {
+      adoptedTerminalSessionIds.delete(terminal);
+      claudeAdoptedTerminals.delete(terminal);
+      releasedAny = true;
+      continue;
+    }
     if (fromSessionId !== undefined && toSessionId !== undefined && toSessionId !== fromSessionId) {
       adoptedTerminalSessionIds.set(terminal, toSessionId);
       sessionSwitches.push({ fromSessionId, toSessionId });
     }
   }
-  return sessionSwitches;
+  return { sessionSwitches, releasedAny };
 }
 
 export function resumeSession(
