@@ -5,7 +5,7 @@ import { pathToFileURL } from "url";
 // Base palettes. Their surfaces paint the frame (title bar, activity bar, sidebar, panel, terminal) and every
 // floating layer (quick input, menus, notifications, widgets). The editor body and tab bar get a tinted surface
 // ladder (canvasSurfaces). `roles` picks each theme's second accent and its syntax and bracket hues.
-// `finish: "sleek"` swaps the accent frames and tints for neutral hairlines and lifts (sleekColors).
+// `finish: "sleek"` keeps accent lines but swaps the accent tints for neutral lifts (sleekColors).
 export const THEMES = {
   obsidian: {
     label: "Overseer Obsidian", kind: "dark", finish: "sleek",
@@ -813,18 +813,23 @@ function detailColors(theme) {
 
 const SLEEK_FOCUS_ALPHA = "99";
 const SLEEK_SHADOW = "#00000066";
-const ACCENT_FRAME_KEYS = [
+const SECTION_LINE_KEYS = [
   "titleBar.border", "statusBar.border", "statusBar.noFolderBorder", "editorGroup.focusedEmptyBorder",
+  "activityBar.border", "modernActivityBar.border", "sideBar.border", "sideBarTitle.border", "sideBarSectionHeader.border", "sideBarActivityBarTop.border",
+  "panel.border", "panelTitle.border", "panelSection.border", "panelSectionHeader.border", "terminal.border",
+  "editorGroup.border", "editorGroupHeader.border", "sideBySideEditor.horizontalBorder", "sideBySideEditor.verticalBorder", "diffEditor.border",
+  "menu.separatorBackground", "pickerGroup.border", "window.inactiveBorder",
   "widget.border", "editorWidget.border", "editorHoverWidget.border", "editorSuggestWidget.border", "menu.border",
   "notifications.border", "notificationToast.border", "notificationCenter.border", "peekView.border",
   "surface.border", "editor.border", "modernPanel.border", "editorGroupHeader.tabsBorder", "window.activeBorder",
 ];
 
-// The chrome is one dark plane, the editor is lifted off it, and the accent marks only what is active or focused.
+// The chrome is one dark plane with the editor lifted off it. The accent draws the lines between sections and marks what is active or focused.
 function sleekColors(theme) {
   const focusRing = withAlpha(theme.accent, SLEEK_FOCUS_ALPHA);
+  const sectionLine = withAlpha(theme.accent, RAIL_ALPHA);
   return {
-    ...Object.fromEntries(ACCENT_FRAME_KEYS.map((key) => [key, theme.border])),
+    ...Object.fromEntries(SECTION_LINE_KEYS.map((key) => [key, sectionLine])),
     "widget.shadow": SLEEK_SHADOW,
     focusBorder: focusRing,
     "list.focusOutline": focusRing,
@@ -859,7 +864,6 @@ function sleekColors(theme) {
     "tab.unfocusedInactiveBackground": theme.side,
     "tab.border": TRANSPARENT,
 
-    "modernActivityBar.border": TRANSPARENT,
     "modernActivityBar.activeBackground": theme.select,
     "modernActivityBarItem.activeBackground": theme.select,
 
