@@ -1,47 +1,69 @@
 import { describe, expect, it } from "vitest";
-import { ancestorPidsOf, parseProcessTable, sessionIdsByTerminalPid } from "../../src/processAncestry";
+import { launchShellPidsOf, parseProcessTable, ProcessEntry, sessionIdsByTerminalPid } from "../../src/processAncestry";
+
+function processTable(rows: Array<[pid: number, parentPid: number, createdMs: number, name: string]>): Map<number, ProcessEntry> {
+  return new Map(rows.map(([pid, parentPid, createdMs, name]) => [pid, { parentPid, createdMs, name }]));
+}
 
 describe("parseProcessTable", () => {
-  it("reads pid and parent pid pairs", () => {
-    const parentPidByPid = parseProcessTable("28472 28056\r\n28056 14772\n14772 9000\n");
-    expect([...parentPidByPid]).toEqual([
-      [28472, 28056],
-      [28056, 14772],
-      [14772, 9000],
-    ]);
+  it("reads pid, parent pid, creation time, and name", () => {
+    const processesByPid = parseProcessTable("28472 28056 300 claude.exe\r\n4 0 0 System Idle Process\n");
+    expect(processesByPid.get(28472)).toEqual({ parentPid: 28056, createdMs: 300, name: "claude.exe" });
+    expect(processesByPid.get(4)).toEqual({ parentPid: 0, createdMs: 0, name: "System Idle Process" });
   });
 
   it("skips lines that don't parse", () => {
-    const parentPidByPid = parseProcessTable("ProcessId ParentProcessId\n\n12 abc\n  5 4  \nwarning: x");
-    expect([...parentPidByPid]).toEqual([[5, 4]]);
+    const processesByPid = parseProcessTable("ProcessId ParentProcessId\n\n12 abc 1 x.exe\n5 4 1\nwarning: x");
+    expect(processesByPid.size).toBe(0);
   });
 });
 
-describe("ancestorPidsOf", () => {
-  const parentPidByPid = new Map([
-    [28472, 28056],
-    [28056, 14772],
-    [14772, 9000],
-    [9000, 1],
-    [1, 0],
+describe("launchShellPidsOf", () => {
+  const overseerLaunch = processTable([
+    [28472, 28056, 300, "claude.exe"],
+    [28056, 14772, 200, "bash.exe"],
+    [14772, 1460, 100, "bash.exe"],
+    [1460, 1, 50, "Code.exe"],
   ]);
 
-  it("walks up to the max depth", () => {
-    expect(ancestorPidsOf(parentPidByPid, 28472)).toEqual([28056, 14772, 9000]);
-    expect(ancestorPidsOf(parentPidByPid, 28472, 1)).toEqual([28056]);
+  it("walks the bash parents of Overseer's Git Bash launch", () => {
+    expect(launchShellPidsOf(overseerLaunch, 28472)).toEqual([28056, 14772]);
+    expect(launchShellPidsOf(overseerLaunch, 28472, 1)).toEqual([28056]);
   });
 
-  it("stops at a missing parent or pid 0", () => {
-    expect(ancestorPidsOf(parentPidByPid, 9000)).toEqual([1]);
-    expect(ancestorPidsOf(parentPidByPid, 4242)).toEqual([]);
-  });
-
-  it("stops on a cycle", () => {
-    const cyclic = new Map([
-      [10, 20],
-      [20, 10],
+  it("skips a claude a user started in another shell", () => {
+    const byHand = processTable([
+      [500, 400, 300, "claude.exe"],
+      [400, 1460, 200, "pwsh.exe"],
     ]);
-    expect(ancestorPidsOf(cyclic, 10)).toEqual([20]);
+    expect(launchShellPidsOf(byHand, 500)).toEqual([]);
+  });
+
+  it("stops at a missing parent, an unknown pid, or a cycle", () => {
+    expect(launchShellPidsOf(processTable([[10, 99, 5, "claude.exe"]]), 10)).toEqual([]);
+    expect(launchShellPidsOf(overseerLaunch, 4242)).toEqual([]);
+    const cyclic = processTable([
+      [10, 20, 5, "bash.exe"],
+      [20, 10, 1, "bash.exe"],
+    ]);
+    expect(launchShellPidsOf(cyclic, 10)).toEqual([20]);
+  });
+
+  it("stops at a parent pid reused by a process created after its child", () => {
+    const reused = processTable([
+      [28472, 28056, 300, "claude.exe"],
+      [28056, 14772, 200, "bash.exe"],
+      [14772, 1460, 900, "bash.exe"],
+    ]);
+    expect(launchShellPidsOf(reused, 28472)).toEqual([28056]);
+  });
+
+  it("keeps walking when a creation time is unknown", () => {
+    const unknownTimes = processTable([
+      [3, 2, 0, "claude.exe"],
+      [2, 1, 0, "bash.exe"],
+    ]);
+    expect(launchShellPidsOf(unknownTimes, 3)).toEqual([2]);
   });
 });
 

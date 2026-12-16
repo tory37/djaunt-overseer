@@ -154,7 +154,8 @@ export class SessionTreeProvider
   }
 
   private async promptNewGroupNode(): Promise<GroupNode | undefined> {
-    const groupName = await vscode.window.showInputBox({ prompt: "New group name", placeHolder: "PROJ-2567 login timeout" });
+    const enteredName = await vscode.window.showInputBox({ prompt: "New group name", placeHolder: "PROJ-2567 login timeout" });
+    const groupName = enteredName?.trim();
     if (!groupName) {
       return undefined;
     }

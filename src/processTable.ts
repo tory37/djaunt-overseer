@@ -1,51 +1,70 @@
 import { execFile } from "child_process";
-import { ancestorPidsOf, parseProcessTable } from "./processAncestry";
+import { launchShellPidsOf, parseProcessTable, ProcessEntry } from "./processAncestry";
 
 const PROCESS_TABLE_TIMEOUT_MS = 10_000;
-const PROCESS_TABLE_SCRIPT = "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.ParentProcessId }";
+const RETRY_COOLDOWN_MS = 30_000;
+const PROCESS_TABLE_SCRIPT =
+  "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, " +
+  "$(if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }), $_.Name }";
+
+export type ProcessTableReader = () => Promise<Map<number, ProcessEntry>>;
 
 // On Windows the terminal runs Git Bash, which runs Claude as a child process instead of exec'ing it.
-// A live process's parents don't change, so each Claude pid's ancestors are read once and kept while it lives.
+// A live process's parents don't change, so each Claude pid's launch shells are read once and kept while it lives.
 export class ClaudeAncestry {
-  private readonly ancestorPidsByClaudePid = new Map<number, number[]>();
-  private pendingRead: Promise<Map<number, number>> | undefined;
+  private readonly launchShellPidsByClaudePid = new Map<number, number[]>();
+  private readonly retryAtMsByClaudePid = new Map<number, number>();
+  private pendingRead: Promise<Map<number, ProcessEntry>> | undefined;
 
-  constructor(private readonly platform: NodeJS.Platform = process.platform) {}
+  constructor(
+    private readonly platform: NodeJS.Platform = process.platform,
+    private readonly readTable: ProcessTableReader = readWindowsProcessTable,
+    private readonly nowMs: () => number = Date.now,
+  ) {}
 
   async ancestorsOf(claudePids: number[]): Promise<Map<number, number[]>> {
     if (this.platform !== "win32") {
       return new Map();
     }
     const livePids = new Set(claudePids);
-    for (const cachedPid of [...this.ancestorPidsByClaudePid.keys()]) {
-      if (!livePids.has(cachedPid)) {
-        this.ancestorPidsByClaudePid.delete(cachedPid);
+    for (const cachedMap of [this.launchShellPidsByClaudePid, this.retryAtMsByClaudePid]) {
+      for (const cachedPid of [...cachedMap.keys()]) {
+        if (!livePids.has(cachedPid)) {
+          cachedMap.delete(cachedPid);
+        }
       }
     }
-    const unseenPids = claudePids.filter((pid) => !this.ancestorPidsByClaudePid.has(pid));
+    const unseenPids = claudePids.filter((pid) => !this.launchShellPidsByClaudePid.has(pid) && !this.isCoolingDown(pid));
     if (unseenPids.length > 0) {
-      const parentPidByPid = await this.readProcessTable();
+      const processesByPid = await this.readProcessTable();
       for (const pid of unseenPids) {
-        if (parentPidByPid.has(pid)) {
-          this.ancestorPidsByClaudePid.set(pid, ancestorPidsOf(parentPidByPid, pid));
+        if (processesByPid.has(pid)) {
+          this.launchShellPidsByClaudePid.set(pid, launchShellPidsOf(processesByPid, pid));
+        } else {
+          this.retryAtMsByClaudePid.set(pid, this.nowMs() + RETRY_COOLDOWN_MS);
         }
       }
     }
     return new Map(claudePids.flatMap((pid) => {
-      const ancestorPids = this.ancestorPidsByClaudePid.get(pid);
-      return ancestorPids === undefined ? [] : [[pid, ancestorPids] as const];
+      const launchShellPids = this.launchShellPidsByClaudePid.get(pid);
+      return launchShellPids === undefined ? [] : [[pid, launchShellPids] as const];
     }));
   }
 
-  private readProcessTable(): Promise<Map<number, number>> {
-    this.pendingRead ??= readWindowsProcessTable().finally(() => {
+  private isCoolingDown(pid: number): boolean {
+    const retryAtMs = this.retryAtMsByClaudePid.get(pid);
+    return retryAtMs !== undefined && this.nowMs() < retryAtMs;
+  }
+
+  private readProcessTable(): Promise<Map<number, ProcessEntry>> {
+    this.pendingRead ??= this.readTable().finally(() => {
       this.pendingRead = undefined;
     });
     return this.pendingRead;
   }
 }
 
-function readWindowsProcessTable(): Promise<Map<number, number>> {
+function readWindowsProcessTable(): Promise<Map<number, ProcessEntry>> {
   return new Promise((resolve) => {
     execFile(
       "powershell.exe",

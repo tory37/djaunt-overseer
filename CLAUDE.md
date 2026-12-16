@@ -34,8 +34,8 @@ F5 opens the Extension Development Host. Cmd+R reloads only there; in normal VS 
 | `terminalTabOrder.ts` | Pure: each terminal tab's 1-based target position within its editor group, in tree order. Sort Terminal Tabs moves the tabs there. |
 | `tree.ts` | TreeDataProvider and drag-and-drop. |
 | `groupIcons.ts` | Pure: a group's folder icon color. User groups cycle `overseer.groupIcon1`-`6` by their saved order; Ungrouped uses `icon.foreground`. |
-| `processAncestry.ts` | Pure: parses `<pid> <parent pid>` lines, walks a pid's ancestors (3 levels), and maps terminal pids to live sessions: Claude's own pid, then its ancestors while one session claims them. |
-| `processTable.ts` | Windows only: reads the process table through `powershell.exe` (`execFile`, no shell) and keeps each live Claude pid's ancestors. Git Bash runs Claude as a child, so the terminal pid sits 2 levels up. Other platforms return none. |
+| `processAncestry.ts` | Pure: parses `<pid> <parent pid> <created ms> <name>` lines, walks a Claude pid's `bash.exe` parents (3 levels, stopping at a reused pid: a parent created after its child), and maps terminal pids to live sessions: Claude's own pid, then its parents while one session claims them. |
+| `processTable.ts` | Windows only: reads the process table through `powershell.exe` (`execFile`, no shell) and keeps each live Claude pid's launch shells; a pid the table lacks waits 30s before another read. Git Bash runs Claude as a child, so the terminal pid sits 2 levels up. Other platforms return none. |
 | `terminals.ts` | Launch, find, suspend, slash commands. A slash command sends Enter in its own write 200ms after the text, because Claude takes one chunk as a paste. Terminals `exec claude`, so on macOS and Linux the terminal pid is Claude's pid; on Windows it is an ancestor (`processTable.ts`). Tab icons use `overseer.terminalIcon`. |
 | `commands.ts` | Every command handler. |
 | `linkCandidates.ts` | Pure: scans a transcript for PR, ticket, artifact, and commit candidates with signals, titles, and the nearest user prompt. Counts user prompts by offset. Resumes from a byte offset. |

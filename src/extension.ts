@@ -24,7 +24,7 @@ import { registerSettingsCommands } from "./settingsCommands";
 import { SettingsPanel } from "./settingsPanel";
 import { jiraProjectRefresher, registerStatusCommands } from "./statusCommands";
 import { StatusConfig } from "./statusConfig";
-import { adoptTerminalsByPid, followSwitchedSessions, sessionIdOfTerminal } from "./terminals";
+import { adoptTerminalsByPid, followSwitchedSessions, liveSessionIdsByTerminalPid, sessionIdOfTerminal } from "./terminals";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
 import { RepoService } from "./repoService";
@@ -164,8 +164,8 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   // Unsaved sessions sort by recency, so each one gets a saved place once; otherwise a finished turn moves it to the top.
   const saveUnorderedSessions = async (): Promise<void> => {
-    const savedOrder = registry.sessionOrder();
     const shownSessionIds = pinnedSessions().map((pinned) => pinned.sessionId);
+    const savedOrder = registry.sessionOrder();
     const completedOrder = withUnorderedIdsFirst(savedOrder, shownSessionIds);
     if (completedOrder !== savedOrder) {
       await registry.setSessionOrder(completedOrder);
@@ -178,14 +178,22 @@ export function activate(context: vscode.ExtensionContext): void {
     updateReadyBadge();
     void updateRepos();
   };
-  const adoptRevivedTerminals = async (): Promise<void> => {
-    const liveSessions = await liveMonitor.refresh();
+  const adoptRevivedTerminalsOnce = async (): Promise<void> => {
+    const sessionIdsByClaudeTerminalPid = await liveSessionIdsByTerminalPid(await liveMonitor.refresh());
     const shellPids = shellPidsBySessionId(registry);
-    if (await adoptTerminalsByPid(liveSessions, shellPids)) {
+    if (await adoptTerminalsByPid(sessionIdsByClaudeTerminalPid, shellPids)) {
       refreshTree();
       statusDecorations.refresh();
     }
-    for (const { fromSessionId, toSessionId } of await followSwitchedSessions(liveSessions, new Set(Object.keys(shellPids)))) {
+    const { sessionSwitches, releasedAny } = await followSwitchedSessions(
+      sessionIdsByClaudeTerminalPid,
+      new Set(Object.keys(shellPids)),
+    );
+    if (releasedAny) {
+      refreshTree();
+      statusDecorations.refresh();
+    }
+    for (const { fromSessionId, toSessionId } of sessionSwitches) {
       log.appendLine(`Session ${fromSessionId} became ${toSessionId} in the same terminal; moving its row`);
       await registry.copyTicketMarks(fromSessionId, toSessionId);
       await sessionAnalyzer.copySession(fromSessionId, toSessionId);
@@ -196,6 +204,24 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.commands.executeCommand("overseer.nameClearedSession", toSessionId, previousTitle);
       }
     }
+  };
+  // Runs one at a time, so a switch is never moved twice; a call during a run asks for one more run after it.
+  let adoptRun: Promise<void> | undefined;
+  let isAdoptRerunNeeded = false;
+  const adoptRevivedTerminals = async (): Promise<void> => {
+    if (adoptRun !== undefined) {
+      isAdoptRerunNeeded = true;
+      return adoptRun;
+    }
+    adoptRun = (async () => {
+      do {
+        isAdoptRerunNeeded = false;
+        await adoptRevivedTerminalsOnce();
+      } while (isAdoptRerunNeeded);
+    })().finally(() => {
+      adoptRun = undefined;
+    });
+    return adoptRun;
   };
   let isApplyingCloseOuts = false;
   const applyCloseOuts = async (sessions: SessionMeta[]): Promise<void> => {
