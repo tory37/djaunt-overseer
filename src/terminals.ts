@@ -4,6 +4,8 @@ import { launchShellCommand, newSessionCommand } from "./claudeLaunch";
 import { displayTitle, SessionMeta } from "./indexer";
 import { LiveSession } from "./liveParse";
 import { GIT_BASH_MISSING_MESSAGE, resolveLoginShell } from "./loginShell";
+import { sessionIdsByTerminalPid } from "./processAncestry";
+import { ClaudeAncestry } from "./processTable";
 
 const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SUSPEND_TIMEOUT_MS = 8_000;
@@ -16,6 +18,7 @@ export const SESSION_ID_ENV_VAR = "OVERSEER_SESSION_ID";
 // Terminals revived after a window reload can lose their env, so they are matched to sessions by pid instead.
 // A terminal whose session changed under it is also here, and this entry wins over its stale env.
 const adoptedTerminalSessionIds = new WeakMap<vscode.Terminal, string>();
+const claudeAncestry = new ClaudeAncestry();
 
 export function sessionIdOfTerminal(terminal: vscode.Terminal): string | undefined {
   const creationOptions = terminal.creationOptions as vscode.TerminalOptions;
@@ -26,18 +29,27 @@ export function findSessionTerminal(sessionId: string): vscode.Terminal | undefi
   return vscode.window.terminals.find((terminal) => sessionIdOfTerminal(terminal) === sessionId);
 }
 
-// Overseer terminals exec claude directly, so the terminal's process ID is Claude's own pid.
+async function liveSessionIdsByTerminalPid(liveSessions: Map<string, LiveSession>): Promise<Map<number, string>> {
+  const claudeSessions = [...liveSessions.values()].filter(
+    (liveSession): liveSession is LiveSession & { pid: number } => liveSession.pid !== undefined,
+  );
+  const ancestorPidsByClaudePid = await claudeAncestry.ancestorsOf(claudeSessions.map((liveSession) => liveSession.pid));
+  return sessionIdsByTerminalPid(
+    claudeSessions.map((liveSession) => ({
+      sessionId: liveSession.sessionId,
+      pid: liveSession.pid,
+      ancestorPids: ancestorPidsByClaudePid.get(liveSession.pid) ?? [],
+    })),
+  );
+}
+
+// On macOS and Linux the terminal execs claude, so its process ID is Claude's pid; on Windows Claude runs a few processes below it.
 // A plain shell has no Claude pid, so its pid is saved at launch and matched here.
 export async function adoptTerminalsByPid(
   liveSessions: Map<string, LiveSession>,
   shellPidsBySessionId: Record<string, number | undefined>,
 ): Promise<boolean> {
-  const sessionIdsByPid = new Map<number, string>();
-  for (const liveSession of liveSessions.values()) {
-    if (liveSession.pid !== undefined) {
-      sessionIdsByPid.set(liveSession.pid, liveSession.sessionId);
-    }
-  }
+  const sessionIdsByPid = await liveSessionIdsByTerminalPid(liveSessions);
   for (const [sessionId, shellPid] of Object.entries(shellPidsBySessionId)) {
     if (shellPid !== undefined) {
       sessionIdsByPid.set(shellPid, sessionId);
@@ -64,16 +76,18 @@ export interface SessionSwitch {
 }
 
 // /clear and /resume start a new session in the same Claude process, so the terminal follows its pid to the new session.
-export async function followSwitchedSessions(liveSessions: Map<string, LiveSession>): Promise<SessionSwitch[]> {
-  const sessionIdsByPid = new Map<number, string>();
-  for (const liveSession of liveSessions.values()) {
-    if (liveSession.pid !== undefined) {
-      sessionIdsByPid.set(liveSession.pid, liveSession.sessionId);
-    }
-  }
+// A plain shell is skipped: on Windows a claude typed into it is its child and would otherwise take over its row.
+export async function followSwitchedSessions(
+  liveSessions: Map<string, LiveSession>,
+  shellSessionIds: Set<string>,
+): Promise<SessionSwitch[]> {
+  const sessionIdsByPid = await liveSessionIdsByTerminalPid(liveSessions);
   const sessionSwitches: SessionSwitch[] = [];
   for (const terminal of vscode.window.terminals) {
     const fromSessionId = sessionIdOfTerminal(terminal);
+    if (fromSessionId !== undefined && shellSessionIds.has(fromSessionId)) {
+      continue;
+    }
     const terminalPid = await terminal.processId;
     const toSessionId = terminalPid === undefined ? undefined : sessionIdsByPid.get(terminalPid);
     if (fromSessionId !== undefined && toSessionId !== undefined && toSessionId !== fromSessionId) {

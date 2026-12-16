@@ -169,11 +169,12 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   const adoptRevivedTerminals = async (): Promise<void> => {
     const liveSessions = await liveMonitor.refresh();
-    if (await adoptTerminalsByPid(liveSessions, shellPidsBySessionId(registry))) {
+    const shellPids = shellPidsBySessionId(registry);
+    if (await adoptTerminalsByPid(liveSessions, shellPids)) {
       refreshTree();
       statusDecorations.refresh();
     }
-    for (const { fromSessionId, toSessionId } of await followSwitchedSessions(liveSessions)) {
+    for (const { fromSessionId, toSessionId } of await followSwitchedSessions(liveSessions, new Set(Object.keys(shellPids)))) {
       log.appendLine(`Session ${fromSessionId} became ${toSessionId} in the same terminal; moving its row`);
       await registry.copyTicketMarks(fromSessionId, toSessionId);
       await sessionAnalyzer.copySession(fromSessionId, toSessionId);
