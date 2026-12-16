@@ -17,6 +17,7 @@ import { DEFAULT_SESSION_STATUSES, parseSessionStatuses, SessionStatus, STATUS_C
 import { jiraStatusColorId } from "./jira";
 import { prColorId, StatusConfig, themeColorVariable } from "./statusConfig";
 import { statusGlyphMarkup } from "./statusIcons";
+import { activeEditorColumn } from "./terminals";
 
 export type SettingsSection = "sessions" | "statuses" | "jira" | "github" | "analyzer" | "general";
 
@@ -108,7 +109,7 @@ export class SettingsPanel {
       return;
     }
     const mediaRoot = vscode.Uri.joinPath(dependencies.extensionUri, "media");
-    const panel = vscode.window.createWebviewPanel("overseer.settings", "Overseer Settings", vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel("overseer.settings", "Overseer Settings", activeEditorColumn(), {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [mediaRoot],
