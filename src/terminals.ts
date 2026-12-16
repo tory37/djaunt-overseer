@@ -5,7 +5,8 @@ import { displayTitle, SessionMeta } from "./indexer";
 import { LiveSession } from "./liveParse";
 import { GIT_BASH_MISSING_MESSAGE, resolveLoginShell } from "./loginShell";
 import { sessionIdsByTerminalPid } from "./processAncestry";
-import { ClaudeAncestry } from "./processTable";
+import { ClaudeAncestry, isProcessAlive } from "./processTable";
+import { matchTerminal, SessionSwitch, TerminalTracking } from "./terminalMatching";
 
 const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SUSPEND_TIMEOUT_MS = 8_000;
@@ -17,99 +18,65 @@ export const SESSION_ID_ENV_VAR = "OVERSEER_SESSION_ID";
 
 // Terminals revived after a window reload can lose their env, so they are matched to sessions by pid instead.
 // A terminal whose session changed under it is also here, and this entry wins over its stale env.
-const adoptedTerminalSessionIds = new WeakMap<vscode.Terminal, string>();
-const claudeAdoptedTerminals = new WeakSet<vscode.Terminal>();
+const terminalTrackings = new WeakMap<vscode.Terminal, TerminalTracking>();
 const claudeAncestry = new ClaudeAncestry();
 
-export function sessionIdOfTerminal(terminal: vscode.Terminal): string | undefined {
+function envSessionIdOf(terminal: vscode.Terminal): string | undefined {
   const creationOptions = terminal.creationOptions as vscode.TerminalOptions;
-  return adoptedTerminalSessionIds.get(terminal) ?? creationOptions.env?.[SESSION_ID_ENV_VAR] ?? undefined;
+  return creationOptions.env?.[SESSION_ID_ENV_VAR] ?? undefined;
+}
+
+export function sessionIdOfTerminal(terminal: vscode.Terminal): string | undefined {
+  return terminalTrackings.get(terminal)?.adoptedSessionId ?? envSessionIdOf(terminal);
 }
 
 export function findSessionTerminal(sessionId: string): vscode.Terminal | undefined {
   return vscode.window.terminals.find((terminal) => sessionIdOfTerminal(terminal) === sessionId);
 }
 
-export async function liveSessionIdsByTerminalPid(liveSessions: Map<string, LiveSession>): Promise<Map<number, string>> {
-  const claudeSessions = [...liveSessions.values()].filter(
-    (liveSession): liveSession is LiveSession & { pid: number } => liveSession.pid !== undefined,
-  );
-  const ancestorPidsByClaudePid = await claudeAncestry.ancestorsOf(claudeSessions.map((liveSession) => liveSession.pid));
-  return sessionIdsByTerminalPid(
-    claudeSessions.map((liveSession) => ({
-      sessionId: liveSession.sessionId,
-      pid: liveSession.pid,
-      ancestorPids: ancestorPidsByClaudePid.get(liveSession.pid) ?? [],
-    })),
-  );
+export interface TerminalMatchSummary {
+  adoptedAny: boolean;
+  releasedAny: boolean;
+  sessionSwitches: SessionSwitch[];
 }
 
 // On macOS and Linux the terminal execs claude, so its process ID is Claude's pid; on Windows Claude runs a few processes below it.
 // A plain shell has no Claude pid, so its pid is saved at launch and matched here.
-export async function adoptTerminalsByPid(
-  sessionIdsByClaudeTerminalPid: Map<number, string>,
+export async function matchTerminalsToSessions(
+  liveSessions: Map<string, LiveSession>,
   shellPidsBySessionId: Record<string, number | undefined>,
-): Promise<boolean> {
-  const sessionIdsByPid = new Map(sessionIdsByClaudeTerminalPid);
-  for (const [sessionId, shellPid] of Object.entries(shellPidsBySessionId)) {
-    if (shellPid !== undefined) {
-      sessionIdsByPid.set(shellPid, sessionId);
-    }
-  }
-  let adoptedAny = false;
+): Promise<TerminalMatchSummary> {
+  const claudeSessions = [...liveSessions.values()].filter(
+    (liveSession): liveSession is LiveSession & { pid: number } => liveSession.pid !== undefined,
+  );
+  const ancestorPidsByClaudePid = await claudeAncestry.ancestorsOf(claudeSessions.map((liveSession) => liveSession.pid));
+  const matchInput = {
+    liveClaudePidBySessionId: new Map(claudeSessions.map((liveSession) => [liveSession.sessionId, liveSession.pid])),
+    sessionIdByTerminalPid: sessionIdsByTerminalPid(
+      claudeSessions.map((liveSession) => ({
+        sessionId: liveSession.sessionId,
+        pid: liveSession.pid,
+        ancestorPids: ancestorPidsByClaudePid.get(liveSession.pid) ?? [],
+      })),
+    ),
+    shellPidsBySessionId,
+    isPidAlive: isProcessAlive,
+  };
+  const summary: TerminalMatchSummary = { adoptedAny: false, releasedAny: false, sessionSwitches: [] };
   for (const terminal of vscode.window.terminals) {
-    if (sessionIdOfTerminal(terminal) !== undefined) {
-      continue;
-    }
-    const terminalPid = await terminal.processId;
-    if (terminalPid === undefined) {
-      continue;
-    }
-    const matchedSessionId = sessionIdsByPid.get(terminalPid);
-    if (matchedSessionId !== undefined) {
-      adoptedTerminalSessionIds.set(terminal, matchedSessionId);
-      if (sessionIdsByClaudeTerminalPid.has(terminalPid)) {
-        claudeAdoptedTerminals.add(terminal);
-      }
-      adoptedAny = true;
+    const tracking = terminalTrackings.get(terminal) ?? { adoptedSessionId: undefined, claudePid: undefined, isReleasable: false };
+    const result = matchTerminal(
+      { ...tracking, terminalPid: await terminal.processId, envSessionId: envSessionIdOf(terminal) },
+      matchInput,
+    );
+    terminalTrackings.set(terminal, result.tracking);
+    summary.adoptedAny ||= result.isAdopted;
+    summary.releasedAny ||= result.isReleased;
+    if (result.sessionSwitch !== undefined) {
+      summary.sessionSwitches.push(result.sessionSwitch);
     }
   }
-  return adoptedAny;
-}
-
-export interface SessionSwitch {
-  fromSessionId: string;
-  toSessionId: string;
-}
-
-// /clear and /resume start a new session in the same Claude process, so the terminal follows its pid to the new session.
-// A plain shell is skipped: on Windows a claude typed into it is its child and would otherwise take over its row.
-// A terminal adopted for a Claude that has since exited is let go, so resume never shows the shell it left behind.
-export async function followSwitchedSessions(
-  sessionIdsByClaudeTerminalPid: Map<number, string>,
-  shellSessionIds: Set<string>,
-): Promise<{ sessionSwitches: SessionSwitch[]; releasedAny: boolean }> {
-  const sessionSwitches: SessionSwitch[] = [];
-  let releasedAny = false;
-  for (const terminal of vscode.window.terminals) {
-    const fromSessionId = sessionIdOfTerminal(terminal);
-    if (fromSessionId !== undefined && shellSessionIds.has(fromSessionId)) {
-      continue;
-    }
-    const terminalPid = await terminal.processId;
-    const toSessionId = terminalPid === undefined ? undefined : sessionIdsByClaudeTerminalPid.get(terminalPid);
-    if (toSessionId === undefined && claudeAdoptedTerminals.has(terminal)) {
-      adoptedTerminalSessionIds.delete(terminal);
-      claudeAdoptedTerminals.delete(terminal);
-      releasedAny = true;
-      continue;
-    }
-    if (fromSessionId !== undefined && toSessionId !== undefined && toSessionId !== fromSessionId) {
-      adoptedTerminalSessionIds.set(terminal, toSessionId);
-      sessionSwitches.push({ fromSessionId, toSessionId });
-    }
-  }
-  return { sessionSwitches, releasedAny };
+  return summary;
 }
 
 export function resumeSession(

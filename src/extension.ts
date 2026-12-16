@@ -24,7 +24,7 @@ import { registerSettingsCommands } from "./settingsCommands";
 import { SettingsPanel } from "./settingsPanel";
 import { jiraProjectRefresher, registerStatusCommands } from "./statusCommands";
 import { StatusConfig } from "./statusConfig";
-import { adoptTerminalsByPid, followSwitchedSessions, liveSessionIdsByTerminalPid, sessionIdOfTerminal } from "./terminals";
+import { matchTerminalsToSessions, sessionIdOfTerminal } from "./terminals";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
 import { RepoService } from "./repoService";
@@ -179,17 +179,12 @@ export function activate(context: vscode.ExtensionContext): void {
     void updateRepos();
   };
   const adoptRevivedTerminalsOnce = async (): Promise<void> => {
-    const sessionIdsByClaudeTerminalPid = await liveSessionIdsByTerminalPid(await liveMonitor.refresh());
-    const shellPids = shellPidsBySessionId(registry);
-    if (await adoptTerminalsByPid(sessionIdsByClaudeTerminalPid, shellPids)) {
-      refreshTree();
-      statusDecorations.refresh();
-    }
-    const { sessionSwitches, releasedAny } = await followSwitchedSessions(
-      sessionIdsByClaudeTerminalPid,
-      new Set(Object.keys(shellPids)),
+    const liveSessions = await liveMonitor.refresh();
+    const { adoptedAny, releasedAny, sessionSwitches } = await matchTerminalsToSessions(
+      liveSessions,
+      shellPidsBySessionId(registry),
     );
-    if (releasedAny) {
+    if (adoptedAny || releasedAny) {
       refreshTree();
       statusDecorations.refresh();
     }
@@ -206,6 +201,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
   // Runs one at a time, so a switch is never moved twice; a call during a run asks for one more run after it.
+  // A failed pass is logged so the rerun still happens and callers never see a rejection.
   let adoptRun: Promise<void> | undefined;
   let isAdoptRerunNeeded = false;
   const adoptRevivedTerminals = async (): Promise<void> => {
@@ -216,7 +212,11 @@ export function activate(context: vscode.ExtensionContext): void {
     adoptRun = (async () => {
       do {
         isAdoptRerunNeeded = false;
-        await adoptRevivedTerminalsOnce();
+        try {
+          await adoptRevivedTerminalsOnce();
+        } catch (error) {
+          log.appendLine(`Matching terminals to sessions failed: ${String(error)}`);
+        }
       } while (isAdoptRerunNeeded);
     })().finally(() => {
       adoptRun = undefined;
