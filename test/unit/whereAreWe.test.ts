@@ -1,3 +1,4 @@
+import * as path from "path";
 import { describe, expect, it } from "vitest";
 import { LiveSession } from "../../src/liveParse";
 import {
@@ -42,9 +43,10 @@ import {
   unreachableReply,
 } from "../../src/whereAreWe";
 
-const CLAUDE_HOME = "/home/me/.claude";
+const CLAUDE_HOME = path.join("/home/me/.claude");
+const BRIEFS_DIR = path.join(CLAUDE_HOME, "overseer", "briefs");
 const RUN_ID = "2026-11-23T09-05-12";
-const REPLY_PATH = "/home/me/.claude/overseer/briefs/2026-11-23T09-05-12/sid-1.md";
+const REPLY_PATH = path.join(BRIEFS_DIR, RUN_ID, "sid-1.md");
 
 function liveSession(sessionId: string, status: LiveSession["status"], name?: string): LiveSession {
   return {
@@ -71,9 +73,9 @@ describe("where are we paths", () => {
   });
 
   it("puts the run folder, reply files, and brief under overseer/briefs", () => {
-    expect(briefRunDir(CLAUDE_HOME, RUN_ID)).toBe("/home/me/.claude/overseer/briefs/2026-11-23T09-05-12");
+    expect(briefRunDir(CLAUDE_HOME, RUN_ID)).toBe(path.join(BRIEFS_DIR, RUN_ID));
     expect(replyFile(CLAUDE_HOME, RUN_ID, "sid-1")).toBe(REPLY_PATH);
-    expect(briefFile(CLAUDE_HOME, RUN_ID)).toBe("/home/me/.claude/overseer/briefs/2026-11-23T09-05-12.md");
+    expect(briefFile(CLAUDE_HOME, RUN_ID)).toBe(path.join(BRIEFS_DIR, `${RUN_ID}.md`));
   });
 });
 
@@ -336,7 +338,7 @@ describe("run bookkeeping", () => {
   });
 });
 
-const RUN_DIR = "/home/me/.claude/overseer/briefs/2026-11-23T09-05-12";
+const RUN_DIR = path.join(BRIEFS_DIR, RUN_ID);
 const SESSION_UUID = "0b7f3c1e-1a2b-4c3d-8e9f-0123456789ab";
 
 describe("combineInstructions", () => {
@@ -365,8 +367,8 @@ describe("ask files", () => {
   });
 
   it("puts the reply beside the question in the asks folder", () => {
-    expect(asksDir(RUN_DIR)).toBe(`${RUN_DIR}/asks`);
-    expect(askReplyFile(RUN_DIR, SESSION_UUID, 2)).toBe(`${RUN_DIR}/asks/${SESSION_UUID}-2.reply.md`);
+    expect(asksDir(RUN_DIR)).toBe(path.join(RUN_DIR, "asks"));
+    expect(askReplyFile(RUN_DIR, SESSION_UUID, 2)).toBe(path.join(RUN_DIR, "asks", `${SESSION_UUID}-2.reply.md`));
   });
 
   it("writes an unreachable reply that ends with the sentinel", () => {

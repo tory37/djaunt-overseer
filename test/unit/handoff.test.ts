@@ -1,3 +1,4 @@
+import * as path from "path";
 import { describe, expect, it } from "vitest";
 import {
   approvedHandoffFile,
@@ -9,13 +10,15 @@ import {
   writeHandoffPrompt,
 } from "../../src/handoff";
 
-const CLAUDE_HOME = "/home/me/.claude";
-const DRAFT_PATH = "/home/me/.claude/overseer/handoffs/drafts/old-sid.md";
+const CLAUDE_HOME = path.join("/home/me/.claude");
+const HANDOFFS_DIR = path.join(CLAUDE_HOME, "overseer", "handoffs");
+const DRAFTS_DIR = path.join(HANDOFFS_DIR, "drafts");
+const DRAFT_PATH = path.join(DRAFTS_DIR, "old-sid.md");
 
 describe("handoff paths", () => {
   it("names the draft after the source session and the approved file after the new session", () => {
     expect(handoffDraftFile(CLAUDE_HOME, "old-sid")).toBe(DRAFT_PATH);
-    expect(approvedHandoffFile(CLAUDE_HOME, "new-sid")).toBe("/home/me/.claude/overseer/handoffs/new-sid.md");
+    expect(approvedHandoffFile(CLAUDE_HOME, "new-sid")).toBe(path.join(HANDOFFS_DIR, "new-sid.md"));
   });
 
   it("reads the source session back from a draft path", () => {
@@ -23,9 +26,9 @@ describe("handoff paths", () => {
   });
 
   it("refuses files outside the drafts folder or with unsafe names", () => {
-    expect(draftSourceSessionId(CLAUDE_HOME, "/home/me/.claude/overseer/handoffs/new-sid.md")).toBeUndefined();
-    expect(draftSourceSessionId(CLAUDE_HOME, "/home/me/.claude/overseer/handoffs/drafts/a b.md")).toBeUndefined();
-    expect(draftSourceSessionId(CLAUDE_HOME, "/home/me/.claude/overseer/handoffs/drafts/old-sid.txt")).toBeUndefined();
+    expect(draftSourceSessionId(CLAUDE_HOME, path.join(HANDOFFS_DIR, "new-sid.md"))).toBeUndefined();
+    expect(draftSourceSessionId(CLAUDE_HOME, path.join(DRAFTS_DIR, "a b.md"))).toBeUndefined();
+    expect(draftSourceSessionId(CLAUDE_HOME, path.join(DRAFTS_DIR, "old-sid.txt"))).toBeUndefined();
   });
 });
 
