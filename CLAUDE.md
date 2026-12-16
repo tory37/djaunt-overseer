@@ -30,7 +30,7 @@ F5 opens the Extension Development Host. Cmd+R reloads only there; in normal VS 
 | `registry.ts` | globalState: pinned ids, user groups, assignments, labels, title locks, pending sessions, group and session order, pixel guy seeds, applied close-outs, ready sessions. One key per field so two windows don't clobber each other. |
 | `grouping.ts` | Pure: builds the group list. User groups, then Ungrouped, then the saved order on top. |
 | `sessionTitle.ts` | Pure: the shown session title (locked label, analyzer title, label, indexed title) and the label's ticket keys the title hides. Grouping still reads the label. |
-| `reorder.ts` | Pure: drag reorder (`moveBeside`) and saved-order sort. |
+| `reorder.ts` | Pure: drag reorder (`moveBeside`), saved-order sort, and `withUnorderedIdsFirst`, which gives every shown session a saved place on tree refresh so a finished turn doesn't move it. |
 | `terminalTabOrder.ts` | Pure: each terminal tab's 1-based target position within its editor group, in tree order. Sort Terminal Tabs moves the tabs there. |
 | `tree.ts` | TreeDataProvider and drag-and-drop. |
 | `groupIcons.ts` | Pure: a group's folder icon color. User groups cycle `overseer.groupIcon1`-`6` by their saved order; Ungrouped uses `icon.foreground`. |

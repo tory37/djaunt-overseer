@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { moveBeside, sortBySavedOrder } from "../../src/reorder";
+import { moveBeside, sortBySavedOrder, withUnorderedIdsFirst } from "../../src/reorder";
 
 describe("moveBeside", () => {
   it("puts an item dragged down after the target", () => {
@@ -34,5 +34,22 @@ describe("sortBySavedOrder", () => {
     const sorted = sortBySavedOrder(["new1", "c", "new2", "a"], ["a", "b", "c"], (id) => id);
 
     expect(sorted).toEqual(["new1", "new2", "a", "c"]);
+  });
+});
+
+describe("withUnorderedIdsFirst", () => {
+  it("prepends unsaved ids in their shown order", () => {
+    expect(withUnorderedIdsFirst(["a", "b"], ["new2", "a", "new1", "b"])).toEqual(["new2", "new1", "a", "b"]);
+  });
+
+  it("returns the same array when every shown id is saved", () => {
+    const savedOrder = ["a", "b", "c"];
+    expect(withUnorderedIdsFirst(savedOrder, ["c", "a"])).toBe(savedOrder);
+  });
+
+  it("leaves the shown order unchanged once saved", () => {
+    const shownIds = sortBySavedOrder(["new1", "new2", "a", "c"], ["a", "c"], (id) => id);
+    const savedOrder = withUnorderedIdsFirst(["a", "c"], shownIds);
+    expect(sortBySavedOrder(shownIds, savedOrder, (id) => id)).toEqual(shownIds);
   });
 });

@@ -15,6 +15,13 @@ export function moveBeside(currentOrder: string[], movedIds: string[], targetId:
   return [...remainingIds.slice(0, insertIndex), ...movedIds, ...remainingIds.slice(insertIndex)];
 }
 
+// Ids go first in their shown order, so saving them moves nothing on screen; the same array comes back when none are missing.
+export function withUnorderedIdsFirst(savedOrder: string[], shownIds: string[]): string[] {
+  const savedIds = new Set(savedOrder);
+  const unorderedIds = shownIds.filter((id) => !savedIds.has(id));
+  return unorderedIds.length === 0 ? savedOrder : [...unorderedIds, ...savedOrder];
+}
+
 // Ids missing from the saved order rank first, so new groups and sessions show up at the top.
 export function sortBySavedOrder<Item>(items: Item[], savedOrder: string[], idOf: (item: Item) => string): Item[] {
   const rankById = new Map(savedOrder.map((id, index) => [id, index]));
