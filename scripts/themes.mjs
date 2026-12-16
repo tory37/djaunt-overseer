@@ -5,7 +5,18 @@ import { pathToFileURL } from "url";
 // Base palettes. Their surfaces paint the frame (title bar, activity bar, sidebar, panel, terminal) and every
 // floating layer (quick input, menus, notifications, widgets). The editor body and tab bar get a tinted surface
 // ladder (canvasSurfaces). `roles` picks each theme's second accent and its syntax and bracket hues.
+// `finish: "sleek"` swaps the accent frames and tints for neutral hairlines and lifts (sleekColors).
 export const THEMES = {
+  obsidian: {
+    label: "Overseer Obsidian", kind: "dark", finish: "sleek",
+    deep: "#0B0C0F", editor: "#131519", side: "#0E0F13", header: "#16181D", raised: "#1B1E24", border: "#262A32",
+    hover: "#181B20", select: "#232730", inactiveSelect: "#1B1E25",
+    fg: "#E6E8EC", muted: "#9096A2", faint: "#646B78",
+    accent: "#E0B04A", accentHi: "#F0CB78", onAccent: "#131519",
+    red: "#F0727A", orange: "#EDA06B", yellow: "#E9C46A", green: "#6FCF97", blue: "#7FB2F0", purple: "#A99BEE", cyan: "#7CCFE0", pink: "#E592B8",
+    kw: "#E3BC6E", fn: "#8DBBEB", str: "#98CBA4", num: "#E5A67E", type: "#82CDD6", cnst: "#E5A67E", prop: "#C3C8D1", cmt: "#757C8A", punc: "#9096A2",
+    roles: { secondary: "cyan", param: "orange", tag: "cyan", attr: "orange", brackets: ["pink", "green", "orange", "purple"], elsewhere: "orange", duplicate: "red", ready: "pink", groupIcons: ["pink", "green", "purple", "orange"] },
+  },
   hoard: {
     label: "Overseer Hoard", kind: "dark",
     deep: "#0A0907", editor: "#0D0C0A", side: "#13110E", header: "#1A1712", raised: "#1C1913", border: "#2A251C",
@@ -169,9 +180,12 @@ function surfaceLadder(theme) {
   return ladder;
 }
 
+const isSleek = (theme) => theme.finish === "sleek";
+
 const tintSurface = (hex, accent) => withLuminance(mix(hex, accent, SURFACE_CHROMA), relativeLuminance(hex));
 
 function canvasSurfaces(theme) {
+  if (isSleek(theme)) return Object.fromEntries(CANVAS_SURFACE_KEYS.map((key) => [key, theme[key]]));
   const ladder = surfaceLadder(theme);
   return Object.fromEntries(CANVAS_SURFACE_KEYS.map((key) => [key, tintSurface(ladder[key], theme.accent)]));
 }
@@ -282,8 +296,10 @@ export function shippedPalette(theme) {
   const tiered = { ...theme, ...syntaxTiers(theme) };
   const readable = (hex) => ensureContrast(ensureContrast(hex, canvas.editor, isDark), canvas.side, isDark);
   const palette = { ...tiered, canvas };
-  for (const key of STATUS_KEYS) palette[key] = readable(saturate(theme[key], STATUS_SATURATION));
-  for (const key of SATURATED_SYNTAX_KEYS) palette[key] = readable(saturate(tiered[key], SYNTAX_SATURATION));
+  const statusSaturation = isSleek(theme) ? 1 : STATUS_SATURATION;
+  const syntaxSaturation = isSleek(theme) ? 1 : SYNTAX_SATURATION;
+  for (const key of STATUS_KEYS) palette[key] = readable(saturate(theme[key], statusSaturation));
+  for (const key of SATURATED_SYNTAX_KEYS) palette[key] = readable(saturate(tiered[key], syntaxSaturation));
   const { roles } = theme;
   palette.secondary = palette[roles.secondary];
   palette.variable = readable(mix(theme.fg, palette.secondary, VARIABLE_TINT));
@@ -795,6 +811,64 @@ function detailColors(theme) {
   };
 }
 
+const SLEEK_FOCUS_ALPHA = "99";
+const SLEEK_SHADOW = "#00000066";
+const ACCENT_FRAME_KEYS = [
+  "titleBar.border", "statusBar.border", "statusBar.noFolderBorder", "editorGroup.focusedEmptyBorder",
+  "widget.border", "editorWidget.border", "editorHoverWidget.border", "editorSuggestWidget.border", "menu.border",
+  "notifications.border", "notificationToast.border", "notificationCenter.border", "peekView.border",
+  "surface.border", "editor.border", "modernPanel.border", "editorGroupHeader.tabsBorder", "window.activeBorder",
+];
+
+// The chrome is one dark plane, the editor is lifted off it, and the accent marks only what is active or focused.
+function sleekColors(theme) {
+  const focusRing = withAlpha(theme.accent, SLEEK_FOCUS_ALPHA);
+  return {
+    ...Object.fromEntries(ACCENT_FRAME_KEYS.map((key) => [key, theme.border])),
+    "widget.shadow": SLEEK_SHADOW,
+    focusBorder: focusRing,
+    "list.focusOutline": focusRing,
+    "list.focusAndSelectionOutline": focusRing,
+
+    "list.activeSelectionBackground": theme.select,
+    "list.focusBackground": theme.select,
+    "list.inactiveSelectionBackground": theme.inactiveSelect,
+    "list.inactiveFocusOutline": theme.border,
+
+    "titleBar.activeBackground": theme.side,
+    "titleBar.inactiveBackground": theme.side,
+    "activityBar.background": theme.side,
+    "activityBar.activeBackground": TRANSPARENT,
+    "activityBar.inactiveForeground": theme.faint,
+    "activityBarTop.inactiveForeground": theme.faint,
+    "sideBarSectionHeader.background": theme.side,
+    "sideBarSectionHeader.foreground": theme.muted,
+    "panel.background": theme.editor,
+    "statusBar.background": theme.side,
+    "statusBar.foreground": theme.muted,
+    "statusBar.noFolderBackground": theme.side,
+    "statusBar.debuggingBackground": theme.side,
+    "statusBarItem.remoteBackground": theme.select,
+    "badge.background": theme.select,
+    "badge.foreground": theme.fg,
+
+    "editorGroupHeader.tabsBackground": theme.side,
+    "editorGroupHeader.connectedTabsBackground": theme.side,
+    "tab.activeBackground": theme.select,
+    "tab.inactiveBackground": theme.side,
+    "tab.unfocusedInactiveBackground": theme.side,
+    "tab.border": TRANSPARENT,
+
+    "modernUI.shellBackground": theme.deep,
+    "modernActivityBar.border": TRANSPARENT,
+    "modernActivityBar.activeBackground": theme.select,
+    "modernActivityBarItem.activeBackground": theme.select,
+
+    "editorIndentGuide.background1": theme.raised,
+    "editorIndentGuide.activeBackground1": theme.faint,
+  };
+}
+
 const pickColors = (colors, keys) => Object.fromEntries(keys.filter((key) => key in colors).map((key) => [key, colors[key]]));
 
 // The frame and floating layers read the THEMES surfaces; the editor body and tab bar read the canvas.
@@ -804,15 +878,17 @@ export function shippedColors(theme) {
     ...pickColors(workbenchColors({ ...theme, ...theme.canvas }), CANVAS_COLOR_KEYS),
     ...accentTierColors(theme),
     ...detailColors(theme),
+    ...(isSleek(theme) ? sleekColors(theme) : {}),
   };
 }
 
 export function tokenColors(theme) {
   const rule = (name, scope, foreground, fontStyle) => ({ name, scope, settings: fontStyle ? { foreground, fontStyle } : { foreground } });
+  const codeFontStyle = (fontStyle) => (isSleek(theme) ? undefined : fontStyle);
   return [
-    rule("Comment", ["comment", "punctuation.definition.comment", "string.comment"], theme.cmt, "italic"),
+    rule("Comment", ["comment", "punctuation.definition.comment", "string.comment"], theme.cmt, codeFontStyle("italic")),
     rule("Variable", ["variable", "variable.other", "variable.parameter", "meta.definition.variable"], theme.variable),
-    rule("Keyword", ["keyword", "keyword.control", "storage", "storage.type", "storage.modifier", "keyword.operator.new", "keyword.operator.expression", "keyword.operator.logical.python", "variable.language.this", "variable.language.self", "variable.language.super"], theme.kw, "bold"),
+    rule("Keyword", ["keyword", "keyword.control", "storage", "storage.type", "storage.modifier", "keyword.operator.new", "keyword.operator.expression", "keyword.operator.logical.python", "variable.language.this", "variable.language.self", "variable.language.super"], theme.kw, codeFontStyle("bold")),
     rule("Operator", ["keyword.operator"], theme.punc),
     rule("Function", ["entity.name.function", "support.function", "meta.function-call.generic", "variable.function", "meta.function-call entity.name.function"], theme.fn),
     rule("String", ["string", "string.quoted", "string.template", "punctuation.definition.string", "markup.inline.raw"], theme.str),
@@ -835,22 +911,23 @@ export function tokenColors(theme) {
     rule("Changed", ["markup.changed"], theme.yellow),
     rule("Invalid", ["invalid", "invalid.illegal"], theme.red),
     // Later rules win ties, so these come last.
-    rule("Parameter", ["variable.parameter", "meta.parameter variable"], theme.param, "italic"),
+    rule("Parameter", ["variable.parameter", "meta.parameter variable"], theme.param, codeFontStyle("italic")),
     rule("Attribute", ["entity.other.attribute-name"], theme.attr),
   ];
 }
 
 export function semanticTokenColors(theme) {
+  const isStyled = !isSleek(theme);
   return {
     variable: theme.variable,
-    parameter: { foreground: theme.param, italic: true },
+    parameter: { foreground: theme.param, italic: isStyled },
     "variable.readonly": theme.cnst,
     "variable.defaultLibrary": theme.cnst,
     property: theme.prop,
     "property.readonly": theme.prop,
     function: theme.fn,
     method: theme.fn,
-    keyword: { foreground: theme.kw, bold: true },
+    keyword: { foreground: theme.kw, bold: isStyled },
     string: theme.str,
     number: theme.num,
     type: theme.type,
@@ -861,7 +938,7 @@ export function semanticTokenColors(theme) {
     namespace: theme.type,
     enumMember: theme.cnst,
     decorator: theme.kw,
-    comment: { foreground: theme.cmt, italic: true },
+    comment: { foreground: theme.cmt, italic: isStyled },
   };
 }
 

@@ -2177,7 +2177,15 @@
         }
       }
     ],
+    "configurationDefaults": {
+      "workbench.colorTheme": "Overseer Obsidian"
+    },
     "themes": [
+      {
+        "label": "Overseer Obsidian",
+        "uiTheme": "vs-dark",
+        "path": "./themes/overseer-obsidian-color-theme.json"
+      },
       {
         "label": "Overseer Hoard",
         "uiTheme": "vs-dark",

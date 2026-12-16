@@ -186,7 +186,7 @@ Type "Overseer" in the command palette (Cmd+Shift+P) for every setting:
 - Resuming a session that runs elsewhere offers a fork instead. Two processes on one transcript corrupt it.
 
 ### Themes
-- **Preferences: Color Theme** lists four Overseer themes: **Overseer Hoard**, **Overseer Ember**, and **Overseer Frost** (dark), and **Overseer Parchment** (light).
+- **Preferences: Color Theme** lists five Overseer themes: **Overseer Obsidian**, **Overseer Hoard**, **Overseer Ember**, and **Overseer Frost** (dark), and **Overseer Parchment** (light). Obsidian is the default when you have not picked a theme yourself.
 - Each edges the window and the focused tab, list, and widgets in its accent color.
 - VS Code's modern UI reads tab colors only from settings. So with an Overseer theme active, Overseer adds the focused tab's tint and edge to your user `workbench.colorCustomizations`, under that theme's block only.
 - It keeps your own values. It upgrades only the values an earlier release added.
