@@ -43,10 +43,10 @@ describe("session deletion", () => {
     const sessionFiles = await findSessionFiles(claudeHome, DOOMED_ID, path.join(projectDir, `${DOOMED_ID}.jsonl`));
 
     expect(sessionFiles.paths.map((sessionPath) => path.relative(claudeHome, sessionPath))).toEqual([
-      `projects/-src-web/${DOOMED_ID}.jsonl`,
-      `projects/-src-web/${DOOMED_ID}`,
-      `file-history/${DOOMED_ID}`,
-      `session-env/${DOOMED_ID}`,
+      path.join("projects", "-src-web", `${DOOMED_ID}.jsonl`),
+      path.join("projects", "-src-web", DOOMED_ID),
+      path.join("file-history", DOOMED_ID),
+      path.join("session-env", DOOMED_ID),
     ]);
     expect(sessionFiles.sizeBytes).toBe(8);
   });
