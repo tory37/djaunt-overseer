@@ -16,6 +16,7 @@ import {
 import { SessionIndex } from "./sessionIndex";
 import { statusColorId } from "./sessionStatuses";
 import { sessionStatusFor } from "./sessionStatusView";
+import { activeEditorColumn } from "./terminals";
 
 export interface HistoryPanelDependencies {
   extensionUri: vscode.Uri;
@@ -62,7 +63,7 @@ export class HistoryPanel {
       return;
     }
     const mediaRoot = vscode.Uri.joinPath(dependencies.extensionUri, "media");
-    const panel = vscode.window.createWebviewPanel("overseer.history", "Session History", vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel("overseer.history", "Session History", activeEditorColumn(), {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [mediaRoot],
