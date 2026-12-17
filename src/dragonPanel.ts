@@ -1,14 +1,14 @@
 import * as vscode from "vscode";
 import { resolveDecorativeScene } from "./decorativeScene";
-import { DJAUNT_MARK_PATHS, DJAUNT_MARK_VIEW_BOX } from "./djauntMark";
 import { HACKER_TICKER_SCRIPT } from "./hackerTicker";
+import { MASK_MARK_PATHS, MASK_MARK_VIEW_BOX } from "./maskMark";
 import type { SceneEventDirector } from "./sceneEvents";
 
 export const DRAGON_PANEL_VIEW_ID = "overseer.dragon";
 
 const TICKER_SETTING = "overseer.views.ticker";
 
-// Decorative only: the djaunt dragon as a 3D point cloud on a loop, its half of the ERROR, HACK, and DEFENSE bits, and
+// Decorative only: the dragon mask logo as a 3D point cloud on a loop, its half of the ERROR, HACK, and DEFENSE bits, and
 // the hacker ticker strip along the bottom. It reads nothing and does nothing.
 export class DragonPanelProvider implements vscode.WebviewViewProvider {
   constructor(private readonly sceneEvents: SceneEventDirector) {}
@@ -41,8 +41,8 @@ function dragonScript(strip: boolean): string {
 }
 
 const DRAGON_SCRIPT = `
-  const MARK_VIEW_BOX = ${JSON.stringify(DJAUNT_MARK_VIEW_BOX)};
-  const MARK_PATHS = ${JSON.stringify(DJAUNT_MARK_PATHS)};
+  const MARK_VIEW_BOX = ${JSON.stringify(MASK_MARK_VIEW_BOX)};
+  const MARK_PATHS = ${JSON.stringify(MASK_MARK_PATHS)};
   const stageLabel = document.getElementById("stage");
   const clockLabel = document.getElementById("clock");
   const dragon = buildDragon();
@@ -61,7 +61,7 @@ const DRAGON_SCRIPT = `
     const maskContext = mask.getContext("2d");
     maskContext.scale(columns / viewWidth, rows / viewHeight);
     maskContext.translate(-minX, -minY);
-    MARK_PATHS.forEach((path) => maskContext.fill(new Path2D(path)));
+    MARK_PATHS.forEach((path) => maskContext.fill(new Path2D(path), "evenodd"));
     const alpha = maskContext.getImageData(0, 0, columns, rows).data;
     const filled = (column, row) => column >= 0 && row >= 0 && column < columns && row < rows && alpha[(row * columns + column) * 4 + 3] > 96;
     const thickness = 0.14;
