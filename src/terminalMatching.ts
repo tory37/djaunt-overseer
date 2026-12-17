@@ -48,7 +48,8 @@ export function matchTerminal(state: TerminalMatchState, input: TerminalMatchInp
   const currentSessionId = tracking.adoptedSessionId ?? state.envSessionId;
 
   if (currentSessionId === undefined) {
-    const shellSessionId = Object.keys(input.shellPidsBySessionId).find(
+    const isClaudePid = [...input.liveClaudePidBySessionId.values()].includes(terminalPid);
+    const shellSessionId = isClaudePid ? undefined : Object.keys(input.shellPidsBySessionId).find(
       (sessionId) => input.shellPidsBySessionId[sessionId] === terminalPid,
     );
     if (shellSessionId !== undefined) {

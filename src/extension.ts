@@ -10,6 +10,7 @@ import { LiveSessionMonitor } from "./liveSessions";
 import { liveTransitions } from "./liveTransitions";
 import { nextReadyIds, readyIdsAfterFocus } from "./readyState";
 import { defaultClaudeHome } from "./paths";
+import { isProcessAlive } from "./processTable";
 import { Registry } from "./registry";
 import { withUnorderedIdsFirst } from "./reorder";
 import { SessionIndex } from "./sessionIndex";
@@ -179,6 +180,7 @@ export function activate(context: vscode.ExtensionContext): void {
     void updateRepos();
   };
   const adoptRevivedTerminalsOnce = async (): Promise<void> => {
+    await clearDeadShellPids(registry);
     const liveSessions = await liveMonitor.refresh();
     const { adoptedAny, releasedAny, sessionSwitches } = await matchTerminalsToSessions(
       liveSessions,
@@ -498,6 +500,15 @@ function shownTitleOf(
     indexedTitle: meta === undefined ? undefined : displayTitle(meta),
   });
   return shownTitle ?? { text: sessionId, source: "index" };
+}
+
+// A dead shell's pid can be reused by a later process, which would then match the wrong session.
+async function clearDeadShellPids(registry: Registry): Promise<void> {
+  for (const [sessionId, terminalSession] of Object.entries(registry.terminalSessions())) {
+    if (terminalSession.shellPid !== undefined && !isProcessAlive(terminalSession.shellPid)) {
+      await registry.setTerminalShellPid(sessionId, undefined);
+    }
+  }
 }
 
 function shellPidsBySessionId(registry: Registry): Record<string, number | undefined> {

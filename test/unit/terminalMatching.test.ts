@@ -35,6 +35,11 @@ describe("matchTerminal", () => {
     expect(result.tracking).toEqual({ adoptedSessionId: "shell", claudePid: undefined, isReleasable: false });
   });
 
+  it("adopts the Claude under a terminal whose pid reuses a stale saved shell pid", () => {
+    const result = matchTerminal(terminalState(), matchInput({ a: TERMINAL_PID }, [TERMINAL_PID], { shell: TERMINAL_PID }));
+    expect(result.tracking).toEqual({ adoptedSessionId: "a", claudePid: TERMINAL_PID, isReleasable: true });
+  });
+
   it("follows /clear when the same Claude pid reports a new session", () => {
     const adopted = terminalState({ adoptedSessionId: "a", claudePid: 100, isReleasable: true });
     const result = matchTerminal(adopted, matchInput({ b: 100 }, [100]));
