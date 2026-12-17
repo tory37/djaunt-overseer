@@ -44,6 +44,29 @@ export class Uri {
 }
 
 export const ConfigurationTarget = { Global: 1 };
+export const StatusBarAlignment = { Left: 1, Right: 2 };
+
+export class ThemeColor {
+  constructor(readonly id: string) {}
+}
+
+export class FakeStatusBarItem {
+  name = "";
+  text = "";
+  tooltip: unknown = undefined;
+  command: unknown = undefined;
+  backgroundColor: ThemeColor | undefined = undefined;
+  isShown = false;
+  show(): void {
+    this.isShown = true;
+  }
+  hide(): void {
+    this.isShown = false;
+  }
+  dispose(): void {
+    this.isShown = false;
+  }
+}
 export const QuickPickItemKind = { Separator: -1 };
 
 const configChange = new EventEmitter<{ affectsConfiguration: (key: string) => boolean }>();
@@ -66,6 +89,8 @@ export const fake = {
   settings: new Map<string, unknown>(),
   commands: [] as { command: string; args: unknown[] }[],
   registered: new Map<string, (...args: unknown[]) => unknown>(),
+  warned: [] as string[],
+  statusBarItems: [] as FakeStatusBarItem[],
   setSetting(key: string, value: unknown): void {
     this.settings.set(key, value);
     configChange.fire({ affectsConfiguration: (changed) => key === changed || key.startsWith(`${changed}.`) });
@@ -77,6 +102,8 @@ export const fake = {
     this.settings.clear();
     this.commands = [];
     this.registered.clear();
+    this.warned = [];
+    this.statusBarItems = [];
   },
 };
 
@@ -116,6 +143,15 @@ export const window = {
     fake.shown.push(message);
     return undefined;
   },
+  showWarningMessage: async (message: string) => {
+    fake.warned.push(message);
+    return undefined;
+  },
+  createStatusBarItem: () => {
+    const statusBarItem = new FakeStatusBarItem();
+    fake.statusBarItems.push(statusBarItem);
+    return statusBarItem;
+  },
   showQuickPick: async () => undefined,
   showInputBox: async () => undefined,
   registerWebviewViewProvider: () => new Disposable(),
@@ -138,7 +174,10 @@ export class FakeWebviewView {
     },
     onDidReceiveMessage: this.received.event,
   };
+  private readonly visibilityChanged = new EventEmitter<void>();
+  description: string | undefined = undefined;
   onDidDispose = this.disposed.event;
+  onDidChangeVisibility = this.visibilityChanged.event;
   send(message: unknown): void {
     this.received.fire(message);
   }

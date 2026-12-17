@@ -1,7 +1,6 @@
 import * as fs from "fs";
 import * as vscode from "vscode";
 import {
-  ClaudeSettings,
   compactHookPaths,
   CompactHookPaths,
   compactingSessionIds,
@@ -10,12 +9,10 @@ import {
   withCompactHooks,
   withoutCompactHooks,
 } from "./compactHooks";
+import { backupFile, promptOnceToInstall, readSettingsOrWarn, writeSettings } from "./hookInstall";
 import { tildePath } from "./paths";
 
 const PROMPT_DISMISSED_KEY = "overseer.compactHookPromptDismissed";
-const INSTALL_CHOICE = "Install";
-const NOT_NOW_CHOICE = "Not Now";
-const NEVER_CHOICE = "Don't Ask Again";
 // fs.watch can miss events on some file systems, and old markers must expire, so the folder is also polled.
 const MARKER_POLL_INTERVAL_MS = 15_000;
 
@@ -71,30 +68,18 @@ export function registerCompactHookCommands(
   log: vscode.OutputChannel,
 ): vscode.Disposable[] {
   const paths = compactHookPaths(claudeHome);
-  void promptToInstall(context, paths, log);
+  void promptOnceToInstall(context, {
+    settingsFile: paths.settingsFile,
+    promptDismissedKey: PROMPT_DISMISSED_KEY,
+    message: `Overseer can show when a session is compacting. It needs a PreCompact and a PostCompact hook in ${tildePath(paths.settingsFile)}.`,
+    installCommandTitle: "Install Compact Hooks",
+    isInstalled: hasCompactHooks,
+    install: () => installCompactHooks(paths, log),
+  });
   return [
     vscode.commands.registerCommand("overseer.installCompactHooks", () => installCompactHooks(paths, log)),
     vscode.commands.registerCommand("overseer.removeCompactHooks", () => removeCompactHooks(paths, log)),
   ];
-}
-
-async function promptToInstall(context: vscode.ExtensionContext, paths: CompactHookPaths, log: vscode.OutputChannel): Promise<void> {
-  const settings = readSettings(paths.settingsFile);
-  if (context.globalState.get<boolean>(PROMPT_DISMISSED_KEY) || settings === undefined || hasCompactHooks(settings)) {
-    return;
-  }
-  const choice = await vscode.window.showInformationMessage(
-    `Overseer can show when a session is compacting. It needs a PreCompact and a PostCompact hook in ${tildePath(paths.settingsFile)}.`,
-    INSTALL_CHOICE,
-    NOT_NOW_CHOICE,
-    NEVER_CHOICE,
-  );
-  if (choice === INSTALL_CHOICE) {
-    await installCompactHooks(paths, log);
-  } else if (choice === NEVER_CHOICE) {
-    await context.globalState.update(PROMPT_DISMISSED_KEY, true);
-    void vscode.window.showInformationMessage("Run Overseer: Install Compact Hooks from the Command Palette any time.");
-  }
 }
 
 async function installCompactHooks(paths: CompactHookPaths, log: vscode.OutputChannel): Promise<void> {
@@ -124,39 +109,4 @@ async function removeCompactHooks(paths: CompactHookPaths, log: vscode.OutputCha
   fs.rmSync(paths.scriptFile, { force: true });
   log.appendLine(`Removed compact hooks from ${paths.settingsFile}`);
   void vscode.window.showInformationMessage("Overseer: compact hooks removed.");
-}
-
-// A missing file is an empty one; a file that isn't valid JSON is never overwritten.
-function readSettings(settingsFile: string): ClaudeSettings | undefined {
-  let settingsText: string;
-  try {
-    settingsText = fs.readFileSync(settingsFile, "utf8");
-  } catch {
-    return {};
-  }
-  try {
-    const parsed: unknown = JSON.parse(settingsText);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as ClaudeSettings) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function readSettingsOrWarn(settingsFile: string): ClaudeSettings | undefined {
-  const settings = readSettings(settingsFile);
-  if (settings === undefined) {
-    void vscode.window.showErrorMessage(`Overseer: ${tildePath(settingsFile)} isn't a JSON object, so Overseer won't edit it.`);
-  }
-  return settings;
-}
-
-function writeSettings(settingsFile: string, settings: ClaudeSettings): void {
-  if (fs.existsSync(settingsFile)) {
-    fs.copyFileSync(settingsFile, backupFile(settingsFile));
-  }
-  fs.writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`);
-}
-
-function backupFile(settingsFile: string): string {
-  return `${settingsFile}.overseer-backup`;
 }

@@ -27,6 +27,7 @@ function inputs(overrides: Partial<SessionActivityInputs>): SessionActivityInput
     statusBadge: undefined,
     statusText: undefined,
     statusColorId: undefined,
+    linkedPeerNames: [],
     nowMs: NOW_MS,
     ...overrides,
   };

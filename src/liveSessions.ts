@@ -33,6 +33,10 @@ export class LiveSessionMonitor implements vscode.Disposable {
     return this.liveSessions.get(sessionId);
   }
 
+  all(): LiveSession[] {
+    return [...this.liveSessions.values()];
+  }
+
   statuses(): Map<string, LiveStatus> {
     return new Map([...this.liveSessions].map(([sessionId, liveSession]) => [sessionId, liveSession.status]));
   }
