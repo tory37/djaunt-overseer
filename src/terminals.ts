@@ -5,6 +5,7 @@ import { displayTitle, SessionMeta } from "./indexer";
 import { LiveSession } from "./liveParse";
 import { GIT_BASH_MISSING_MESSAGE, resolveLoginShell } from "./loginShell";
 import { sessionIdsByTerminalPid } from "./processAncestry";
+import { TmuxPane, tmuxAttachCommand } from "./processLocation";
 import { ClaudeAncestry, isProcessAlive } from "./processTable";
 import { matchTerminal, SessionSwitch, TerminalTracking } from "./terminalMatching";
 
@@ -173,8 +174,31 @@ export function attachBackgroundSession(
     return undefined;
   }
   log.appendLine(`Attaching background agent ${agentId} (${meta.sessionId})`);
-  const attachCwd = meta.resumeCwd !== undefined && fs.existsSync(meta.resumeCwd) ? meta.resumeCwd : meta.startCwd;
-  return launchClaudeTerminal(displayTitle(meta), attachCwd, meta.sessionId, `claude attach ${agentId}`);
+  return launchClaudeTerminal(displayTitle(meta), attachCwdOf(meta), meta.sessionId, `claude attach ${agentId}`);
+}
+
+export function attachTmuxPane(meta: SessionMeta, pane: TmuxPane, log: vscode.OutputChannel): vscode.Terminal | undefined {
+  const attachCommand = tmuxAttachCommand(pane);
+  if (attachCommand === undefined) {
+    void vscode.window.showErrorMessage(`Overseer: "${pane.paneId}" is not a tmux pane ID Overseer can attach to.`);
+    return undefined;
+  }
+  log.appendLine(`Attaching tmux pane ${pane.paneId} (${meta.sessionId})`);
+  return launchClaudeTerminal(displayTitle(meta), attachCwdOf(meta), meta.sessionId, attachCommand);
+}
+
+export async function findTerminalByPid(pids: number[]): Promise<vscode.Terminal | undefined> {
+  for (const terminal of vscode.window.terminals) {
+    const terminalPid = await terminal.processId;
+    if (terminalPid !== undefined && pids.includes(terminalPid)) {
+      return terminal;
+    }
+  }
+  return undefined;
+}
+
+function attachCwdOf(meta: SessionMeta): string {
+  return meta.resumeCwd !== undefined && fs.existsSync(meta.resumeCwd) ? meta.resumeCwd : meta.startCwd;
 }
 
 // Clears any half-typed draft first so the slash command isn't appended to it and sent as a prompt.

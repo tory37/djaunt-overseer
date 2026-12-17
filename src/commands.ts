@@ -6,6 +6,7 @@ import * as path from "path";
 import { displayTitle, SessionMeta } from "./indexer";
 import { tildePath } from "./paths";
 import { LiveSessionMonitor } from "./liveSessions";
+import { paneRunningPid, readPidChain, readTmuxPanes, readTty, TmuxPane } from "./processLocation";
 import { pickSession } from "./quickPick";
 import { Registry } from "./registry";
 import { resolveRepos, sessionDirectory } from "./repoSet";
@@ -14,7 +15,9 @@ import { SessionIndex } from "./sessionIndex";
 import { SessionSummaryService } from "./sessionSummaries";
 import {
   attachBackgroundSession,
+  attachTmuxPane,
   findSessionTerminal,
+  findTerminalByPid,
   openShellTerminal,
   resumeSession,
   sendSlashCommand,
@@ -56,6 +59,13 @@ type GroupNode = Extract<TreeNode, { kind: "group" }>;
 
 const FORK_CHOICE = "Fork a Copy Here";
 const ATTACH_CHOICE = "Attach Here";
+const OPEN_HERE_CHOICE = "Open Here";
+const SWITCH_OR_FORK_DETAIL =
+  "Resuming it here would run two copies of the same conversation. Switch to the other one, or fork a copy with its own session ID.";
+const OPEN_PANE_OR_FORK_DETAIL =
+  "Resuming it here would run two copies of the same conversation. Open that tmux pane here, or fork a copy with its own session ID.";
+const OTHER_WINDOW_DETAIL =
+  "VS Code can't focus a terminal in another window, so switch to it there. Resuming it here would run two copies of the same conversation, so fork a copy with its own session ID instead.";
 const SUSPEND_ANYWAY_CHOICE = "Suspend Anyway";
 const DOUBLE_CLICK_WINDOW_MS = 400;
 const RECENT_DIRECTORY_LIMIT = 12;
@@ -231,19 +241,48 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }
 
     const isBackgroundAgent = liveSession.kind === "background" && liveSession.agentId !== undefined;
-    const runningWhere = isBackgroundAgent ? "as a background agent" : `in another terminal (pid ${liveSession.pid ?? "unknown"})`;
-    const choices = isBackgroundAgent ? [ATTACH_CHOICE, FORK_CHOICE] : [FORK_CHOICE];
+    const claudePid = liveSession.pid;
+    const canLocateClaude = !isBackgroundAgent && claudePid !== undefined && process.platform !== "win32";
+    let tmuxPane: TmuxPane | undefined;
+    let claudeTty: string | undefined;
+    if (canLocateClaude) {
+      const pidChain = await readPidChain(claudePid);
+      const terminalHere = await findTerminalByPid(pidChain);
+      if (terminalHere !== undefined) {
+        terminalHere.show();
+        return;
+      }
+      tmuxPane = paneRunningPid(await readTmuxPanes(), pidChain);
+      if (tmuxPane === undefined) {
+        claudeTty = await readTty(claudePid);
+      }
+    }
+
+    let runningWhere = `in another terminal (pid ${claudePid ?? "unknown"})`;
+    let detail = SWITCH_OR_FORK_DETAIL;
+    let choices = [FORK_CHOICE];
+    if (isBackgroundAgent) {
+      runningWhere = "as a background agent";
+      choices = [ATTACH_CHOICE, FORK_CHOICE];
+    } else if (tmuxPane !== undefined) {
+      runningWhere = `in tmux pane ${tmuxPane.paneId} (pid ${claudePid})`;
+      detail = OPEN_PANE_OR_FORK_DETAIL;
+      choices = [OPEN_HERE_CHOICE, FORK_CHOICE];
+    } else if (claudeTty !== undefined) {
+      runningWhere = `in a terminal outside this window (pid ${claudePid}, ${claudeTty})`;
+      detail = OTHER_WINDOW_DETAIL;
+    }
     const choice = await vscode.window.showWarningMessage(
       `"${displayTitle(meta)}" is already running ${runningWhere}.`,
-      {
-        modal: true,
-        detail: "Resuming it here would run two copies of the same conversation. Switch to the other one, or fork a copy with its own session ID.",
-      },
+      { modal: true, detail },
       ...choices,
     );
     if (choice === ATTACH_CHOICE && liveSession.agentId !== undefined) {
       await registry.pin(meta.sessionId);
       attachBackgroundSession(meta, liveSession.agentId, log);
+    } else if (choice === OPEN_HERE_CHOICE && tmuxPane !== undefined) {
+      await registry.pin(meta.sessionId);
+      attachTmuxPane(meta, tmuxPane, log);
     } else if (choice === FORK_CHOICE) {
       const forkSessionId = randomUUID();
       const originalGroupRef = registry.assignments()[meta.sessionId];
