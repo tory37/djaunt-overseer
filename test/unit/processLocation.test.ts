@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { paneRunningPid, parseParentPids, parseTmuxPanes, pidChainOf, tmuxAttachCommand } from "../../src/processLocation";
+import { paneRunningPid, parseParentPids, parseTmuxPanes, parseTty, pidChainOf, tmuxAttachCommand } from "../../src/processLocation";
 
 describe("parseParentPids", () => {
   it("reads pid and parent pid", () => {
@@ -83,5 +83,17 @@ describe("tmuxAttachCommand", () => {
   it("refuses ids that are not tmux's own forms", () => {
     expect(tmuxAttachCommand({ panePid: 1, paneId: "%3; rm -rf ~", sessionId: "$1" })).toBeUndefined();
     expect(tmuxAttachCommand({ panePid: 1, paneId: "%3", sessionId: "main" })).toBeUndefined();
+  });
+});
+
+describe("parseTty", () => {
+  it("reads the tty name", () => {
+    expect(parseTty("ttys003\n")).toBe("ttys003");
+  });
+
+  it("treats macOS and Linux no-tty markers and empty output as no tty", () => {
+    expect(parseTty("??\n")).toBeUndefined();
+    expect(parseTty("?\n")).toBeUndefined();
+    expect(parseTty("")).toBeUndefined();
   });
 });

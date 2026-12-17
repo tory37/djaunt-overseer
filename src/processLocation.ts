@@ -79,17 +79,24 @@ export async function readPidChain(pid: number): Promise<number[]> {
 }
 
 export async function readTmuxPanes(): Promise<TmuxPane[]> {
-  const listPanesText = await readCommandOutput("tmux", ["list-panes", "-a", "-F", TMUX_PANE_FORMAT]);
+  // The attach drops $TMUX, so the panes must come from the same default server.
+  const { TMUX: _inheritedTmux, ...envWithoutTmux } = process.env;
+  const listPanesText = await readCommandOutput("tmux", ["list-panes", "-a", "-F", TMUX_PANE_FORMAT], envWithoutTmux);
   return listPanesText === undefined ? [] : parseTmuxPanes(listPanesText);
 }
 
-export async function readTty(pid: number): Promise<string | undefined> {
-  const tty = (await readCommandOutput("ps", ["-o", "tty=", "-p", String(pid)]))?.trim();
-  return tty === undefined || tty === "" || NO_TTY_VALUES.includes(tty) ? undefined : tty;
+export function parseTty(psTtyText: string): string | undefined {
+  const tty = psTtyText.trim();
+  return tty === "" || NO_TTY_VALUES.includes(tty) ? undefined : tty;
 }
 
-function readCommandOutput(command: string, args: string[]): Promise<string | undefined> {
+export async function readTty(pid: number): Promise<string | undefined> {
+  const psTtyText = await readCommandOutput("ps", ["-o", "tty=", "-p", String(pid)]);
+  return psTtyText === undefined ? undefined : parseTty(psTtyText);
+}
+
+function readCommandOutput(command: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(command, args, { timeout: LOCATE_TIMEOUT_MS }, (error, stdout) => resolve(error ? undefined : String(stdout)));
+    execFile(command, args, { timeout: LOCATE_TIMEOUT_MS, env }, (error, stdout) => resolve(error ? undefined : String(stdout)));
   });
 }
