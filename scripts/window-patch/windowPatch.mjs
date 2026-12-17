@@ -153,7 +153,9 @@ export function runCommand(command, { installRoot, settingsPath, assetFiles }) {
   const isNewVersion = settings.vscodeVersion !== undefined && settings.vscodeVersion !== vscodeVersion;
   writeSettings(settingsPath, { ...settings, isEnabled: true, vscodeVersion });
   const versionWarning = isNewVersion ? `. VS Code changed from ${settings.vscodeVersion} to ${vscodeVersion}, so check that the window still looks right` : "";
-  return `Comic window ${result}. Quit VS Code completely, then open it again${versionWarning}`;
+  // A refresh only copies the stylesheet and assets, which VS Code reads on the next window reload.
+  const nextStep = result === "refreshed" ? "Reload the window to see stylesheet changes" : "Quit VS Code completely, then open it again";
+  return `Comic window ${result}. ${nextStep}${versionWarning}`;
 }
 
 function bundledAssets() {
