@@ -40,6 +40,17 @@ describe("compact hook settings", () => {
     expect(withoutCompactHooks(withCompactHooks({}, SCRIPT_FILE))).toEqual({});
   });
 
+  it("recognizes a Windows script path, so a reinstall collapses duplicates", () => {
+    const windowsScriptFile = "C:\\Users\\me\\.claude\\overseer\\compact-hook.sh";
+    const installed = withCompactHooks({}, windowsScriptFile);
+    const { PreCompact, PostCompact } = installed.hooks as Record<string, unknown[]>;
+    const duplicated = { hooks: { PreCompact: [...PreCompact, ...PreCompact], PostCompact: [...PostCompact, ...PostCompact] } };
+
+    expect(hasCompactHooks(installed)).toBe(true);
+    expect(withCompactHooks(duplicated, windowsScriptFile)).toEqual(installed);
+    expect(withoutCompactHooks(duplicated)).toEqual({});
+  });
+
   it("treats a malformed hooks value as empty", () => {
     expect(hasCompactHooks({ hooks: "nope" })).toBe(false);
     expect(hasCompactHooks(withCompactHooks({ hooks: [] }, SCRIPT_FILE))).toBe(true);

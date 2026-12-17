@@ -47,6 +47,15 @@ describe("comms hook settings", () => {
     expect(withoutCommsHook(withCommsHook({}, SCRIPT_FILE))).toEqual({});
   });
 
+  it("recognizes a Windows script path, so a reinstall adds no duplicate", () => {
+    const windowsScriptFile = "C:\\Users\\me\\.claude\\overseer\\comms-hook.sh";
+    const installed = withCommsHook({}, windowsScriptFile);
+
+    expect(hasCommsHook(installed)).toBe(true);
+    expect(withCommsHook(installed, windowsScriptFile)).toEqual(installed);
+    expect(withoutCommsHook(installed)).toEqual({});
+  });
+
   it("treats a malformed hooks value as empty", () => {
     expect(hasCommsHook({ hooks: "nope" })).toBe(false);
     expect(hasCommsHook(withCommsHook({ hooks: [] }, SCRIPT_FILE))).toBe(true);
