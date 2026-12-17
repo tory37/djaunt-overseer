@@ -11,8 +11,7 @@ function comicFontFaces(mediaUri: string): string {
   ].join("\n  ");
 }
 
-// Goes after a view's own styles, so equal selectors resolve to the comic look. Other themes match none of it.
-export function comicSessionCss(mediaUri: string): string {
+function comicThemeCss(mediaUri: string, viewCss: string): string {
   return `
   ${comicFontFaces(mediaUri)}
   ${COMIC_THEME_BODY} {
@@ -22,6 +21,19 @@ export function comicSessionCss(mediaUri: string): string {
     --comic-gutter: var(--vscode-modernUI-shellBackground);
     --comic-panel: var(--vscode-sideBar-background);
     --comic-sky: #0c1622;
+${viewCss}  }
+`;
+}
+
+// The Connect view and the conversation tab share these parts, as they do in connectWebviewStyles.ts.
+const CONNECT_PARTS_CSS = `.chip { border-radius: 0; font: 700 12px/16px var(--comic-font); letter-spacing: 0.06em; text-transform: uppercase; }
+    .link { font: 700 14px/1.2 var(--comic-font); letter-spacing: 0.03em; }`;
+
+// Each view's comic CSS goes after its own styles, so equal selectors resolve to the comic look. Other themes match none of it.
+export function comicSessionCss(mediaUri: string): string {
+  return comicThemeCss(
+    mediaUri,
+    `
     --comic-mask-top: 44.7vw;
     --comic-figure-space: clamp(0px, calc(100vh - 260px), 170px);
     background: var(--comic-panel);
@@ -88,6 +100,69 @@ export function comicSessionCss(mediaUri: string): string {
     .kind-badge, .icon-button, .rename-input, .menu { border-radius: 0; }
     .empty { margin: var(--s4); border: 1px solid var(--vscode-widget-border); background: var(--comic-panel); }
     .empty .lead { font: 400 18px/1.2 var(--comic-display-font); letter-spacing: 0.03em; }
-  }
-`;
+`,
+  );
+}
+
+// The requester's balloon is pale blue and the peer's is white, so the sides read apart without the tail.
+export function comicConversationCss(mediaUri: string): string {
+  return comicThemeCss(
+    mediaUri,
+    `
+    --comic-ink: #0a0d12;
+    --comic-ink-muted: #46505e;
+    ${CONNECT_PARTS_CSS}
+    .page { position: relative; }
+    .conv-head { gap: var(--s2); border-bottom: 6px solid var(--comic-gutter); background: var(--comic-panel); }
+    .cable { font: 400 18px/1.2 var(--comic-display-font); letter-spacing: 0.02em; }
+    .btn { height: 28px; border-radius: 0; font: 700 14px/1 var(--comic-font); letter-spacing: 0.03em; }
+    .brief { border-radius: 0; background: var(--comic-panel); }
+    .brief dt { font: 700 14px/1.3 var(--comic-font); letter-spacing: 0.06em; text-transform: uppercase; }
+    .brief dd { font: 700 14px/1.35 var(--comic-lettering-font); }
+    .chat { gap: 24px; }
+    .bubble, .msg.right .bubble {
+      position: relative;
+      margin-bottom: 12px;
+      padding: var(--s3) var(--s4);
+      border: 0;
+      border-radius: 20px;
+      font: 700 14px/1.45 var(--comic-lettering-font);
+      color: var(--comic-ink);
+      background: #f6f7f9;
+    }
+    .msg.right .bubble { background: #cfe3f7; }
+    .bubble::after {
+      content: "";
+      position: absolute;
+      top: calc(100% - 2px);
+      left: 24px;
+      width: 24px;
+      height: 18px;
+      background: inherit;
+      clip-path: polygon(0 0, 75% 0, 0 100%);
+    }
+    .msg.right .bubble::after { left: auto; right: 24px; transform: scaleX(-1); }
+    .bubble .prog { font: 700 14px/1.35 var(--comic-font); color: var(--comic-ink-muted); }
+    .marker { font: 700 14px/1 var(--comic-font); letter-spacing: 0.08em; text-transform: uppercase; }
+    .composer { border-radius: 0; background: var(--comic-panel); }
+`,
+  );
+}
+
+export function comicConnectCss(mediaUri: string): string {
+  return comicThemeCss(
+    mediaUri,
+    `
+    ${CONNECT_PARTS_CSS}
+    .board { background: linear-gradient(var(--comic-sky), var(--comic-panel)); }
+    .node .nm { font: 600 13px/1.2 var(--comic-font); }
+    .warn { border-radius: 0; font: 700 12px/14px var(--comic-font); }
+    .section-header { height: 32px; border-top: 6px solid var(--comic-gutter); font: 700 15px/1 var(--comic-font); letter-spacing: 0.14em; }
+    .count { border-radius: 0; }
+    .pair { font: 600 14px/1.3 var(--comic-font); }
+    .progress { font: 700 13px/1.35 var(--comic-lettering-font); }
+    .feed .what b { font: 600 14px/1.3 var(--comic-font); }
+    .empty .headline { font: 400 18px/1.2 var(--comic-display-font); letter-spacing: 0.03em; }
+`,
+  );
 }

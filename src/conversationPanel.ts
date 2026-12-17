@@ -1,5 +1,6 @@
 import * as crypto from "crypto";
 import * as vscode from "vscode";
+import { comicConversationCss } from "./comicWebviewStyles";
 import { CommsMonitor } from "./commsMonitor";
 import { OPEN_CONVERSATION_COMMAND, openThreadLog, stopThread } from "./connectActions";
 import { CONNECT_SHARED_CSS, CONNECT_SHARED_SCRIPT } from "./connectWebviewStyles";
@@ -56,7 +57,8 @@ export class ConversationPanels implements vscode.Disposable {
       { enableScripts: true, localResourceRoots: [mediaRoot] },
     );
     const codiconStylesheet = panel.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, "codicons", "codicon.css"));
-    panel.webview.html = conversationHtml(crypto.randomBytes(16).toString("base64"), panel.webview.cspSource, codiconStylesheet.toString());
+    const comicCss = comicConversationCss(panel.webview.asWebviewUri(mediaRoot).toString());
+    panel.webview.html = conversationHtml(crypto.randomBytes(16).toString("base64"), panel.webview.cspSource, codiconStylesheet.toString(), comicCss);
     const panelDisposables: vscode.Disposable[] = [
       panel.webview.onDidReceiveMessage((message: ConversationMessage) => void this.receive(conversationId, message)),
       panel.onDidChangeViewState(() => this.postState(conversationId)),
@@ -109,7 +111,7 @@ export class ConversationPanels implements vscode.Disposable {
   }
 }
 
-function conversationHtml(nonce: string, cspSource: string, codiconStylesheet: string): string {
+function conversationHtml(nonce: string, cspSource: string, codiconStylesheet: string, comicCss: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -149,6 +151,7 @@ ${CONNECT_SHARED_CSS}
   .marker { align-self: center; display: flex; align-items: center; gap: var(--s2); font: 11px var(--mono); color: var(--muted); }
   .marker::before, .marker::after { content: ""; width: 40px; height: 1px; background: var(--hairline); }
   .composer { margin: 0 var(--s4) var(--s4); padding: var(--s2) var(--s3); border: 1px dashed var(--hairline); font-size: 12px; color: var(--muted); }
+${comicCss}
 </style>
 </head>
 <body>
