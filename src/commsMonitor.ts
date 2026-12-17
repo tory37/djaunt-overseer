@@ -17,7 +17,7 @@ const INSTALL_COMMAND_TITLE = "Install Connect Hook";
 // fs.watch can miss events on some file systems, and the silence clock needs time to pass, so both sources are also polled.
 const POLL_INTERVAL_MS = 15_000;
 const WATCH_DEBOUNCE_MS = 300;
-// One key in globalState, which every window shares, so an alert fires once across windows and reloads.
+// Shared by every window, so an alert fires once across reloads. Windows that rescan at the same moment can still both fire it.
 const FIRED_ALERTS_KEY = "overseer.firedCommsAlerts";
 export const FIRED_ALERT_TTL_MS = 7 * 24 * 60 * 60_000;
 export const MAX_EVENTS_FILE_BYTES = 5 * 1024 * 1024;
@@ -272,7 +272,9 @@ export async function trimEventsFile(eventsFile: string, nowMs: number, maxBytes
   }
   try {
     const eventsBuffer = await fs.promises.readFile(eventsFile);
-    const keptLines = eventLinesWithinRetention(eventsBuffer.toString("utf8"), nowMs, SEND_RETENTION_MS);
+    const linesWithinRetention = eventLinesWithinRetention(eventsBuffer.toString("utf8"), nowMs, SEND_RETENTION_MS);
+    // A day of large sends can outgrow the cap, so the trim always shrinks the file or it would rewrite it on every rescan.
+    const keptLines = newestLinesWithinBytes(linesWithinRetention, maxBytes / 2);
     await tempHandle.writeFile(keptLines.map((line) => `${line}\n`).join(""));
     // Lines the hook appended while this pass read the file move over too.
     const appendedBytes = await readFrom(eventsFile, eventsBuffer.length);
@@ -285,6 +287,20 @@ export async function trimEventsFile(eventsFile: string, nowMs: number, maxBytes
     await fs.promises.rm(tempFile, { force: true });
     throw error;
   }
+}
+
+export function newestLinesWithinBytes(lines: readonly string[], maxBytes: number): string[] {
+  const keptLines: string[] = [];
+  let keptBytes = 0;
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const lineBytes = Buffer.byteLength(lines[index]) + 1;
+    if (keptBytes + lineBytes > maxBytes) {
+      break;
+    }
+    keptLines.unshift(lines[index]);
+    keptBytes += lineBytes;
+  }
+  return keptLines;
 }
 
 async function readFrom(file: string, startOffsetBytes: number): Promise<Buffer> {

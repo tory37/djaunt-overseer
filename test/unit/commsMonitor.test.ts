@@ -3,7 +3,7 @@ import * as os from "os";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CommsAlert } from "../../src/commsModel";
-import { CommsMonitor, FIRED_ALERT_TTL_MS, trimEventsFile, unfiredAlerts } from "../../src/commsMonitor";
+import { CommsMonitor, FIRED_ALERT_TTL_MS, newestLinesWithinBytes, trimEventsFile, unfiredAlerts } from "../../src/commsMonitor";
 import { LiveSession } from "../../src/liveParse";
 import { KeyValueStore } from "../../src/registry";
 import { EventEmitter } from "../fakes/vscode";
@@ -80,9 +80,11 @@ describe("trimEventsFile", () => {
 
   it("rewrites a file over the limit with only the lines within retention, as a new file", async () => {
     const recentLine = sendLine(NOW_MS - MINUTE_MS, "s", "p");
-    fs.writeFileSync(eventsFile, [sendLine(NOW_MS - 2 * DAY_MS, "s", "p"), recentLine, ""].join("\n"));
+    const oldLine = sendLine(NOW_MS - 2 * DAY_MS, "s", "p");
+    fs.writeFileSync(eventsFile, [oldLine, oldLine, oldLine, recentLine, ""].join("\n"));
     const inodeBefore = fs.statSync(eventsFile).ino;
-    expect(await trimEventsFile(eventsFile, NOW_MS, 10)).toBe(true);
+    const capThatFitsOneLineInHalf = 2 * (Buffer.byteLength(recentLine) + 1);
+    expect(await trimEventsFile(eventsFile, NOW_MS, capThatFitsOneLineInHalf)).toBe(true);
     expect(fs.readFileSync(eventsFile, "utf8")).toBe(`${recentLine}\n`);
     expect(fs.statSync(eventsFile).ino).not.toBe(inodeBefore);
     expect(fs.existsSync(`${eventsFile}.trim`)).toBe(false);
@@ -177,5 +179,16 @@ describe("CommsMonitor", () => {
     fs.renameSync(replacement, eventsFile);
     await rescanAfterChange(monitor);
     expect(monitor.model.feed.map((item) => item.from.key).sort()).toEqual(["sid-c", "sid-d"]);
+  });
+});
+
+describe("newestLinesWithinBytes", () => {
+  it("keeps the newest lines that fit, so a trim always shrinks the file", () => {
+    const lines = ["a".repeat(9), "b".repeat(9), "c".repeat(9)];
+    expect(newestLinesWithinBytes(lines, 20)).toEqual(["b".repeat(9), "c".repeat(9)]);
+  });
+
+  it("keeps nothing when the newest line alone is too big", () => {
+    expect(newestLinesWithinBytes(["x".repeat(50)], 20)).toEqual([]);
   });
 });
