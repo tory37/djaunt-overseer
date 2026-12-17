@@ -118,7 +118,7 @@ export function runCommand(command, { installRoot, settingsPath, assetFiles }) {
   if (command === "--undo") {
     const result = undoPatch(installRoot);
     writeSettings(settingsPath, { ...settings, isEnabled: false });
-    return `Comic window ${result}. Reload the VS Code window`;
+    return `Comic window ${result}. Quit VS Code completely, then open it again`;
   }
   if (command === "--sync" && !settings.isEnabled) {
     return "Comic window is off";
@@ -132,7 +132,7 @@ export function runCommand(command, { installRoot, settingsPath, assetFiles }) {
   const isNewVersion = settings.vscodeVersion !== undefined && settings.vscodeVersion !== vscodeVersion;
   writeSettings(settingsPath, { isEnabled: true, vscodeVersion });
   const versionWarning = isNewVersion ? `. VS Code changed from ${settings.vscodeVersion} to ${vscodeVersion}, so check that the window still looks right` : "";
-  return `Comic window ${result}. Reload the VS Code window${versionWarning}`;
+  return `Comic window ${result}. Quit VS Code completely, then open it again${versionWarning}`;
 }
 
 function bundledAssets() {

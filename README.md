@@ -193,7 +193,7 @@ Type "Overseer" in the command palette (Cmd+Shift+P) for every setting:
 - `overseer.theme.tabSpotlight` off removes the values Overseer added.
 
 ### Comic window (optional, Windows)
-An extension can only recolor VS Code. To give the whole window the comic look, run this from a clone of this repo, then reload VS Code:
+An extension can only recolor VS Code. To give the whole window the comic look, run this from a clone of this repo. Then quit VS Code completely and open it again. After only a window reload, VS Code can say that its installation is corrupt:
 
 ```
 node scripts/window-patch/windowPatch.mjs --enable
