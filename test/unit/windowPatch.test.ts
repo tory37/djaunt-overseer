@@ -70,7 +70,7 @@ describe("window patch", () => {
     const appDir = installVersion("aaa111", "1.0.0");
     runCommand("--enable", options);
     fs.writeFileSync(options.assetFiles[0], "/* second */");
-    runCommand("--sync", options);
+    expect(runCommand("--sync", options)).not.toContain("Quit VS Code");
 
     const htmlPath = path.join(appDir, "out", HTML_KEY);
     expect(fs.readFileSync(htmlPath, "utf8").split("comic.css")).toHaveLength(2);
