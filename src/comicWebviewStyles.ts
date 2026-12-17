@@ -166,3 +166,69 @@ export function comicConnectCss(mediaUri: string): string {
 `,
   );
 }
+
+// The list and form views below keep plain text in their rows; only headings, labels, and buttons take the comic fonts.
+export function comicJiraCss(mediaUri: string): string {
+  return comicThemeCss(
+    mediaUri,
+    `
+    --header-height: 34px;
+    .section-header { border-top: 6px solid var(--comic-gutter); }
+    .section-name { font: 700 15px/1 var(--comic-font); letter-spacing: 0.14em; }
+    .count, .icon-button, .filter-input { border-radius: 0; }
+    .status { border-radius: 0; font: 700 12px/16px var(--comic-font); letter-spacing: 0.06em; text-transform: uppercase; }
+    .summary { font: 600 15px/1.25 var(--comic-font); }
+    .button { border-radius: 0; font: 700 14px/1 var(--comic-font); letter-spacing: 0.03em; }
+    .empty { font: 400 18px/1.2 var(--comic-display-font); letter-spacing: 0.03em; }
+`,
+  );
+}
+
+export function comicHistoryCss(mediaUri: string): string {
+  return comicThemeCss(
+    mediaUri,
+    `
+    button:not(.icon-button) { font: 700 14px/1 var(--comic-font); letter-spacing: 0.03em; }
+    .toolbar { border-bottom: 6px solid var(--comic-gutter); background: var(--comic-panel); }
+    .list { border-color: var(--comic-gutter); border-right-width: 6px; background: var(--comic-panel); }
+    .item .title { font: 600 15px/20px var(--comic-font); }
+    .detail h1, .confirm h1 { font: 400 26px/1.2 var(--comic-display-font); letter-spacing: 0.02em; }
+    .prose h2, .confirm h2 { font: 700 15px/1.2 var(--comic-font); letter-spacing: 0.14em; color: var(--vscode-foreground); }
+    .facts dt { font: 700 14px/1.2 var(--comic-font); letter-spacing: 0.06em; text-transform: uppercase; }
+    @media (max-width: 719px) {
+      .list { border-right-width: 0; border-bottom-width: 6px; }
+    }
+`,
+  );
+}
+
+export function comicPreviewCss(mediaUri: string): string {
+  return comicThemeCss(
+    mediaUri,
+    `
+    header { border-bottom: 6px solid var(--comic-gutter); background: var(--comic-panel); }
+    h1 { font: 400 26px/32px var(--comic-display-font); letter-spacing: 0.02em; }
+    h2 { font: 700 16px/1 var(--comic-font); letter-spacing: 0.14em; }
+    .count, .button, .icon-button, .commit { border-radius: 0; }
+    .button { font: 700 16px/1 var(--comic-font); letter-spacing: 0.03em; }
+    .summary { border-radius: 0; }
+    .summary:not(.empty) { border-color: transparent; font: 700 14px/1.45 var(--comic-lettering-font); color: #0a0d12; background: #f3e3ae; }
+    .summary:not(.empty) :is(.caption, .summary-prompt) { color: #46505e; }
+    .summary:not(.empty) .summary-prompt .codicon { color: #8a4b00; }
+    .summary:not(.empty) .link-button { color: #0a4a8a; }
+`,
+  );
+}
+
+export function comicSettingsCss(mediaUri: string): string {
+  return comicThemeCss(
+    mediaUri,
+    `
+    h1 { font: 400 30px/1.2 var(--comic-display-font); letter-spacing: 0.02em; }
+    h2 { font: 700 18px/1.2 var(--comic-font); letter-spacing: 0.1em; text-transform: uppercase; }
+    section { margin: 0 -16px; padding: 16px; border-top: 6px solid var(--comic-gutter); background: var(--comic-panel); }
+    .toc a { font: 600 15px/28px var(--comic-font); letter-spacing: 0.03em; }
+    button:not(.icon-button, .link) { font: 700 14px/1.2 var(--comic-font); letter-spacing: 0.03em; }
+`,
+  );
+}

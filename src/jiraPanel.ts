@@ -1,5 +1,6 @@
 import * as crypto from "crypto";
 import * as vscode from "vscode";
+import { comicJiraCss } from "./comicWebviewStyles";
 import { FilterTerm, parseFilter } from "./jiraFilter";
 import { JiraQuery, readJiraQueries } from "./jiraQueries";
 import { JiraService } from "./jiraService";
@@ -61,7 +62,8 @@ export class JiraPanelProvider implements vscode.WebviewViewProvider, vscode.Dis
     const mediaRoot = vscode.Uri.joinPath(this.extensionUri, "media");
     webviewView.webview.options = { enableScripts: true, localResourceRoots: [mediaRoot] };
     const codiconStylesheet = webviewView.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, "codicons", "codicon.css"));
-    webviewView.webview.html = panelHtml(crypto.randomBytes(16).toString("base64"), webviewView.webview.cspSource, codiconStylesheet.toString());
+    const comicCss = comicJiraCss(webviewView.webview.asWebviewUri(mediaRoot).toString());
+    webviewView.webview.html = panelHtml(crypto.randomBytes(16).toString("base64"), webviewView.webview.cspSource, codiconStylesheet.toString(), comicCss);
     this.viewDisposables.push(
       webviewView.webview.onDidReceiveMessage((message: PanelMessage) => void this.receive(message)),
       webviewView.onDidChangeVisibility(() => this.syncVisibility()),
@@ -276,7 +278,7 @@ function readConfiguredQueries(): JiraQuery[] {
   return readJiraQueries(vscode.workspace.getConfiguration().get<unknown>(QUERIES_SETTING));
 }
 
-function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string): string {
+function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string, comicCss: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -380,6 +382,7 @@ function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string):
     .row, .section-header, .button, .icon-button, .start-session, .chevron .codicon { transition: none; }
     .codicon-modifier-spin { animation: none; }
   }
+${comicCss}
 </style>
 </head>
 <body>

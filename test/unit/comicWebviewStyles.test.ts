@@ -1,7 +1,15 @@
 import * as fs from "fs";
 import * as path from "path";
 import { describe, expect, it } from "vitest";
-import { comicConnectCss, comicConversationCss, comicSessionCss } from "../../src/comicWebviewStyles";
+import {
+  comicConnectCss,
+  comicConversationCss,
+  comicHistoryCss,
+  comicJiraCss,
+  comicPreviewCss,
+  comicSessionCss,
+  comicSettingsCss,
+} from "../../src/comicWebviewStyles";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const MEDIA_URI = "media:";
@@ -32,6 +40,10 @@ describe.each([
   ["Session", comicSessionCss],
   ["Connect", comicConnectCss],
   ["Conversation", comicConversationCss],
+  ["Jira", comicJiraCss],
+  ["History", comicHistoryCss],
+  ["Session preview", comicPreviewCss],
+  ["Settings", comicSettingsCss],
 ])("comic %s styles", (_viewName, comicCss) => {
   it("styles nothing outside the Overseer Comic theme", () => {
     const { themes } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")).contributes;

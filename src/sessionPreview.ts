@@ -1,6 +1,7 @@
 import * as crypto from "crypto";
 import * as path from "path";
 import * as vscode from "vscode";
+import { comicPreviewCss } from "./comicWebviewStyles";
 import { formatAge } from "./format";
 import { CommitEntry } from "./gitStatus";
 import { SessionMeta } from "./indexer";
@@ -158,7 +159,8 @@ export class SessionPreview implements vscode.Disposable {
       { enableScripts: true, localResourceRoots: [mediaRoot] },
     );
     const codiconStylesheet = panel.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, "codicons", "codicon.css"));
-    panel.webview.html = previewHtml(crypto.randomBytes(16).toString("base64"), panel.webview.cspSource, codiconStylesheet.toString());
+    const comicCss = comicPreviewCss(panel.webview.asWebviewUri(mediaRoot).toString());
+    panel.webview.html = previewHtml(crypto.randomBytes(16).toString("base64"), panel.webview.cspSource, codiconStylesheet.toString(), comicCss);
     panel.webview.onDidReceiveMessage((message: PreviewMessage) => void this.receive(message), undefined, this.disposables);
     panel.onDidChangeViewState(() => this.postState(), undefined, this.disposables);
     panel.onDidDispose(
@@ -364,7 +366,7 @@ function previewPullRequests(pullRequestCandidates: LinkCandidate[]): PreviewPul
   }));
 }
 
-function previewHtml(nonce: string, cspSource: string, codiconStylesheet: string): string {
+function previewHtml(nonce: string, cspSource: string, codiconStylesheet: string, comicCss: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -508,6 +510,7 @@ function previewHtml(nonce: string, cspSource: string, codiconStylesheet: string
   .item-note { font-size: 12px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+${comicCss}
 </style>
 </head>
 <body>
