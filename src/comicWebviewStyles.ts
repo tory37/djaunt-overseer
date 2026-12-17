@@ -18,7 +18,7 @@ function comicThemeCss(mediaUri: string, viewCss: string): string {
     --comic-font: "Overseer Condensed", "Segoe UI", sans-serif;
     --comic-display-font: "Overseer Display", Impact, sans-serif;
     --comic-lettering-font: "Overseer Lettering", "Comic Sans MS", sans-serif;
-    --comic-gutter: var(--vscode-modernUI-shellBackground);
+    --comic-gutter: var(--vscode-modernUI-shellBackground, #030406);
     --comic-panel: var(--vscode-sideBar-background);
     --comic-sky: #0c1622;
 ${viewCss}  }
@@ -81,6 +81,7 @@ export function comicSessionCss(mediaUri: string): string {
       color: #0a0d12;
       background: #f6f7f9;
     }
+    .state-sentence.elsewhere { color: #8a3a00; box-shadow: inset 0 0 0 2px #c25a00; }
     .state-sentence::after {
       content: "";
       position: absolute;
@@ -97,6 +98,8 @@ export function comicSessionCss(mediaUri: string): string {
 
     .work { margin-top: 0; padding-top: var(--s2); padding-bottom: var(--s2); border-top: 6px solid var(--comic-gutter); background: var(--comic-panel); }
     .ws-title, .label, .disclosure { font-family: var(--comic-font); font-size: 15px; font-weight: 600; }
+    .link-row > .label { font-size: 13px; line-height: 17px; }
+    .unsorted .ws-title { font-weight: 400; }
     .kind-badge, .icon-button, .rename-input, .menu { border-radius: 0; }
     .empty { margin: var(--s4); border: 1px solid var(--vscode-widget-border); background: var(--comic-panel); }
     .empty .lead { font: 400 18px/1.2 var(--comic-display-font); letter-spacing: 0.03em; }
@@ -189,6 +192,7 @@ export function comicHistoryCss(mediaUri: string): string {
     mediaUri,
     `
     button:not(.icon-button) { font: 700 14px/1 var(--comic-font); letter-spacing: 0.03em; }
+    .scope button:not([aria-checked="true"]) { font-weight: 600; }
     .toolbar { border-bottom: 6px solid var(--comic-gutter); background: var(--comic-panel); }
     .list { border-color: var(--comic-gutter); border-right-width: 6px; background: var(--comic-panel); }
     .item .title { font: 600 15px/20px var(--comic-font); }
@@ -216,6 +220,7 @@ export function comicPreviewCss(mediaUri: string): string {
     .summary:not(.empty) :is(.caption, .summary-prompt) { color: #46505e; }
     .summary:not(.empty) .summary-prompt .codicon { color: #8a4b00; }
     .summary:not(.empty) .link-button { color: #0a4a8a; }
+    .summary:not(.empty) :focus-visible { outline-color: #0a0d12; }
 `,
   );
 }

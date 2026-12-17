@@ -2,7 +2,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { fileURLToPath, pathToFileURL } from "url";
+import { fileURLToPath } from "url";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "../..");
@@ -11,6 +11,7 @@ const WORKBENCH_HTML_KEY = "vs/code/electron-browser/workbench/workbench.html";
 const WORKBENCH_CSS_LINK = '<link rel="stylesheet" href="../../../workbench/workbench.desktop.main.css">';
 const PATCH_DIR_NAME = "overseer-comic";
 const PATCH_LINK = `<link rel="stylesheet" href="./${PATCH_DIR_NAME}/comic.css">`;
+const PATCH_LINE = `\n\t\t${PATCH_LINK}`;
 const BACKUP_SUFFIX = ".overseer-backup";
 
 export class WindowPatchError extends Error {}
@@ -71,30 +72,48 @@ export function applyPatch(installRoot, assetFiles) {
   if (originalHtml.split(WORKBENCH_CSS_LINK).length !== 2) {
     throw new WindowPatchError("workbench.html does not have the expected stylesheet link");
   }
-  if (originalChecksum !== vscodeChecksum(originalHtml) || originalProduct.split(originalChecksum).length !== 2) {
+  const patchedHtml = originalHtml.replace(WORKBENCH_CSS_LINK, `${WORKBENCH_CSS_LINK}${PATCH_LINE}`);
+  // A run stopped between its two writes leaves product.json already pointing at the patched html.
+  const isHalfDone = originalChecksum === vscodeChecksum(patchedHtml) && hasCurrentBackups(paths, patchedHtml, originalProduct);
+  if (!isHalfDone && (originalChecksum !== vscodeChecksum(originalHtml) || originalProduct.split(originalChecksum).length !== 2)) {
     throw new WindowPatchError("workbench.html does not match VS Code's own checksum");
   }
 
-  const patchedHtml = originalHtml.replace(WORKBENCH_CSS_LINK, `${WORKBENCH_CSS_LINK}\n\t\t${PATCH_LINK}`);
   copyPatchAssets(paths, assetFiles);
-  fs.copyFileSync(paths.html, backupOf(paths.html));
-  fs.copyFileSync(paths.product, backupOf(paths.product));
-  replaceFile(paths.product, originalProduct.replace(originalChecksum, vscodeChecksum(patchedHtml)));
+  if (!isHalfDone) {
+    fs.copyFileSync(paths.html, backupOf(paths.html));
+    fs.copyFileSync(paths.product, backupOf(paths.product));
+    replaceFile(paths.product, originalProduct.replace(originalChecksum, vscodeChecksum(patchedHtml)));
+  }
   replaceFile(paths.html, patchedHtml);
   return "patched";
 }
 
 export function undoPatch(installRoot) {
   const paths = workbenchPaths(installRoot);
-  const patchedFiles = [paths.html, paths.product].filter((filePath) => fs.existsSync(backupOf(filePath)));
-  if (patchedFiles.length === 0 && isPatched(paths)) {
-    throw new WindowPatchError("The backups are missing. Reinstall VS Code to remove the patch");
+  const liveHtml = fs.readFileSync(paths.html, "utf8");
+  const liveProduct = fs.readFileSync(paths.product, "utf8");
+  const canRestore = hasCurrentBackups(paths, liveHtml, liveProduct);
+  if (!canRestore && liveHtml.includes(PATCH_LINK)) {
+    throw new WindowPatchError("The backups are missing or out of date. Reinstall VS Code to remove the patch");
   }
-  for (const filePath of patchedFiles) {
-    fs.renameSync(backupOf(filePath), filePath);
+  for (const filePath of [paths.html, paths.product]) {
+    if (canRestore) fs.renameSync(backupOf(filePath), filePath);
+    else fs.rmSync(backupOf(filePath), { force: true });
   }
   fs.rmSync(paths.patchDir, { recursive: true, force: true });
-  return patchedFiles.length > 0 ? "restored" : "not patched";
+  return canRestore ? "restored" : "not patched";
+}
+
+// Backups count only if the live files are them, patched or not, even half way: an in-place VS Code update replaces the
+// files but leaves old backups.
+function hasCurrentBackups(paths, liveHtml, liveProduct) {
+  if (![paths.html, paths.product].every((filePath) => fs.existsSync(backupOf(filePath)))) return false;
+  const backupHtml = fs.readFileSync(backupOf(paths.html), "utf8");
+  const backupProduct = fs.readFileSync(backupOf(paths.product), "utf8");
+  const htmlVersions = [backupHtml, backupHtml.replace(WORKBENCH_CSS_LINK, `${WORKBENCH_CSS_LINK}${PATCH_LINE}`)];
+  const productVersions = htmlVersions.map((html) => backupProduct.replace(vscodeChecksum(backupHtml), vscodeChecksum(html)));
+  return htmlVersions.includes(liveHtml) && productVersions.includes(liveProduct);
 }
 
 export function patchStatus(installRoot) {
@@ -130,7 +149,7 @@ export function runCommand(command, { installRoot, settingsPath, assetFiles }) {
   const result = applyPatch(installRoot, assetFiles);
   const { vscodeVersion } = patchStatus(installRoot);
   const isNewVersion = settings.vscodeVersion !== undefined && settings.vscodeVersion !== vscodeVersion;
-  writeSettings(settingsPath, { isEnabled: true, vscodeVersion });
+  writeSettings(settingsPath, { ...settings, isEnabled: true, vscodeVersion });
   const versionWarning = isNewVersion ? `. VS Code changed from ${settings.vscodeVersion} to ${vscodeVersion}, so check that the window still looks right` : "";
   return `Comic window ${result}. Quit VS Code completely, then open it again${versionWarning}`;
 }
@@ -149,7 +168,9 @@ function defaultInstallRoot() {
   return path.join(process.env.LOCALAPPDATA ?? "", "Programs", "Microsoft VS Code");
 }
 
-const isRunDirectly = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+// Node resolves the module through junctions and links, so compare real paths.
+const isRunDirectly = process.argv[1] !== undefined && fs.existsSync(process.argv[1])
+  && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
 
 if (isRunDirectly) {
   const [command, installRootArgument] = process.argv.slice(2);
@@ -160,8 +181,7 @@ if (isRunDirectly) {
       assetFiles: bundledAssets(),
     }));
   } catch (error) {
-    if (!(error instanceof WindowPatchError)) throw error;
-    console.error(error.message);
+    console.error(error instanceof WindowPatchError ? error.message : `Comic window failed: ${error.message}`);
     process.exit(1);
   }
 }

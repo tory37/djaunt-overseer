@@ -104,6 +104,50 @@ describe("window patch", () => {
     expect(fs.readFileSync(path.join(updatedAppDir, "out", HTML_KEY), "utf8")).toContain("comic.css");
   });
 
+  it("removes old backups on undo after VS Code updates in place, and keeps the update", () => {
+    const appDir = installVersion("", "1.0.0");
+    runCommand("--enable", options);
+    installVersion("", "1.1.0", ORIGINAL_HTML.replace("<head>", "<head><!-- 1.1 -->"));
+    const updatedFiles = Object.fromEntries(Object.entries(fileContents(appDir)).filter(([name]) => !name.includes("overseer")));
+
+    expect(runCommand("--undo", options)).toContain("not patched");
+    expect(fileContents(appDir)).toEqual(updatedFiles);
+  });
+
+  it("finishes a patch that stopped between its two writes, and still undoes it", () => {
+    const appDir = installVersion("aaa111", "1.0.0");
+    const originalFiles = fileContents(appDir);
+    runCommand("--enable", options);
+    const htmlPath = path.join(appDir, "out", HTML_KEY);
+    fs.copyFileSync(`${htmlPath}.overseer-backup`, htmlPath);
+
+    runCommand("--enable", options);
+    const html = fs.readFileSync(htmlPath, "utf8");
+    expect(html).toContain("comic.css");
+    expect(JSON.parse(fs.readFileSync(path.join(appDir, "product.json"), "utf8")).checksums[HTML_KEY]).toBe(checksum(html));
+    runCommand("--undo", options);
+    expect(fileContents(appDir)).toEqual(originalFiles);
+  });
+
+  it("restores a half-done patch on undo", () => {
+    const appDir = installVersion("aaa111", "1.0.0");
+    const originalFiles = fileContents(appDir);
+    runCommand("--enable", options);
+    const htmlPath = path.join(appDir, "out", HTML_KEY);
+    fs.copyFileSync(`${htmlPath}.overseer-backup`, htmlPath);
+
+    runCommand("--undo", options);
+    expect(fileContents(appDir)).toEqual(originalFiles);
+  });
+
+  it("keeps other settings when it turns the patch on", () => {
+    installVersion("aaa111", "1.0.0");
+    fs.mkdirSync(path.dirname(options.settingsPath), { recursive: true });
+    fs.writeFileSync(options.settingsPath, JSON.stringify({ note: "mine" }));
+    runCommand("--enable", options);
+    expect(JSON.parse(fs.readFileSync(options.settingsPath, "utf8")).note).toBe("mine");
+  });
+
   it.each([
     ["the stylesheet link is missing", "<html></html>", undefined],
     ["the checksum does not match", ORIGINAL_HTML, "something-else"],
