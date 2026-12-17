@@ -2242,6 +2242,11 @@
         "path": "./themes/overseer-frost-color-theme.json"
       },
       {
+        "label": "Overseer Comic",
+        "uiTheme": "vs-dark",
+        "path": "./themes/overseer-comic-color-theme.json"
+      },
+      {
         "label": "Overseer Parchment",
         "uiTheme": "vs",
         "path": "./themes/overseer-parchment-color-theme.json"
