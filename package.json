@@ -649,6 +649,16 @@
         "category": "Overseer"
       },
       {
+        "command": "overseer.installCommsHook",
+        "title": "Install Connect Hook",
+        "category": "Overseer"
+      },
+      {
+        "command": "overseer.removeCommsHook",
+        "title": "Remove Connect Hook",
+        "category": "Overseer"
+      },
+      {
         "command": "overseer.runSessionCommand",
         "title": "Commands…",
         "category": "Overseer"

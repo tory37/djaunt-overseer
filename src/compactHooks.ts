@@ -1,17 +1,22 @@
 import * as fs from "fs";
 import * as path from "path";
+import {
+  ClaudeSettings,
+  eventMatchers,
+  hooksObject,
+  isOverseerMatcher,
+  OVERSEER_DIR_NAME,
+  shellQuote,
+  withoutOverseerMatchers,
+} from "./claudeHooks";
 
 // Claude Code runs these hooks around every compaction; each one gets the session_id on stdin.
 const COMPACT_HOOK_EVENTS = ["PreCompact", "PostCompact"] as const;
 const HOOK_SCRIPT_NAME = "compact-hook.sh";
-const OVERSEER_DIR_NAME = "overseer";
 const MARKER_DIR_NAME = "compacting";
 // A crash mid-compaction never runs PostCompact, so an old marker is ignored instead of leaving the icon stuck.
 export const MAX_MARKER_AGE_MS = 10 * 60_000;
 
-type HookEntry = { type?: unknown; command?: unknown };
-type HookMatcher = { matcher?: unknown; hooks?: unknown };
-export type ClaudeSettings = Record<string, unknown>;
 
 export interface CompactHookPaths {
   settingsFile: string;
@@ -50,7 +55,9 @@ export function hookCommand(scriptFile: string, phase: "start" | "end"): string 
 }
 
 export function hasCompactHooks(settings: ClaudeSettings): boolean {
-  return COMPACT_HOOK_EVENTS.every((eventName) => eventMatchers(settings, eventName).some(isOverseerMatcher));
+  return COMPACT_HOOK_EVENTS.every((eventName) =>
+    eventMatchers(settings, eventName).some((matcher) => isOverseerMatcher(matcher, HOOK_SCRIPT_NAME)),
+  );
 }
 
 // Replaces any earlier Overseer entry, so a reinstall never doubles the hook.
@@ -65,19 +72,8 @@ export function withCompactHooks(settings: ClaudeSettings, scriptFile: string): 
   return { ...cleanedSettings, hooks };
 }
 
-// Leaves every other hook in place, and drops an event or the hooks key only when Overseer's entry was all it held.
 export function withoutCompactHooks(settings: ClaudeSettings): ClaudeSettings {
-  const hooks = { ...hooksObject(settings) };
-  for (const eventName of COMPACT_HOOK_EVENTS) {
-    const otherMatchers = eventMatchers(settings, eventName).filter((matcher) => !isOverseerMatcher(matcher));
-    if (otherMatchers.length > 0) {
-      hooks[eventName] = otherMatchers;
-    } else {
-      delete hooks[eventName];
-    }
-  }
-  const { hooks: _previousHooks, ...otherSettings } = settings;
-  return Object.keys(hooks).length > 0 ? { ...otherSettings, hooks } : otherSettings;
+  return withoutOverseerMatchers(settings, COMPACT_HOOK_EVENTS, HOOK_SCRIPT_NAME);
 }
 
 export function compactingSessionIds(markerDir: string, nowMs: number): Set<string> {
@@ -99,25 +95,4 @@ export function compactingSessionIds(markerDir: string, nowMs: number): Set<stri
     }
   }
   return sessionIds;
-}
-
-function hooksObject(settings: ClaudeSettings): Record<string, unknown> {
-  const hooks = settings.hooks;
-  return typeof hooks === "object" && hooks !== null && !Array.isArray(hooks) ? (hooks as Record<string, unknown>) : {};
-}
-
-function eventMatchers(settings: ClaudeSettings, eventName: string): HookMatcher[] {
-  const matchers = hooksObject(settings)[eventName];
-  return Array.isArray(matchers) ? (matchers as HookMatcher[]) : [];
-}
-
-function isOverseerMatcher(matcher: HookMatcher): boolean {
-  const hookEntries = Array.isArray(matcher?.hooks) ? (matcher.hooks as HookEntry[]) : [];
-  return hookEntries.some(
-    (hookEntry) => typeof hookEntry?.command === "string" && hookEntry.command.includes(`${OVERSEER_DIR_NAME}/${HOOK_SCRIPT_NAME}`),
-  );
-}
-
-function shellQuote(text: string): string {
-  return `'${text.replace(/'/g, `'\\''`)}'`;
 }

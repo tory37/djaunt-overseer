@@ -3,6 +3,7 @@ import { AnalyzerTrigger } from "./analyzerTrigger";
 import { BackgroundWorkMonitor } from "./backgroundWorkMonitor";
 import { CLOSE_OUT_REASON, closeOutsToApply } from "./closeOut";
 import { registerCommands } from "./commands";
+import { CommsMonitor, defaultInboxDir, registerCommsHookCommands } from "./commsMonitor";
 import { CompactMonitor, registerCompactHookCommands } from "./compactMonitor";
 import { PinnedSession, SessionSection } from "./grouping";
 import { displayTitle, SessionMeta } from "./indexer";
@@ -80,6 +81,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   const analyzerTrigger = new AnalyzerTrigger({ liveMonitor, analyzer: sessionAnalyzer, findSessionMeta: findIndexedSession, log });
   const compactMonitor = new CompactMonitor(claudeHome, log);
+  const commsMonitor = new CommsMonitor(claudeHome, defaultInboxDir(), liveMonitor, log);
   const backgroundWork = new BackgroundWorkMonitor({ claudeHome, liveMonitor, findSessionMeta: findIndexedSession, log });
   // The Office bridge comes later (it needs the session focus); the portraits only reach it when they draw.
   let officeBridge: OfficeBridge | undefined;
@@ -396,6 +398,8 @@ export function activate(context: vscode.ExtensionContext): void {
       repoTreeProvider.refresh();
     }),
     ...registerCompactHookCommands(context, claudeHome, log),
+    commsMonitor,
+    ...registerCommsHookCommands(context, claudeHome, log),
     liveMonitor.onDidChange(() => {
       updateReadySessions();
       refreshTree();
