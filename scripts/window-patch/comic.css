@@ -1,0 +1,85 @@
+@font-face { font-family: "Overseer Display"; src: url("./anton-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Overseer Condensed"; font-weight: 500; src: url("./barlow-condensed-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Overseer Condensed"; font-weight: 600; src: url("./barlow-condensed-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Overseer Condensed"; font-weight: 700; src: url("./barlow-condensed-latin-700-normal.woff2") format("woff2"); }
+
+.monaco-workbench[class*="overseer-comic-color-theme-json"] {
+  --comic-font: "Overseer Condensed", "Segoe UI", sans-serif;
+  --comic-display-font: "Overseer Display", Impact, sans-serif;
+  --comic-gutter: var(--vscode-modernUI-shellBackground);
+  --comic-gutter-width: 5px;
+
+  --vscode-cornerRadius-xSmall: 0px;
+  --vscode-cornerRadius-small: 0px;
+  --vscode-cornerRadius-medium: 0px;
+  --vscode-cornerRadius-large: 0px;
+  --vscode-cornerRadius-xLarge: 0px;
+  --vscode-editorArea-cornerRadius: 0px;
+  --vscode-activityBar-cornerRadius: 0px;
+  --vscode-secondarySideBar-cornerRadius: 0px;
+
+  .part.sidebar, .part.auxiliarybar, .part.panel, .part.activitybar, .part.editor > .content,
+  .monaco-button, .monaco-inputbox, .command-center-center, .tabs-container > .tab { border-radius: 0 !important; }
+
+  /* Masthead */
+  .part.titlebar { font-family: var(--comic-font); font-size: 14px; font-weight: 600; }
+  .part.titlebar .window-appicon { width: 48px !important; background: url("./mask-logo.svg") center / 36px no-repeat !important; }
+
+  /* Headings and labels */
+  .part.sidebar > .title .title-label h2 {
+    font: 400 18px/35px var(--comic-display-font) !important;
+    letter-spacing: 0.06em !important;
+    text-transform: uppercase !important;
+  }
+  .pane-header h3.title,
+  .part.auxiliarybar > .title .action-label:not(.codicon),
+  .part.panel > .title .action-label:not(.codicon) {
+    font-family: var(--comic-font) !important;
+    font-size: 15px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.12em !important;
+    text-transform: uppercase !important;
+  }
+  .tabs-container > .tab .monaco-icon-label { font-family: var(--comic-font); font-size: 16px; font-weight: 600; letter-spacing: 0.02em; }
+  .breadcrumbs-control { font-family: var(--comic-font); font-size: 14px; font-weight: 500; }
+  .part.statusbar { font-family: var(--comic-font); font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+  .monaco-button:not(.codicon) { font-family: var(--comic-font) !important; font-size: 15px !important; font-weight: 700 !important; letter-spacing: 0.04em; }
+
+  /* Sidebar sections as stacked panels */
+  .part.sidebar .split-view-view:not(:first-child) > .pane > .pane-header { box-shadow: inset 0 var(--comic-gutter-width) 0 var(--comic-gutter); padding-top: var(--comic-gutter-width); }
+  .part.sidebar .pane-header { border-top: 0 !important; }
+
+  /* Session rows as lit strips. Rows have a fixed height, so the light is a background. */
+  .monaco-list:is([aria-label="Sessions"], [aria-label="Terminals"], [aria-label="Repos"]) .monaco-list-row { font-family: var(--comic-font); font-size: 15px; font-weight: 600; }
+  .monaco-list:is([aria-label="Sessions"], [aria-label="Terminals"]) .monaco-list-row[aria-level="2"] {
+    --strip-shade: #0e1a28;
+    --strip-light: #1d344d;
+    --strip-edge: #13243a;
+    --strip-position: 62%;
+    background-image: linear-gradient(112deg, var(--strip-shade) 0 var(--strip-position), var(--strip-light) var(--strip-position) calc(var(--strip-position) + 9%), var(--strip-edge) calc(var(--strip-position) + 9%));
+    box-shadow: inset 0 -2px 0 var(--comic-gutter);
+  }
+  .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"][data-parity="even"] { --strip-position: 44%; }
+  .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"]:has(.codicon-debug-pause) { background-image: none; }
+  .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"]:has(.codicon-bell-dot) { --strip-shade: #3a1a0c; --strip-light: #b5501f; --strip-edge: #5a2611; }
+  .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"]:has(.codicon-bell-dot) :is(.label-name, .label-description, .custom-view-tree-node-item-icon) { color: #ffffff !important; }
+  .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"]:is(:hover, .selected, .focused) { box-shadow: inset 3px 0 0 var(--vscode-focusBorder), inset 0 -2px 0 var(--comic-gutter); }
+
+  /* Empty editor */
+  .editor-group-watermark .letterpress { background: url("./mask-logo.svg") center / contain no-repeat !important; opacity: 1; }
+  .editor-group-container.empty { container-type: size; position: relative; overflow: hidden; }
+  .editor-group-container.empty::before {
+    content: "Djaunt";
+    position: absolute;
+    left: 4cqw;
+    bottom: -4cqh;
+    font: 400 min(35cqw, 70cqh)/1 var(--comic-display-font);
+    letter-spacing: -0.03em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: #32170c;
+    transform: rotate(-5deg);
+    pointer-events: none;
+  }
+  .editor-group-container.empty > .editor-group-watermark { position: relative; }
+}

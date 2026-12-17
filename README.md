@@ -192,6 +192,17 @@ Type "Overseer" in the command palette (Cmd+Shift+P) for every setting:
 - It keeps your own values. It upgrades only the values an earlier release added.
 - `overseer.theme.tabSpotlight` off removes the values Overseer added.
 
+### Comic window (optional, Windows)
+An extension can only recolor VS Code. To give the whole window the comic look, run this from a clone of this repo, then reload VS Code:
+
+```
+node scripts/window-patch/windowPatch.mjs --enable
+```
+
+- It changes two of VS Code's own files, which VS Code does not support. It backs them up first. `--undo` restores them.
+- It only shows while **Overseer Comic** is the color theme.
+- A VS Code update removes it. Run the script with `--sync` to put it back. `--status` shows whether it is on.
+
 ### Office
 - The **Office** view, below Session, comes from the [Office Simulation](https://github.com/tory37/vscode-office-simulation) extension: install it and every session in the sidebar gets a pixel guy at a desk. [See it live](https://tory37.github.io/vscode-office-simulation/). Without it the view offers to install it, and the session rows keep their codicons.
 - While his session is busy he types at his desk; idle, he wanders, chats, and grabs a coffee; suspended, he sleeps at his desk (`overseer.office.sleepers`). A session that leaves the sidebar walks out the door. Click a guy to open his session. The guy of the session the Session sidebar shows wears a little gold crown.
