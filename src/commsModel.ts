@@ -33,6 +33,9 @@ export interface CommsFeedItem {
   state: ConversationState;
   summary: string | undefined;
   text: string;
+  progress: string | undefined;
+  messageText: string | undefined;
+  messageNumber: number | undefined;
   threadId: string | undefined;
   source: FeedItemSource;
 }
@@ -187,6 +190,9 @@ function mergedFeedItems(threads: CommsThread[], sendEntries: SendEntry[], resol
         state: message.state,
         summary: matchingSend?.send.summary,
         text: message.progress || matchingSend?.send.text || "",
+        progress: message.progress || undefined,
+        messageText: matchingSend?.send.text,
+        messageNumber: message.n,
         threadId: thread.id,
         source: matchingSend === undefined ? "thread" : "both",
       });
@@ -206,6 +212,9 @@ function mergedFeedItems(threads: CommsThread[], sendEntries: SendEntry[], resol
       state: "MESSAGE",
       summary: send.summary,
       text: send.text,
+      progress: undefined,
+      messageText: send.text,
+      messageNumber: undefined,
       threadId: undefined,
       source: "send",
     });

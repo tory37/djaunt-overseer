@@ -5,6 +5,9 @@ import { CLOSE_OUT_REASON, closeOutsToApply } from "./closeOut";
 import { registerCommands } from "./commands";
 import { CommsMonitor, defaultInboxDir, registerCommsHookCommands } from "./commsMonitor";
 import { CompactMonitor, registerCompactHookCommands } from "./compactMonitor";
+import { registerConnectNotifications } from "./connectNotifications";
+import { CONNECT_PANEL_VIEW_ID, ConnectPanelProvider } from "./connectPanel";
+import { ConversationPanels } from "./conversationPanel";
 import { PinnedSession, SessionSection } from "./grouping";
 import { displayTitle, SessionMeta } from "./indexer";
 import { LiveSessionMonitor } from "./liveSessions";
@@ -82,6 +85,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const analyzerTrigger = new AnalyzerTrigger({ liveMonitor, analyzer: sessionAnalyzer, findSessionMeta: findIndexedSession, log });
   const compactMonitor = new CompactMonitor(claudeHome, log);
   const commsMonitor = new CommsMonitor(claudeHome, defaultInboxDir(), liveMonitor, log);
+  const connectPanelProvider = new ConnectPanelProvider(context.extensionUri, claudeHome, commsMonitor, liveMonitor);
   const backgroundWork = new BackgroundWorkMonitor({ claudeHome, liveMonitor, findSessionMeta: findIndexedSession, log });
   // The Office bridge comes later (it needs the session focus); the portraits only reach it when they draw.
   let officeBridge: OfficeBridge | undefined;
@@ -124,7 +128,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
   };
-  const statusDecorations = new SessionStatusDecorations(registry, liveMonitor, backgroundWork);
+  const statusDecorations = new SessionStatusDecorations(registry, liveMonitor, backgroundWork, commsMonitor);
   const refreshTerminalDecoration = (terminal: vscode.Terminal): void => {
     const sessionId = sessionIdOfTerminal(terminal);
     if (sessionId !== undefined) {
@@ -400,6 +404,10 @@ export function activate(context: vscode.ExtensionContext): void {
     ...registerCompactHookCommands(context, claudeHome, log),
     commsMonitor,
     ...registerCommsHookCommands(context, claudeHome, log),
+    connectPanelProvider,
+    vscode.window.registerWebviewViewProvider(CONNECT_PANEL_VIEW_ID, connectPanelProvider),
+    new ConversationPanels(context.extensionUri, commsMonitor, liveMonitor),
+    ...registerConnectNotifications(commsMonitor, liveMonitor),
     liveMonitor.onDidChange(() => {
       updateReadySessions();
       refreshTree();

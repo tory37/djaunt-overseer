@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { BackgroundWorkMonitor } from "./backgroundWorkMonitor";
+import { CommsMonitor } from "./commsMonitor";
 import { LiveSessionMonitor } from "./liveSessions";
 import { Registry } from "./registry";
 import { sessionActivityDecoration } from "./sessionActivityDecoration";
@@ -50,8 +51,10 @@ export class SessionStatusDecorations implements vscode.FileDecorationProvider, 
     private readonly registry: Registry,
     private readonly liveMonitor: LiveSessionMonitor,
     private readonly backgroundWork: BackgroundWorkMonitor,
+    private readonly commsMonitor: CommsMonitor,
   ) {
     this.subscriptions = [
+      commsMonitor.onDidChange(() => this.refresh()),
       registry.onDidChange(() => this.refresh()),
       liveMonitor.onDidChange(() => this.refresh()),
       backgroundWork.onDidChange(() => this.refresh()),
@@ -78,6 +81,7 @@ export class SessionStatusDecorations implements vscode.FileDecorationProvider, 
       statusBadge: status?.badge,
       statusText: status === undefined ? undefined : status.reason ? `${status.name}: ${status.reason}` : status.name,
       statusColorId: sessionLabelColorId(status?.color, hasOpenTerminal, liveSession !== undefined),
+      linkedPeerNames: this.commsMonitor.model.linksBySessionId.get(sessionId) ?? [],
       nowMs: Date.now(),
     });
     if (decoration === undefined) {

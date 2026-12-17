@@ -1,0 +1,172 @@
+import { describe, expect, it } from "vitest";
+import { ACTIVE_WINDOW_MS } from "../../src/commsModel";
+import {
+  clockTime,
+  connectViewState,
+  ConnectViewInput,
+  MAX_SWITCHBOARD_SESSIONS,
+  splitMessage,
+  stateTone,
+  stopCheck,
+  switchboardNodes,
+  threadRequester,
+} from "../../src/connectView";
+import { LiveSession } from "../../src/liveParse";
+import { commsModel, liveSession, message, MINUTE_MS, NOW_MS, PEER, RELEASE, send, thread } from "./commsFixtures";
+
+function viewState(changes: Partial<ConnectViewInput> & { model: ConnectViewInput["model"] }) {
+  return connectViewState({ liveSessions: [RELEASE, PEER], isHookInstalled: true, nowMs: NOW_MS, ...changes });
+}
+
+describe("stateTone", () => {
+  it("maps each state to its chart color tone, and closed or plain states to muted", () => {
+    expect(["WORKING", "INPUT_REQUIRED", "BLOCKED", "DONE", "DECLINED", "STOPPED", "MESSAGE"].map((state) => stateTone(state as never))).toEqual([
+      "working",
+      "input",
+      "blocked",
+      "done",
+      "message",
+      "message",
+      "message",
+    ]);
+  });
+});
+
+describe("connectViewState", () => {
+  it("is empty with no conversations or threads, and offers the hook install only when the hook is missing", () => {
+    expect(viewState({ model: commsModel({}) })).toMatchObject({ isEmpty: true, showsInstallHook: false, threads: [], feed: [], edges: [] });
+    expect(viewState({ model: commsModel({}), isHookInstalled: false }).showsInstallHook).toBe(true);
+  });
+
+  it("draws one edge per active conversation, toned by state and flagged on a mode mismatch", () => {
+    const model = commsModel({
+      sends: [
+        send("sid-release", "p1", NOW_MS - 2 * MINUTE_MS, { fromPermissionMode: "auto" }),
+        send("sid-p1", "release", NOW_MS - MINUTE_MS, { fromPermissionMode: "default" }),
+      ],
+    });
+    const state = viewState({ model });
+    expect(state.edges).toEqual([
+      { conversationId: "sid-p1|sid-release", fromKey: "sid-p1", toKey: "sid-release", tone: "message", isModeMismatch: true },
+    ]);
+    expect(state.activeConversationCount).toBe(1);
+    expect(state.nodes.every((node) => node.isLinked)).toBe(true);
+  });
+
+  it("draws no edge for a conversation that has gone quiet", () => {
+    const model = commsModel({ sends: [send("sid-release", "p1", NOW_MS - ACTIVE_WINDOW_MS - MINUTE_MS)] });
+    const state = viewState({ model });
+    expect(state.edges).toEqual([]);
+    expect(state.nodes.map((node) => [node.name, node.isLinked])).toEqual([
+      ["p1", false],
+      ["release", false],
+    ]);
+  });
+
+  it("builds thread rows with count, age, requester to peer, last progress, and whether it can stop", () => {
+    const model = commsModel({
+      threads: [
+        thread("token-shape", "WORKING", NOW_MS - 4 * MINUTE_MS, [
+          message(1, "release", "p1", "WORKING", NOW_MS - 6 * MINUTE_MS, "thread opened"),
+          message(2, "p1", "release", "WORKING", NOW_MS - 4 * MINUTE_MS, "schema sent"),
+        ]),
+      ],
+    });
+    expect(viewState({ model }).threads).toEqual([
+      {
+        id: "token-shape",
+        tone: "working",
+        stateLabel: "WORKING",
+        metaText: "2 · 4m",
+        fromName: "release",
+        toName: "p1",
+        progress: "schema sent",
+        conversationId: "sid-p1|sid-release",
+        isOpen: true,
+      },
+    ]);
+  });
+
+  it("shows feed rows newest first, with a chip only for states someone may act on and the body without its envelope", () => {
+    const model = commsModel({
+      threads: [thread("t1", "BLOCKED", NOW_MS - MINUTE_MS, [message(1, "p1", "release", "BLOCKED", NOW_MS - MINUTE_MS, "needs a decision")])],
+      sends: [
+        send("sid-release", "p1", NOW_MS - 30 * MINUTE_MS, {
+          text: "[connect thread=t0 from=release to=p1 msg=1 state=WORKING]\nprogress: none\ncan you rerun the norms check?",
+        }),
+      ],
+    });
+    const feed = viewState({ model }).feed;
+    expect(feed.map((row) => [row.fromName, row.toName, row.chip?.label, row.text])).toEqual([
+      ["p1", "release", "BLOCKED", "needs a decision"],
+      ["release", "p1", undefined, "can you rerun the norms check?"],
+    ]);
+    expect(feed[0].timeLabel).toBe(clockTime(NOW_MS - MINUTE_MS));
+  });
+});
+
+describe("switchboardNodes", () => {
+  it("marks busy sessions, but not one waiting for input on a background shell", () => {
+    const busy = liveSession("sid-busy", "busy", { status: "busy" });
+    const waiting = liveSession("sid-wait", "waiting", { status: "busy", isWaitingWithBackgroundShell: true });
+    expect(switchboardNodes([], [busy, waiting]).map((node) => [node.name, node.isBusy])).toEqual([
+      ["busy", true],
+      ["waiting", false],
+    ]);
+  });
+
+  it("with many sessions keeps only linked, talking, and busy ones, capped", () => {
+    const idleSessions: LiveSession[] = Array.from({ length: 12 }, (_, index) => liveSession(`sid-idle-${index}`, `idle-${index}`));
+    const busySession = liveSession("sid-busy", "busy", { status: "busy" });
+    const model = commsModel({
+      liveSessions: [RELEASE, PEER, busySession, ...idleSessions],
+      sends: [send("sid-release", "p1", NOW_MS - MINUTE_MS)],
+    });
+    const nodes = switchboardNodes(model.conversations, [RELEASE, PEER, busySession, ...idleSessions]);
+    expect(nodes.map((node) => node.name)).toEqual(["busy", "p1", "release"]);
+    expect(nodes.length).toBeLessThanOrEqual(MAX_SWITCHBOARD_SESSIONS);
+  });
+
+  it("shows every live session when there are few", () => {
+    const quiet = liveSession("sid-quiet", "quiet");
+    expect(switchboardNodes([], [RELEASE, quiet]).map((node) => node.name)).toEqual(["quiet", "release"]);
+  });
+});
+
+describe("splitMessage", () => {
+  it("strips the envelope and reads the progress line", () => {
+    expect(splitMessage("[connect thread=t from=a to=b msg=2 state=WORKING]\nprogress: v2 confirmed\nv2 only.")).toEqual({
+      progress: "v2 confirmed",
+      body: "v2 only.",
+    });
+  });
+
+  it("leaves a plain message whole", () => {
+    expect(splitMessage("just text\nline two")).toEqual({ progress: undefined, body: "just text\nline two" });
+  });
+});
+
+describe("threadRequester", () => {
+  it("matches the first sender to its conversation side by name slug", () => {
+    const named = liveSession("sid-comms", "Agent Comms");
+    const model = commsModel({
+      liveSessions: [named, PEER],
+      threads: [thread("t1", "WORKING", NOW_MS, [message(1, "agent-comms", "p1", "WORKING", NOW_MS)])],
+    });
+    expect(threadRequester(model.threads[0], model.conversations)?.sessionId).toBe("sid-comms");
+  });
+});
+
+describe("stopCheck", () => {
+  it("allows a stop only for an idle session with a terminal here", () => {
+    expect(stopCheck(RELEASE, true, "release")).toEqual({ canStop: true });
+    expect(stopCheck(liveSession("s", "w", { status: "busy", isWaitingWithBackgroundShell: true }), true, "w")).toEqual({ canStop: true });
+  });
+
+  it("says why it can't stop", () => {
+    const refusal = (check: ReturnType<typeof stopCheck>) => (check.canStop ? "" : check.reason);
+    expect(refusal(stopCheck(undefined, true, "release"))).toMatch(/isn't running/);
+    expect(refusal(stopCheck(RELEASE, false, "release"))).toMatch(/no terminal in this window/);
+    expect(refusal(stopCheck(liveSession("s", "release", { status: "busy" }), true, "release"))).toMatch(/is busy/);
+  });
+});
