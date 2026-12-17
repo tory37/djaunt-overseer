@@ -13,3 +13,5 @@ CLAUDE.md
 scripts/**
 theme-lab/**
 logos/**
+!scripts/window-patch/windowPatch.mjs
+!scripts/window-patch/comic.css
