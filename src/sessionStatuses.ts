@@ -45,8 +45,8 @@ export const INACTIVE_LABEL_COLOR_ID = "overseer.sessionInactive";
 
 // A row that isn't live is grayed out over everything. Then a marked status wins, then a terminal open in this window
 // tints the label like the running icon.
-export function sessionLabelColorId(markedColor: StatusColor | undefined, hasOpenTerminal: boolean, isLive: boolean): string | undefined {
-  if (!isLive) {
+export function sessionLabelColorId(markedColor: StatusColor | undefined, hasOpenTerminal: boolean, hasLiveSession: boolean): string | undefined {
+  if (!hasOpenTerminal && !hasLiveSession) {
     return INACTIVE_LABEL_COLOR_ID;
   }
   if (markedColor !== undefined) {

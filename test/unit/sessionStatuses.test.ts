@@ -102,6 +102,7 @@ describe("status helpers", () => {
 describe("sessionLabelColorId", () => {
   it("colors an open terminal's label like the running icon", () => {
     expect(sessionLabelColorId(undefined, true, true)).toBe("overseer.sessionRunning");
+    expect(sessionLabelColorId(undefined, true, false)).toBe("overseer.sessionRunning");
   });
 
   it("leaves a live session with no terminal here plain", () => {
@@ -109,7 +110,7 @@ describe("sessionLabelColorId", () => {
   });
 
   it("lets a marked status win on a live row", () => {
-    expect(sessionLabelColorId("red", true, true)).toBe("overseer.statusRed");
+    expect(sessionLabelColorId("red", true, false)).toBe("overseer.statusRed");
     expect(sessionLabelColorId("red", false, true)).toBe("overseer.statusRed");
   });
 

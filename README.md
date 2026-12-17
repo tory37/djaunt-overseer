@@ -179,7 +179,7 @@ Type "Overseer" in the command palette (Cmd+Shift+P) for every setting:
 - **Session Icon Settings…**, **Jira Settings…**, and **GitHub Settings…** open the panel at that section.
 - **Enable/Disable Jira Integration**, **Enable/Disable GitHub Integration**, and **Enable/Disable Artifact Links** turn a link source on or off. The palette shows only the one that applies.
 - **All Settings (Settings Editor)** opens every `overseer.*` setting in the native editor.
-- Session icons take any [Codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) name and any color. Colors save to `workbench.colorCustomizations` as `overseer.sessionWorking`, `overseer.sessionRunning`, `overseer.sessionElsewhere`, `overseer.sessionSuspended`, `overseer.sessionDuplicate`, and `overseer.sessionCompacting`.
+- Session icons take any [Codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) name and any color. Colors save to `workbench.colorCustomizations` as `overseer.sessionWorking`, `overseer.sessionRunning`, `overseer.sessionElsewhere`, `overseer.sessionSuspended`, `overseer.sessionDuplicate`, and `overseer.sessionCompacting`. A session that isn't live grays its label with `overseer.sessionInactive`, over any status color.
 
 ### Guard
 - Live status comes from `claude agents --json`: working, running here, running in another window, or suspended.
