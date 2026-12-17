@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CommsAlert } from "../../src/commsModel";
-import { alertNotification, connectStatusBar, linkTooltip, OPEN_CONVERSATION_ACTION, STOP_ACTION } from "../../src/connectStatus";
+import { alertNotification, connectStatusBar, escapeNotificationText, linkTooltip, OPEN_CONVERSATION_ACTION, STOP_ACTION } from "../../src/connectStatus";
 import { sessionActivityDecoration } from "../../src/sessionActivityDecoration";
 import { commsModel, message, MINUTE_MS, NOW_MS, send, thread } from "./commsFixtures";
 
@@ -52,6 +52,11 @@ describe("alertNotification", () => {
     expect(notification.message).toContain("messages may be held for approval in the receiving session");
   });
 
+  it("escapes markdown link syntax in agent-written text", () => {
+    const notification = alertNotification(alert("BLOCKED", { text: "[click](command:workbench.action.reloadWindow) is blocked" }));
+    expect(notification.message).toBe("Overseer: \\[click\\]\\(command:workbench.action.reloadWindow\\) is blocked. A person must act.");
+  });
+
   it("leaves out actions it has no target for", () => {
     expect(alertNotification(alert("BLOCKED", { conversationId: undefined, threadId: undefined })).actions).toEqual([]);
   });
@@ -84,5 +89,11 @@ describe("link decoration", () => {
   it("keeps the user's status badge and adds the peers to the tooltip", () => {
     const decoration = sessionActivityDecoration({ ...baseInputs, statusBadge: "B", statusText: "Blocked", linkedPeerNames: ["p1"] });
     expect(decoration).toMatchObject({ badge: "B", tooltip: "Blocked · talking to p1" });
+  });
+});
+
+describe("escapeNotificationText", () => {
+  it("escapes brackets, parentheses, and backslashes, and leaves other text alone", () => {
+    expect(escapeNotificationText("a\\b [c](d) e-f")).toBe("a\\\\b \\[c\\]\\(d\\) e-f");
   });
 });

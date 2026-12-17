@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIVE_WINDOW_MS } from "../../src/commsModel";
+import { ACTIVE_WINDOW_MS, STALE_THREAD_MS } from "../../src/commsModel";
 import {
   clockTime,
   connectViewState,
@@ -8,6 +8,7 @@ import {
   splitMessage,
   stateTone,
   stopCheck,
+  stopSlashCommand,
   switchboardNodes,
   threadRequester,
 } from "../../src/connectView";
@@ -83,6 +84,7 @@ describe("connectViewState", () => {
         progress: "schema sent",
         conversationId: "sid-p1|sid-release",
         isOpen: true,
+        isStale: false,
       },
     ]);
   });
@@ -159,14 +161,43 @@ describe("threadRequester", () => {
 
 describe("stopCheck", () => {
   it("allows a stop only for an idle session with a terminal here", () => {
-    expect(stopCheck(RELEASE, true, "release")).toEqual({ canStop: true });
-    expect(stopCheck(liveSession("s", "w", { status: "busy", isWaitingWithBackgroundShell: true }), true, "w")).toEqual({ canStop: true });
+    expect(stopCheck(RELEASE, true, "release", "t1")).toEqual({ canStop: true });
+    expect(stopCheck(liveSession("s", "w", { status: "busy", isWaitingWithBackgroundShell: true }), true, "w", "t1")).toEqual({ canStop: true });
   });
 
-  it("says why it can't stop", () => {
+  it("says why it can't stop, naming the thread in the command to run", () => {
     const refusal = (check: ReturnType<typeof stopCheck>) => (check.canStop ? "" : check.reason);
-    expect(refusal(stopCheck(undefined, true, "release"))).toMatch(/isn't running/);
-    expect(refusal(stopCheck(RELEASE, false, "release"))).toMatch(/no terminal in this window/);
-    expect(refusal(stopCheck(liveSession("s", "release", { status: "busy" }), true, "release"))).toMatch(/is busy/);
+    expect(refusal(stopCheck(undefined, true, "release", "t1"))).toMatch(/isn't running/);
+    expect(refusal(stopCheck(RELEASE, false, "release", "20261217-auth"))).toContain("Run /djt-connect stop 20261217-auth in its own terminal");
+    expect(refusal(stopCheck(liveSession("s", "release", { status: "busy" }), true, "release", "t1"))).toMatch(/is busy/);
+  });
+
+  it("refuses a thread id that can't be typed safely", () => {
+    const check = stopCheck(RELEASE, true, "release", "t1\n/clear");
+    expect(check.canStop).toBe(false);
+    expect(stopCheck(RELEASE, true, "release", "t1 extra").canStop).toBe(false);
+  });
+});
+
+describe("stopSlashCommand", () => {
+  it("names the thread to stop", () => {
+    expect(stopSlashCommand("20261217-auth")).toBe("/djt-connect stop 20261217-auth");
+  });
+});
+
+describe("stale and unreadable", () => {
+  it("marks a stale thread row and draws no edge for it", () => {
+    const quietMs = NOW_MS - STALE_THREAD_MS - MINUTE_MS;
+    const model = commsModel({ threads: [thread("t-old", "WORKING", quietMs, [message(1, "release", "p1", "WORKING", quietMs)])] });
+    const state = viewState({ model });
+    expect(state.threads.map((row) => [row.id, row.isOpen, row.isStale, row.stateLabel])).toEqual([["t-old", true, true, "WORKING"]]);
+    expect(state.edges).toEqual([]);
+    expect(state.activeConversationCount).toBe(0);
+  });
+
+  it("notes sends too large to show", () => {
+    expect(viewState({ model: commsModel({}) }).unreadableSendNote).toBeUndefined();
+    expect(viewState({ model: commsModel({ unreadableSendTimesMs: [NOW_MS] }) }).unreadableSendNote).toBe("1 message too large to show");
+    expect(viewState({ model: commsModel({ unreadableSendTimesMs: [NOW_MS, NOW_MS] }) }).unreadableSendNote).toBe("2 messages too large to show");
   });
 });

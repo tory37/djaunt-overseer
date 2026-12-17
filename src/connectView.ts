@@ -4,7 +4,9 @@ import { LiveSession } from "./liveParse";
 
 export const MAX_SWITCHBOARD_SESSIONS = 8;
 export const MAX_FEED_ROWS = 50;
-export const STOP_SLASH_COMMAND = "/djt-connect stop";
+const STOP_SLASH_COMMAND = "/djt-connect stop";
+// The thread id is typed into a terminal, so only plain folder names qualify.
+const TYPABLE_THREAD_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
 const SHORT_SESSION_ID_LENGTH = 8;
 const ENVELOPE_PATTERN = /^\[connect\b[^\]]*\]\s*$/;
 const PROGRESS_LINE_PATTERN = /^progress:\s*(.*)$/i;
@@ -38,6 +40,7 @@ export interface ThreadRow {
   progress: string;
   conversationId: string | undefined;
   isOpen: boolean;
+  isStale: boolean;
 }
 
 export interface FeedRow {
@@ -58,6 +61,7 @@ export interface ConnectViewState {
   threads: ThreadRow[];
   feed: FeedRow[];
   activeConversationCount: number;
+  unreadableSendNote: string | undefined;
   isEmpty: boolean;
   showsInstallHook: boolean;
 }
@@ -99,9 +103,17 @@ export function connectViewState(input: ConnectViewInput): ConnectViewState {
     threads: model.threads.map((thread) => threadRow(thread, model.conversations, nowMs)),
     feed: model.feed.slice(0, MAX_FEED_ROWS).map(feedRow),
     activeConversationCount: activeConversations.length,
+    unreadableSendNote: unreadableSendNote(model.unreadableSendCount),
     isEmpty,
     showsInstallHook: isEmpty && !input.isHookInstalled,
   };
+}
+
+export function unreadableSendNote(unreadableSendCount: number): string | undefined {
+  if (unreadableSendCount === 0) {
+    return undefined;
+  }
+  return `${unreadableSendCount} ${unreadableSendCount === 1 ? "message" : "messages"} too large to show`;
 }
 
 function switchboardEdge(conversation: CommsConversation, shownKeys: Set<string>): SwitchboardEdge[] {
@@ -184,6 +196,7 @@ function threadRow(thread: CommsThread, conversations: readonly CommsConversatio
     progress: lastMessage?.progress || thread.summary || "",
     conversationId: thread.conversationId,
     isOpen: thread.isOpen,
+    isStale: thread.isStale,
   };
 }
 
@@ -245,12 +258,24 @@ function firstBodyLine(text: string): string {
   return body.split("\n").find((line) => line.trim() !== "")?.trim() ?? progress ?? "";
 }
 
-export function stopCheck(liveSession: LiveSession | undefined, hasTerminalHere: boolean, requesterName: string): StopCheck {
+export function stopSlashCommand(threadId: string): string {
+  return `${STOP_SLASH_COMMAND} ${threadId}`;
+}
+
+export function stopCheck(
+  liveSession: LiveSession | undefined,
+  hasTerminalHere: boolean,
+  requesterName: string,
+  threadId: string,
+): StopCheck {
+  if (!TYPABLE_THREAD_ID_PATTERN.test(threadId)) {
+    return { canStop: false, reason: "Its thread id has characters that can't be typed safely. Stop it from the requester's own terminal." };
+  }
   if (liveSession === undefined) {
     return { canStop: false, reason: `${requesterName} isn't running, so nothing can type the stop.` };
   }
   if (!hasTerminalHere) {
-    return { canStop: false, reason: `${requesterName} has no terminal in this window. Run ${STOP_SLASH_COMMAND} in its own terminal.` };
+    return { canStop: false, reason: `${requesterName} has no terminal in this window. Run ${stopSlashCommand(threadId)} in its own terminal.` };
   }
   if (liveSession.status === "background" || isWorking(liveSession)) {
     return { canStop: false, reason: `${requesterName} is busy. Typed input is lost while it works; try again when it is idle.` };

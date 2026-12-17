@@ -6,6 +6,9 @@ export const ACTIVE_WINDOW_MS = 10 * 60_000;
 // The same timeout as /djt-connect's own stop rule for a quiet peer.
 export const SILENCE_ALERT_MS = 30 * 60_000;
 export const CLOSED_THREAD_RETENTION_MS = 24 * 60 * 60_000;
+// An open thread quiet this long was likely abandoned: it stops counting as active and raises no more alerts.
+export const STALE_THREAD_MS = 24 * 60 * 60_000;
+export const STALE_THREAD_RETENTION_MS = 7 * 24 * 60 * 60_000;
 export const SEND_RETENTION_MS = 24 * 60 * 60_000;
 // A /djt-connect message is both a SendMessage call and a log line; the log keeps only the second, so they pair within this window.
 export const SAME_MESSAGE_WINDOW_MS = 2 * 60_000;
@@ -54,6 +57,7 @@ export interface CommsConversation {
 
 export interface CommsThread extends InboxThread {
   isOpen: boolean;
+  isStale: boolean;
   conversationId: string | undefined;
 }
 
@@ -71,6 +75,7 @@ export interface CommsModel {
   feed: CommsFeedItem[];
   alerts: CommsAlert[];
   linksBySessionId: Map<string, string[]>;
+  unreadableSendCount: number;
 }
 
 export interface CommsModelInput {
@@ -78,6 +83,8 @@ export interface CommsModelInput {
   sends: CommsSendEvent[];
   liveSessions: Iterable<LiveSession>;
   nowMs: number;
+  rememberedSessionNames?: ReadonlyMap<string, string>;
+  unreadableSendTimesMs?: readonly number[];
 }
 
 interface SendEntry {
@@ -92,10 +99,11 @@ export const EMPTY_COMMS_MODEL: CommsModel = {
   feed: [],
   alerts: [],
   linksBySessionId: new Map(),
+  unreadableSendCount: 0,
 };
 
 export function buildCommsModel(input: CommsModelInput): CommsModel {
-  const resolver = new ParticipantResolver(input.liveSessions);
+  const resolver = new ParticipantResolver(input.liveSessions, input.rememberedSessionNames ?? new Map());
   const threads = visibleThreads(input.threads, input.nowMs, resolver);
   const sendEntries = input.sends
     .filter((send) => input.nowMs - send.atMs <= SEND_RETENTION_MS)
@@ -108,6 +116,7 @@ export function buildCommsModel(input: CommsModelInput): CommsModel {
     feed: allFeedItems.slice(0, MAX_FEED_ITEMS),
     alerts: [...threadAlerts(threads, input.nowMs), ...modeMismatchAlerts(conversations)],
     linksBySessionId: linksBySessionId(conversations),
+    unreadableSendCount: (input.unreadableSendTimesMs ?? []).filter((atMs) => input.nowMs - atMs <= SEND_RETENTION_MS).length,
   };
 }
 
@@ -118,30 +127,43 @@ export function sessionNameSlug(name: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-class ParticipantResolver {
-  private readonly byId = new Map<string, LiveSession>();
-  private readonly byExactName = new Map<string, LiveSession>();
-  private readonly bySlug = new Map<string, LiveSession>();
+interface NamedSession {
+  sessionId: string;
+  name: string | undefined;
+}
 
-  constructor(liveSessions: Iterable<LiveSession>) {
+// A session that has ended keeps the name it last had live, so its sends and its log lines still land on one key.
+class ParticipantResolver {
+  private readonly byId = new Map<string, NamedSession>();
+  private readonly byExactName = new Map<string, NamedSession>();
+  private readonly bySlug = new Map<string, NamedSession>();
+
+  constructor(liveSessions: Iterable<LiveSession>, rememberedSessionNames: ReadonlyMap<string, string>) {
+    for (const [sessionId, name] of rememberedSessionNames) {
+      this.add({ sessionId, name });
+    }
     for (const liveSession of liveSessions) {
-      this.byId.set(liveSession.sessionId, liveSession);
-      if (liveSession.name !== undefined && liveSession.name !== "") {
-        this.byExactName.set(liveSession.name, liveSession);
-        this.bySlug.set(sessionNameSlug(liveSession.name), liveSession);
-      }
+      this.add(liveSession);
+    }
+  }
+
+  private add(session: NamedSession): void {
+    this.byId.set(session.sessionId, session);
+    if (session.name !== undefined && session.name !== "") {
+      this.byExactName.set(session.name, session);
+      this.bySlug.set(sessionNameSlug(session.name), session);
     }
   }
 
   forSession(sessionId: string): CommsParticipant {
-    const liveName = this.byId.get(sessionId)?.name;
-    return { key: sessionId, sessionId, name: liveName || sessionId.slice(0, SHORT_SESSION_ID_LENGTH) };
+    const knownName = this.byId.get(sessionId)?.name;
+    return { key: sessionId, sessionId, name: knownName || sessionId.slice(0, SHORT_SESSION_ID_LENGTH) };
   }
 
   forName(name: string): CommsParticipant {
-    const liveSession = this.byId.get(name) ?? this.byExactName.get(name) ?? this.bySlug.get(sessionNameSlug(name));
-    if (liveSession !== undefined) {
-      return { key: liveSession.sessionId, sessionId: liveSession.sessionId, name: liveSession.name || name };
+    const knownSession = this.byId.get(name) ?? this.byExactName.get(name) ?? this.bySlug.get(sessionNameSlug(name));
+    if (knownSession !== undefined) {
+      return { key: knownSession.sessionId, sessionId: knownSession.sessionId, name: knownSession.name || name };
     }
     const nameSlug = sessionNameSlug(name);
     return { key: `${UNRESOLVED_NAME_KEY_PREFIX}${nameSlug === "" ? name : nameSlug}`, sessionId: undefined, name };
@@ -160,12 +182,25 @@ function visibleThreads(threads: InboxThread[], nowMs: number, resolver: Partici
         firstMessage === undefined
           ? undefined
           : conversationIdOf(resolver.forName(firstMessage.from), resolver.forName(firstMessage.to));
-      return { ...thread, isOpen: isOpenThreadState(thread.state), conversationId };
+      const isOpen = isOpenThreadState(thread.state);
+      const isStale = isOpen && nowMs - thread.lastActivityMs >= STALE_THREAD_MS;
+      return { ...thread, isOpen, isStale, conversationId };
     })
-    .filter((thread) => thread.isOpen || nowMs - thread.lastActivityMs <= CLOSED_THREAD_RETENTION_MS);
+    .filter((thread) => nowMs - thread.lastActivityMs <= threadRetentionMs(thread));
   return shownThreads.sort(
-    (first, second) => Number(second.isOpen) - Number(first.isOpen) || second.lastActivityMs - first.lastActivityMs,
+    (first, second) => threadSortRank(first) - threadSortRank(second) || second.lastActivityMs - first.lastActivityMs,
   );
+}
+
+function threadRetentionMs(thread: CommsThread): number {
+  return thread.isOpen ? STALE_THREAD_RETENTION_MS : CLOSED_THREAD_RETENTION_MS;
+}
+
+function threadSortRank(thread: CommsThread): number {
+  if (thread.isStale) {
+    return 2;
+  }
+  return thread.isOpen ? 0 : 1;
 }
 
 // Newest first. Each log line takes the closest unclaimed send in the same direction, so one message shows once.
@@ -261,7 +296,7 @@ function buildConversations(
       .filter((thread) => thread.conversationId === conversationId)
       .sort((first, second) => second.lastActivityMs - first.lastActivityMs)[0];
     const lastAtMs = Math.max(newestItem.atMs, latestThread?.lastActivityMs ?? 0);
-    const isThreadOpen = latestThread?.isOpen ?? false;
+    const isThreadLive = latestThread !== undefined && latestThread.isOpen && !latestThread.isStale;
     conversations.push({
       id: conversationId,
       participants: [newestItem.from, newestItem.to],
@@ -270,7 +305,7 @@ function buildConversations(
       lastText: newestItem.text,
       state: latestThread?.state ?? "MESSAGE",
       threadId: latestThread?.id,
-      active: isThreadOpen || nowMs - lastAtMs <= ACTIVE_WINDOW_MS,
+      active: isThreadLive || nowMs - lastAtMs <= ACTIVE_WINDOW_MS,
       modeMismatch: hasModeMismatch(conversationId, sendEntries),
     });
   }
@@ -299,7 +334,7 @@ function hasModeMismatch(conversationId: string, sendEntries: SendEntry[]): bool
 
 function threadAlerts(threads: CommsThread[], nowMs: number): CommsAlert[] {
   const alerts: CommsAlert[] = [];
-  for (const thread of threads) {
+  for (const thread of threads.filter((shownThread) => !shownThread.isStale)) {
     const lastMessageNumber = thread.messages.at(-1)?.n ?? 0;
     const quietMs = nowMs - thread.lastActivityMs;
     const threadFields = { conversationId: thread.conversationId, threadId: thread.id };

@@ -7,6 +7,8 @@ import {
   CommsModelInput,
   SAME_MESSAGE_WINDOW_MS,
   SILENCE_ALERT_MS,
+  STALE_THREAD_MS,
+  STALE_THREAD_RETENTION_MS,
 } from "../../src/commsModel";
 import { InboxThread, ThreadMessage, ThreadState } from "../../src/inboxThreads";
 import { LiveSession } from "../../src/liveParse";
@@ -108,6 +110,43 @@ describe("conversations", () => {
   });
 });
 
+describe("remembered session names", () => {
+  it("resolves a sender that is no longer live to its remembered name, so its sends pair with its log lines", () => {
+    const loggedMs = NOW_MS - 5 * MINUTE_MS;
+    const { feed, conversations } = buildCommsModel({
+      threads: [thread("t1", "WORKING", loggedMs, [message(1, "Agent Comms", "connect-peer", "WORKING", loggedMs)])],
+      sends: [send("sid-comms", "Connect Peer", loggedMs + 30_000)],
+      liveSessions: [CONNECT_PEER],
+      rememberedSessionNames: new Map([["sid-comms", "Agent Comms"]]),
+      nowMs: NOW_MS,
+    });
+    expect(feed.map((item) => [item.source, item.from.key, item.from.name])).toEqual([["both", "sid-comms", "Agent Comms"]]);
+    expect(conversations.map((conversation) => conversation.id)).toEqual(["sid-comms|sid-peer"]);
+  });
+
+  it("splits a dead sender's sends from its log lines without a remembered name", () => {
+    const loggedMs = NOW_MS - 5 * MINUTE_MS;
+    const { conversations } = buildCommsModel({
+      threads: [thread("t1", "WORKING", loggedMs, [message(1, "Agent Comms", "connect-peer", "WORKING", loggedMs)])],
+      sends: [send("sid-comms", "Connect Peer", loggedMs + 30_000)],
+      liveSessions: [CONNECT_PEER],
+      nowMs: NOW_MS,
+    });
+    expect(conversations).toHaveLength(2);
+  });
+
+  it("prefers a live session over a remembered one with the same name", () => {
+    const { conversations } = buildCommsModel({
+      threads: [],
+      sends: [send("sid-peer", "Agent Comms", NOW_MS)],
+      liveSessions: [AGENT_COMMS, CONNECT_PEER],
+      rememberedSessionNames: new Map([["sid-old", "Agent Comms"]]),
+      nowMs: NOW_MS,
+    });
+    expect(conversations[0].id).toBe("sid-comms|sid-peer");
+  });
+});
+
 describe("feed", () => {
   it("merges a log line with its send, newest first, and keeps unmatched ones apart", () => {
     const loggedMs = NOW_MS - 5 * MINUTE_MS;
@@ -136,18 +175,34 @@ describe("feed", () => {
 });
 
 describe("threads and alerts", () => {
-  it("lists open threads first and ages out closed ones", () => {
+  it("lists live open threads first, then closed, then stale, and ages out closed and long-stale ones", () => {
     const { threads } = model({
       threads: [
         thread("closed-recent", "DONE", NOW_MS - MINUTE_MS, []),
         thread("closed-old", "DECLINED", NOW_MS - CLOSED_THREAD_RETENTION_MS - 1, []),
-        thread("open-old", "WORKING", NOW_MS - CLOSED_THREAD_RETENTION_MS - 1, []),
+        thread("open-stale", "WORKING", NOW_MS - STALE_THREAD_MS - 1, []),
+        thread("open-gone", "BLOCKED", NOW_MS - STALE_THREAD_RETENTION_MS - 1, []),
+        thread("open-live", "WORKING", NOW_MS - 2 * MINUTE_MS, []),
       ],
     });
-    expect(threads.map((shownThread) => [shownThread.id, shownThread.isOpen])).toEqual([
-      ["open-old", true],
-      ["closed-recent", false],
+    expect(threads.map((shownThread) => [shownThread.id, shownThread.isOpen, shownThread.isStale])).toEqual([
+      ["open-live", true, false],
+      ["closed-recent", false, false],
+      ["open-stale", true, true],
     ]);
+  });
+
+  it("keeps a stale open thread's pair inactive and raises no alerts for it", () => {
+    const staleMs = NOW_MS - STALE_THREAD_MS - MINUTE_MS;
+    const { conversations, alerts, linksBySessionId } = model({
+      threads: [
+        thread("t-stale", "BLOCKED", staleMs, [message(1, "Agent Comms", "connect-peer", "BLOCKED", staleMs)]),
+        thread("t-stale-quiet", "WORKING", staleMs, []),
+      ],
+    });
+    expect(conversations[0]).toMatchObject({ threadId: "t-stale", state: "BLOCKED", active: false });
+    expect(alerts).toEqual([]);
+    expect(linksBySessionId.size).toBe(0);
   });
 
   it("raises BLOCKED, recent DONE, and SILENT with stable keys", () => {
@@ -172,6 +227,11 @@ describe("threads and alerts", () => {
       `silent:t-quiet:${quietSinceMs}`,
       "done:t-done",
     ]);
+  });
+
+  it("counts unreadable sends within retention", () => {
+    expect(model({ unreadableSendTimesMs: [NOW_MS - MINUTE_MS, NOW_MS - CLOSED_THREAD_RETENTION_MS - 1] }).unreadableSendCount).toBe(1);
+    expect(model({}).unreadableSendCount).toBe(0);
   });
 
   it("drops sends older than a day", () => {

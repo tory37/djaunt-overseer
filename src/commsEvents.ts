@@ -1,5 +1,7 @@
 export const MAX_EVENT_TEXT_CHARS = 4000;
 const SEND_MESSAGE_TOOL_NAME = "SendMessage";
+// The hook writes each line as {"ts":<ms>,"payload":...}, so even a cut-off line keeps its time.
+const LINE_TIMESTAMP_PATTERN = /^\{"ts":(\d+),/;
 
 export interface CommsSendEvent {
   atMs: number;
@@ -60,6 +62,32 @@ export function parseCommsEventLine(line: string): CommsSendEvent | undefined {
     msgId: optionalString(toolResponse.msg_id),
     delivered: toolResponse.success === true,
   };
+}
+
+// A non-blank line that is not JSON: the hook cut a message too large to record whole.
+export function isUnreadableEventLine(line: string): boolean {
+  if (line.trim() === "") {
+    return false;
+  }
+  try {
+    JSON.parse(line);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export function eventLineAtMs(line: string): number | undefined {
+  const timestampMatch = LINE_TIMESTAMP_PATTERN.exec(line);
+  return timestampMatch === null ? undefined : Number(timestampMatch[1]);
+}
+
+// Keeps the lines written within the retention window, cut-off ones included, so the count of unreadable sends survives a trim.
+export function eventLinesWithinRetention(eventsText: string, nowMs: number, retentionMs: number): string[] {
+  return eventsText.split("\n").filter((line) => {
+    const atMs = eventLineAtMs(line);
+    return atMs !== undefined && nowMs - atMs <= retentionMs;
+  });
 }
 
 // A protocol message arrives as an object; it shows as its JSON.

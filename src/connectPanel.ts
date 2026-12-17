@@ -11,6 +11,8 @@ import { LiveSessionMonitor } from "./liveSessions";
 export const CONNECT_PANEL_VIEW_ID = "overseer.connect";
 // Thread ages are relative, so the view reposts now and then while it is visible.
 const AGE_REFRESH_MS = 30_000;
+// The hook rarely changes outside the install and remove commands, so settings.json is read again only this often.
+const HOOK_STATE_REFRESH_MS = 5 * 60_000;
 
 type PanelMessage =
   | { type: "ready" }
@@ -24,6 +26,9 @@ export class ConnectPanelProvider implements vscode.WebviewViewProvider, vscode.
   private viewDisposables: vscode.Disposable[] = [];
   private readonly disposables: vscode.Disposable[] = [];
   private ageTimer: ReturnType<typeof setInterval> | undefined;
+  private hookStateTimer: ReturnType<typeof setInterval> | undefined;
+  private isHookInstalled: boolean;
+  private lastPostedStateSignature: string | undefined;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -31,6 +36,7 @@ export class ConnectPanelProvider implements vscode.WebviewViewProvider, vscode.
     private readonly commsMonitor: CommsMonitor,
     private readonly liveMonitor: LiveSessionMonitor,
   ) {
+    this.isHookInstalled = this.readIsHookInstalled();
     this.disposables.push(
       commsMonitor.onDidChange(() => this.postState()),
       liveMonitor.onDidChange(() => this.postState()),
@@ -40,6 +46,7 @@ export class ConnectPanelProvider implements vscode.WebviewViewProvider, vscode.
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.disposeView();
     this.view = webviewView;
+    this.lastPostedStateSignature = undefined;
     const mediaRoot = vscode.Uri.joinPath(this.extensionUri, "media");
     webviewView.webview.options = { enableScripts: true, localResourceRoots: [mediaRoot] };
     const codiconStylesheet = webviewView.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, "codicons", "codicon.css"));
@@ -57,17 +64,29 @@ export class ConnectPanelProvider implements vscode.WebviewViewProvider, vscode.
     this.disposables.forEach((disposable) => disposable.dispose());
   }
 
-  private syncVisibility(): void {
-    if (this.view?.visible !== true) {
-      clearInterval(this.ageTimer);
-      this.ageTimer = undefined;
-      return;
-    }
-    this.ageTimer ??= setInterval(() => this.postState(), AGE_REFRESH_MS);
+  refreshHookInstalled(): void {
+    this.isHookInstalled = this.readIsHookInstalled();
     this.postState();
   }
 
-  private isHookInstalled(): boolean {
+  private syncVisibility(): void {
+    if (this.view?.visible !== true) {
+      this.stopTimers();
+      return;
+    }
+    this.ageTimer ??= setInterval(() => this.postState(), AGE_REFRESH_MS);
+    this.hookStateTimer ??= setInterval(() => this.refreshHookInstalled(), HOOK_STATE_REFRESH_MS);
+    this.postState();
+  }
+
+  private stopTimers(): void {
+    clearInterval(this.ageTimer);
+    this.ageTimer = undefined;
+    clearInterval(this.hookStateTimer);
+    this.hookStateTimer = undefined;
+  }
+
+  private readIsHookInstalled(): boolean {
     const settings = readSettings(commsHookPaths(this.claudeHome).settingsFile);
     return settings !== undefined && hasCommsHook(settings);
   }
@@ -79,9 +98,14 @@ export class ConnectPanelProvider implements vscode.WebviewViewProvider, vscode.
     const state = connectViewState({
       model: this.commsMonitor.model,
       liveSessions: this.liveMonitor.all(),
-      isHookInstalled: this.isHookInstalled(),
+      isHookInstalled: this.isHookInstalled,
       nowMs: Date.now(),
     });
+    const stateSignature = JSON.stringify(state);
+    if (stateSignature === this.lastPostedStateSignature) {
+      return;
+    }
+    this.lastPostedStateSignature = stateSignature;
     this.view.description = state.activeConversationCount > 0 ? `${state.activeConversationCount} live` : undefined;
     void this.view.webview.postMessage({ type: "state", state });
   }
@@ -89,6 +113,7 @@ export class ConnectPanelProvider implements vscode.WebviewViewProvider, vscode.
   private async receive(message: PanelMessage): Promise<void> {
     switch (message.type) {
       case "ready":
+        this.lastPostedStateSignature = undefined;
         this.postState();
         return;
       case "openConversation":
@@ -111,14 +136,12 @@ export class ConnectPanelProvider implements vscode.WebviewViewProvider, vscode.
         return;
       case "installHook":
         await vscode.commands.executeCommand("overseer.installCommsHook");
-        this.postState();
         return;
     }
   }
 
   private disposeView(): void {
-    clearInterval(this.ageTimer);
-    this.ageTimer = undefined;
+    this.stopTimers();
     this.viewDisposables.forEach((disposable) => disposable.dispose());
     this.viewDisposables = [];
     this.view = undefined;
@@ -180,6 +203,9 @@ ${CONNECT_SHARED_CSS}
   .feed .what b { font: 500 11px var(--mono); }
   .feed .what .chip { display: inline-block; vertical-align: middle; }
   .feed .row.fresh { animation: flash 1.6s ease-out; }
+  .feed .row.note { font-size: 11.5px; font-style: italic; color: var(--muted); }
+  .row.stale { opacity: .55; }
+  .chip.stale { border-style: dashed; }
   .empty { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3) var(--s4) var(--s4); border-top: 1px solid var(--hairline); }
   .empty .headline { display: flex; align-items: center; gap: var(--s2); font: 500 12px var(--mono); }
   .empty .headline .codicon { color: var(--muted); }
@@ -207,58 +233,109 @@ ${CONNECT_SHARED_SCRIPT}
   let hasSeenFeed = savedState !== undefined && Array.isArray(savedState.seenFeedKeys);
   let viewState = undefined;
   let nodePositions = {};
+  let nodeElements = {};
   let edgePaths = {};
+  let boardCenter = { x: 0, y: 0 };
+  let boardLayoutKey = "";
+
+  // Positions depend only on the node order and the board size; when both hold, the board updates in place so packets keep flying.
+  function syncBoard() {
+    const nodes = viewState ? viewState.nodes : [];
+    if (layoutKeyOf(nodes) !== boardLayoutKey) {
+      layoutBoard();
+      return;
+    }
+    nodes.forEach(updateNode);
+    const edgeIds = new Set(viewState.edges.map((edge) => edge.conversationId));
+    Object.keys(edgePaths).filter((conversationId) => !edgeIds.has(conversationId)).forEach(removeEdge);
+    viewState.edges.forEach((edge) => {
+      const existing = edgePaths[edge.conversationId];
+      if (existing === undefined || existing.signature !== JSON.stringify(edge)) {
+        removeEdge(edge.conversationId);
+        drawEdge(edge);
+      }
+    });
+  }
+
+  function layoutKeyOf(nodes) {
+    return JSON.stringify([nodes.map((node) => node.key), board.clientWidth, board.clientHeight]);
+  }
 
   function layoutBoard() {
     board.querySelectorAll(".node, .warn").forEach((node) => node.remove());
     wires.replaceChildren();
     nodePositions = {};
+    nodeElements = {};
     edgePaths = {};
     const nodes = viewState ? viewState.nodes : [];
+    boardLayoutKey = layoutKeyOf(nodes);
     board.hidden = nodes.length === 0;
     if (nodes.length === 0) {
       return;
     }
     const width = board.clientWidth;
     const height = board.clientHeight;
-    const centerX = width / 2;
-    const centerY = height / 2 + 4;
+    boardCenter = { x: width / 2, y: height / 2 + 4 };
     const radiusX = Math.max(0, width / 2 - 48);
     const radiusY = Math.max(0, height / 2 - 30);
     nodes.forEach((node, index) => {
       const angle = -Math.PI / 2 + (index * 2 * Math.PI) / nodes.length;
-      nodePositions[node.key] = { x: centerX + radiusX * Math.cos(angle), y: centerY + radiusY * Math.sin(angle) };
+      nodePositions[node.key] = { x: boardCenter.x + radiusX * Math.cos(angle), y: boardCenter.y + radiusY * Math.sin(angle) };
     });
-    viewState.edges.forEach((edge) => {
-      const from = nodePositions[edge.fromKey];
-      const to = nodePositions[edge.toKey];
-      const midX = (from.x + to.x) / 2;
-      const midY = (from.y + to.y) / 2;
-      const controlX = midX + (centerX - midX) * EDGE_BEND;
-      const controlY = midY + (centerY - midY) * EDGE_BEND;
-      const path = document.createElementNS(SVG_NAMESPACE, "path");
-      path.setAttribute("d", "M" + from.x + "," + from.y + " Q" + controlX + "," + controlY + " " + to.x + "," + to.y);
-      path.setAttribute("class", "edge " + toneClass(edge.tone));
-      wires.append(path);
-      edgePaths[edge.conversationId] = { path, fromKey: edge.fromKey, tone: edge.tone };
-      if (edge.isModeMismatch) {
-        const tag = element("span", "warn", "mode");
-        tag.title = MODE_TAG_TITLE;
-        tag.style.left = 0.25 * from.x + 0.5 * controlX + 0.25 * to.x + "px";
-        tag.style.top = 0.25 * from.y + 0.5 * controlY + 0.25 * to.y + "px";
-        board.append(tag);
-      }
-    });
+    viewState.edges.forEach(drawEdge);
     nodes.forEach((node) => {
-      const nodeElement = element("div", "node " + (node.isBusy ? "busy" : "idle") + (node.isLinked ? " linked" : ""));
+      const nodeElement = element("div", "node");
       nodeElement.style.left = nodePositions[node.key].x + "px";
       nodeElement.style.top = nodePositions[node.key].y + "px";
-      nodeElement.title = node.name + (node.isBusy ? " · busy" : " · idle");
       const jack = element("span", "jack");
       jack.append(element("i"));
-      nodeElement.append(jack, element("span", "nm", node.name));
+      nodeElement.append(jack, element("span", "nm"));
       board.append(nodeElement);
+      nodeElements[node.key] = nodeElement;
+      updateNode(node);
     });
+  }
+
+  function updateNode(node) {
+    const nodeElement = nodeElements[node.key];
+    nodeElement.className = "node " + (node.isBusy ? "busy" : "idle") + (node.isLinked ? " linked" : "");
+    nodeElement.title = node.name + (node.isBusy ? " · busy" : " · idle");
+    nodeElement.querySelector(".nm").textContent = node.name;
+  }
+
+  // New wires go under any packet in flight.
+  function drawEdge(edge) {
+    const from = nodePositions[edge.fromKey];
+    const to = nodePositions[edge.toKey];
+    const midX = (from.x + to.x) / 2;
+    const midY = (from.y + to.y) / 2;
+    const controlX = midX + (boardCenter.x - midX) * EDGE_BEND;
+    const controlY = midY + (boardCenter.y - midY) * EDGE_BEND;
+    const path = document.createElementNS(SVG_NAMESPACE, "path");
+    path.setAttribute("d", "M" + from.x + "," + from.y + " Q" + controlX + "," + controlY + " " + to.x + "," + to.y);
+    path.setAttribute("class", "edge " + toneClass(edge.tone));
+    wires.insertBefore(path, wires.querySelector("g"));
+    let tag = undefined;
+    if (edge.isModeMismatch) {
+      tag = element("span", "warn", "mode");
+      tag.title = MODE_TAG_TITLE;
+      tag.style.left = 0.25 * from.x + 0.5 * controlX + 0.25 * to.x + "px";
+      tag.style.top = 0.25 * from.y + 0.5 * controlY + 0.25 * to.y + "px";
+      board.append(tag);
+    }
+    edgePaths[edge.conversationId] = { path, tag, fromKey: edge.fromKey, tone: edge.tone, signature: JSON.stringify(edge) };
+  }
+
+  function removeEdge(conversationId) {
+    const edge = edgePaths[conversationId];
+    if (edge === undefined) {
+      return;
+    }
+    edge.path.remove();
+    if (edge.tag) {
+      edge.tag.remove();
+    }
+    delete edgePaths[conversationId];
   }
 
   function firePacket(feedRow) {
@@ -334,7 +411,12 @@ ${CONNECT_SHARED_SCRIPT}
       }
     });
     const top = element("div", "row-top");
-    top.append(element("span", "pair", thread.id), element("span", "spacer"), chip(thread.tone, thread.stateLabel), element("span", "meta", thread.metaText));
+    const stateChip = thread.isStale ? element("span", "chip stale", "stale") : chip(thread.tone, thread.stateLabel);
+    if (thread.isStale) {
+      row.classList.add("stale");
+      stateChip.title = "No activity for a day. Last state: " + thread.stateLabel;
+    }
+    top.append(element("span", "pair", thread.id), element("span", "spacer"), stateChip, element("span", "meta", thread.metaText));
     row.append(top, pairLine(thread.fromName, thread.toName));
     if (thread.progress) {
       row.append(element("div", "progress", thread.progress));
@@ -378,7 +460,7 @@ ${CONNECT_SHARED_SCRIPT}
   function render(freshKeys) {
     const sections = document.getElementById("sections");
     sections.replaceChildren();
-    layoutBoard();
+    syncBoard();
     if (viewState.isEmpty) {
       sections.append(emptyBlock());
       return;
@@ -389,6 +471,11 @@ ${CONNECT_SHARED_SCRIPT}
     sections.append(threadList);
     sections.append(sectionHeader("Feed", viewState.feed.length));
     const feedList = element("div", "feed");
+    if (viewState.unreadableSendNote) {
+      const noteRow = element("div", "row note", viewState.unreadableSendNote);
+      noteRow.title = "These SendMessage calls were too large for the Connect hook to record whole.";
+      feedList.append(noteRow);
+    }
     viewState.feed.forEach((item) => feedList.append(feedRow(item, freshKeys.has(item.key))));
     sections.append(feedList);
   }

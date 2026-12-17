@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { MAX_EVENT_TEXT_CHARS, parseCommsEventLine, parseCommsEvents } from "../../src/commsEvents";
+import {
+  eventLineAtMs,
+  eventLinesWithinRetention,
+  isUnreadableEventLine,
+  MAX_EVENT_TEXT_CHARS,
+  parseCommsEventLine,
+  parseCommsEvents,
+} from "../../src/commsEvents";
 
 const AT_MS = 1_797_529_020_000;
 
@@ -61,5 +68,23 @@ describe("parseCommsEvents", () => {
     const fullLine = eventLine();
     const eventsText = ["", "not json", fullLine.slice(0, 80), fullLine, "  "].join("\n");
     expect(parseCommsEvents(eventsText)).toHaveLength(1);
+  });
+});
+
+describe("unreadable and retained lines", () => {
+  it("flags a cut-off line but not a blank one or a whole one from another tool", () => {
+    const cutLine = eventLine().slice(0, 60);
+    expect(isUnreadableEventLine(cutLine)).toBe(true);
+    expect(eventLineAtMs(cutLine)).toBe(AT_MS);
+    expect(isUnreadableEventLine("  ")).toBe(false);
+    expect(isUnreadableEventLine(eventLine({ tool_name: "Bash" }))).toBe(false);
+  });
+
+  it("keeps lines within retention, cut-off ones included, and drops old and untimed ones", () => {
+    const dayMs = 24 * 60 * 60_000;
+    const oldLine = JSON.stringify({ ts: AT_MS - dayMs - 1, payload: {} });
+    const cutLine = eventLine().slice(0, 60);
+    const text = [oldLine, eventLine(), cutLine, "not json", ""].join("\n");
+    expect(eventLinesWithinRetention(text, AT_MS, dayMs)).toEqual([eventLine(), cutLine]);
   });
 });

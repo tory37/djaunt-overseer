@@ -84,7 +84,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   const analyzerTrigger = new AnalyzerTrigger({ liveMonitor, analyzer: sessionAnalyzer, findSessionMeta: findIndexedSession, log });
   const compactMonitor = new CompactMonitor(claudeHome, log);
-  const commsMonitor = new CommsMonitor(claudeHome, defaultInboxDir(), liveMonitor, log);
+  const commsMonitor = new CommsMonitor(claudeHome, defaultInboxDir(), liveMonitor, context.globalState, log);
   const connectPanelProvider = new ConnectPanelProvider(context.extensionUri, claudeHome, commsMonitor, liveMonitor);
   const backgroundWork = new BackgroundWorkMonitor({ claudeHome, liveMonitor, findSessionMeta: findIndexedSession, log });
   // The Office bridge comes later (it needs the session focus); the portraits only reach it when they draw.
@@ -403,7 +403,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     ...registerCompactHookCommands(context, claudeHome, log),
     commsMonitor,
-    ...registerCommsHookCommands(context, claudeHome, log),
+    ...registerCommsHookCommands(context, claudeHome, log, () => connectPanelProvider.refreshHookInstalled()),
     connectPanelProvider,
     vscode.window.registerWebviewViewProvider(CONNECT_PANEL_VIEW_ID, connectPanelProvider),
     new ConversationPanels(context.extensionUri, commsMonitor, liveMonitor),

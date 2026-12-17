@@ -3,6 +3,7 @@ import { CommsAlert, CommsModel } from "./commsModel";
 export const OPEN_CONVERSATION_ACTION = "Open Conversation";
 export const STOP_ACTION = "Stop";
 const STATUS_BAR_ICON = "$(link)";
+const MARKDOWN_LINK_SYNTAX_PATTERN = /[\\[\]()]/g;
 
 export interface ConnectStatusBar {
   isVisible: boolean;
@@ -41,20 +42,26 @@ export function linkTooltip(peerNames: readonly string[]): string | undefined {
   return peerNames.length === 0 ? undefined : `talking to ${peerNames.join(", ")}`;
 }
 
+// Notifications render [text](target) as a link, and thread ids and session names come from agents.
+export function escapeNotificationText(text: string): string {
+  return text.replace(MARKDOWN_LINK_SYNTAX_PATTERN, (character) => `\\${character}`);
+}
+
 export function alertNotification(alert: CommsAlert): AlertNotification {
+  const alertText = escapeNotificationText(alert.text);
   const openActions = alert.conversationId === undefined ? [] : [OPEN_CONVERSATION_ACTION];
   const stopActions = alert.threadId === undefined ? [] : [STOP_ACTION];
   switch (alert.kind) {
     case "BLOCKED":
-      return { severity: "warning", message: `Overseer: ${alert.text}. A person must act.`, actions: [...openActions, ...stopActions] };
+      return { severity: "warning", message: `Overseer: ${alertText}. A person must act.`, actions: [...openActions, ...stopActions] };
     case "SILENT":
-      return { severity: "info", message: `Overseer: ${alert.text}.`, actions: [...openActions, ...stopActions] };
+      return { severity: "info", message: `Overseer: ${alertText}.`, actions: [...openActions, ...stopActions] };
     case "DONE":
-      return { severity: "info", message: `Overseer: ${alert.text}.`, actions: openActions };
+      return { severity: "info", message: `Overseer: ${alertText}.`, actions: openActions };
     case "MODE_MISMATCH":
       return {
         severity: "warning",
-        message: `Overseer: ${alert.text} for approval in the receiving session. Check that session's terminal.`,
+        message: `Overseer: ${alertText} for approval in the receiving session. Check that session's terminal.`,
         actions: openActions,
       };
   }
