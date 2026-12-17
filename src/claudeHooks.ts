@@ -17,7 +17,9 @@ export function eventMatchers(settings: ClaudeSettings, eventName: string): Hook
 export function isOverseerMatcher(matcher: HookMatcher, scriptName: string): boolean {
   const hookEntries = Array.isArray(matcher?.hooks) ? (matcher.hooks as HookEntry[]) : [];
   return hookEntries.some(
-    (hookEntry) => typeof hookEntry?.command === "string" && hookEntry.command.includes(`${OVERSEER_DIR_NAME}/${scriptName}`),
+    (hookEntry) =>
+      typeof hookEntry?.command === "string" &&
+      hookEntry.command.replace(/\\/g, "/").includes(`${OVERSEER_DIR_NAME}/${scriptName}`),
   );
 }
 
