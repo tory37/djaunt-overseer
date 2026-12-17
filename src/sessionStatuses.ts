@@ -41,8 +41,14 @@ export function statusColorId(color: StatusColor): string {
   return `overseer.status${color[0].toUpperCase()}${color.slice(1)}`;
 }
 
-// A marked status wins. Otherwise a terminal open in this window tints the label like the running icon.
-export function sessionLabelColorId(markedColor: StatusColor | undefined, hasOpenTerminal: boolean): string | undefined {
+export const INACTIVE_LABEL_COLOR_ID = "overseer.sessionInactive";
+
+// A row that isn't live is grayed out over everything. Then a marked status wins, then a terminal open in this window
+// tints the label like the running icon.
+export function sessionLabelColorId(markedColor: StatusColor | undefined, hasOpenTerminal: boolean, isLive: boolean): string | undefined {
+  if (!isLive) {
+    return INACTIVE_LABEL_COLOR_ID;
+  }
   if (markedColor !== undefined) {
     return statusColorId(markedColor);
   }

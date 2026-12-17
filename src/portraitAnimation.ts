@@ -1,5 +1,6 @@
 // Pure: animations added to the Office's portrait SVG. A spinner in the top-left corner while background work runs,
-// opposite the state dot in the bottom-right, and the whole guy pulsing with that dot while he works. An SVG whose
+// opposite the state dot in the bottom-right, the whole guy pulsing with that dot while he works, and the whole portrait
+// in gray while he's suspended. An SVG whose
 // shape isn't the expected one comes back unchanged.
 
 const SVG_OPEN_TAG = /<svg\b[^>]*>/;
@@ -7,6 +8,7 @@ const VIEW_BOX = /\bviewBox="([^"]*)"/;
 const SVG_CLOSE_TAG = "</svg>";
 const OPACITY_ANIMATION = /<animate\b[^>]*\battributeName="opacity"[^>]*\/>/;
 const GROUP_OPEN_TAG = /<g\b[^>]*>/;
+const GRAYSCALE_FILTER_ID = "overseer-grayscale";
 
 // The portrait is 16 units across; these are in those units and scale with the viewBox.
 const PORTRAIT_UNITS = 16;
@@ -62,6 +64,19 @@ export function withBodyPulse(svg: string): string {
   }
   const insertAt = bodyStart + bodyOpen.index + bodyOpen[0].length;
   return svg.slice(0, insertAt) + pulse + svg.slice(insertAt);
+}
+
+// Wraps everything, the state dot included, in a filter that drops all color.
+export function withGrayscale(svg: string): string {
+  const svgOpen = SVG_OPEN_TAG.exec(svg);
+  const closeIndex = svg.lastIndexOf(SVG_CLOSE_TAG);
+  if (svgOpen === null || svgOpen[0].endsWith("/>") || closeIndex < 0) {
+    return svg;
+  }
+  const bodyStart = svgOpen.index + svgOpen[0].length;
+  const grayGroupOpen = `<defs><filter id="${GRAYSCALE_FILTER_ID}"><feColorMatrix type="saturate" values="0"/></filter></defs>` +
+    `<g filter="url(#${GRAYSCALE_FILTER_ID})">`;
+  return svg.slice(0, bodyStart) + grayGroupOpen + svg.slice(bodyStart, closeIndex) + "</g>" + svg.slice(closeIndex);
 }
 
 function parseViewBox(svg: string): ViewBox | undefined {

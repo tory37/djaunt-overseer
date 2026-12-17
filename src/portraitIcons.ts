@@ -3,7 +3,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { activeThemeName } from "./activeThemeName";
 import type { OfficeLook, OfficeSimulationApi } from "./officeSimulationApi";
-import { withBodyPulse, withSpinner } from "./portraitAnimation";
+import { withBodyPulse, withGrayscale, withSpinner } from "./portraitAnimation";
 import { badgeColor, badgeStyle } from "./portraitBadge";
 import { SessionIconState } from "./sessionIcons";
 
@@ -72,7 +72,8 @@ export class PortraitIcons implements vscode.Disposable {
     }
     const { pulse, dimmed } = badgeStyle(state);
     const portrait = office.portraitSvg(custom ?? office.lookFromSeed(seed), { color: this.badgeColor(state), pulse }, dimmed);
-    const pulsingPortrait = state === "working" ? withBodyPulse(portrait) : portrait;
+    const shadedPortrait = dimmed ? withGrayscale(portrait) : portrait;
+    const pulsingPortrait = state === "working" ? withBodyPulse(shadedPortrait) : shadedPortrait;
     const svg = hasSpinner ? withSpinner(pulsingPortrait, this.badgeColor("working")) : pulsingPortrait;
     const icon = vscode.Uri.parse(`data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`);
     this.icons.set(key, icon);

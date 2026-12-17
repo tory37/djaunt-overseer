@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withBodyPulse, withSpinner } from "../../src/portraitAnimation";
+import { withBodyPulse, withGrayscale, withSpinner } from "../../src/portraitAnimation";
 
 const PULSE = `<animate attributeName="opacity" values="1;0.35;1" dur="1.2s" repeatCount="indefinite"/>`;
 const BODY = `<g><rect x="5" y="3" width="6" height="1" fill="#F2C9A0"/></g>`;
@@ -46,5 +46,18 @@ describe("withBodyPulse", () => {
     expect(withBodyPulse(still)).toBe(still);
     const noGroup = `<svg viewBox="0 0 16 16">${BADGE}</svg>`;
     expect(withBodyPulse(noGroup)).toBe(noGroup);
+  });
+});
+
+describe("withGrayscale", () => {
+  it("wraps the guy and the dot in a saturate-0 filter", () => {
+    const svg = withGrayscale(portrait());
+    expect(svg).toContain(`<feColorMatrix type="saturate" values="0"/>`);
+    expect(svg).toContain(`<g filter="url(#overseer-grayscale)">${BODY}${BADGE}</g></svg>`);
+  });
+
+  it("returns the input unchanged when it isn't an SVG with a body", () => {
+    expect(withGrayscale("<g/>")).toBe("<g/>");
+    expect(withGrayscale("<svg/>")).toBe("<svg/>");
   });
 });

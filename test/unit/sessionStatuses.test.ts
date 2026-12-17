@@ -3,6 +3,7 @@ import {
   defaultBadge,
   DEFAULT_SESSION_STATUSES,
   doneStatusOf,
+  INACTIVE_LABEL_COLOR_ID,
   parseSessionStatuses,
   sessionLabelColorId,
   statusColorId,
@@ -100,15 +101,20 @@ describe("status helpers", () => {
 
 describe("sessionLabelColorId", () => {
   it("colors an open terminal's label like the running icon", () => {
-    expect(sessionLabelColorId(undefined, true)).toBe("overseer.sessionRunning");
+    expect(sessionLabelColorId(undefined, true, true)).toBe("overseer.sessionRunning");
   });
 
-  it("leaves a closed terminal plain", () => {
-    expect(sessionLabelColorId(undefined, false)).toBeUndefined();
+  it("leaves a live session with no terminal here plain", () => {
+    expect(sessionLabelColorId(undefined, false, true)).toBeUndefined();
   });
 
-  it("lets a marked status win, open or closed", () => {
-    expect(sessionLabelColorId("red", true)).toBe("overseer.statusRed");
-    expect(sessionLabelColorId("red", false)).toBe("overseer.statusRed");
+  it("lets a marked status win on a live row", () => {
+    expect(sessionLabelColorId("red", true, true)).toBe("overseer.statusRed");
+    expect(sessionLabelColorId("red", false, true)).toBe("overseer.statusRed");
+  });
+
+  it("grays out a row that isn't live, marked status or not", () => {
+    expect(sessionLabelColorId(undefined, false, false)).toBe(INACTIVE_LABEL_COLOR_ID);
+    expect(sessionLabelColorId("red", false, false)).toBe(INACTIVE_LABEL_COLOR_ID);
   });
 });

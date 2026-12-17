@@ -1917,6 +1917,16 @@
         }
       },
       {
+        "id": "overseer.sessionInactive",
+        "description": "Overseer sidebar label: a session or terminal that isn't live.",
+        "defaults": {
+          "dark": "disabledForeground",
+          "light": "disabledForeground",
+          "highContrast": "disabledForeground",
+          "highContrastLight": "disabledForeground"
+        }
+      },
+      {
         "id": "overseer.sessionSuspended",
         "description": "Overseer sidebar icon: suspended.",
         "defaults": {

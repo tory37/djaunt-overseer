@@ -40,7 +40,7 @@ export function badgeColor(state: SessionIconState, sources: BadgeColorSources):
   return found ?? DEFAULT_BADGE_COLORS[state][sources.isLightTheme ? "light" : "dark"];
 }
 
-// Working and compacting pulse; a suspended session's guy is dimmed.
+// Working and compacting pulse; a suspended session's guy is dimmed and grayed out.
 export function badgeStyle(state: SessionIconState): { pulse: boolean; dimmed: boolean } {
   return { pulse: state === "working" || state === "compacting", dimmed: state === "suspended" };
 }

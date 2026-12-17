@@ -70,13 +70,14 @@ export class SessionStatusDecorations implements vscode.FileDecorationProvider, 
     const sessionId = uri.path.slice(1);
     const status = sessionStatusFor(this.registry, sessionId);
     const liveSession = this.liveMonitor.get(sessionId);
+    const hasOpenTerminal = findSessionTerminal(sessionId) !== undefined;
     const decoration = sessionActivityDecoration({
       isReady: this.registry.isReady(sessionId) && liveSession !== undefined,
       tasks: this.backgroundWork.tasksFor(sessionId),
       hasBackgroundShell: liveSession?.hasBackgroundShell ?? false,
       statusBadge: status?.badge,
       statusText: status === undefined ? undefined : status.reason ? `${status.name}: ${status.reason}` : status.name,
-      statusColorId: sessionLabelColorId(status?.color, findSessionTerminal(sessionId) !== undefined),
+      statusColorId: sessionLabelColorId(status?.color, hasOpenTerminal, liveSession !== undefined || hasOpenTerminal),
       nowMs: Date.now(),
     });
     if (decoration === undefined) {
