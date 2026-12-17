@@ -2,6 +2,7 @@ import * as crypto from "crypto";
 import * as path from "path";
 import * as vscode from "vscode";
 import { SessionAnalysis } from "./analysisState";
+import { comicSessionCss } from "./comicWebviewStyles";
 import { formatAge } from "./format";
 import { SessionMeta } from "./indexer";
 import { isPassiveMention, LinkCandidate, linkKey, summarizeAllCandidates } from "./linkCandidates";
@@ -174,7 +175,8 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     const mediaRoot = vscode.Uri.joinPath(this.dependencies.extensionUri, "media");
     webviewView.webview.options = { enableScripts: true, localResourceRoots: [mediaRoot] };
     const codiconStylesheet = webviewView.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, "codicons", "codicon.css"));
-    webviewView.webview.html = panelHtml(crypto.randomBytes(16).toString("base64"), webviewView.webview.cspSource, codiconStylesheet.toString());
+    const comicCss = comicSessionCss(webviewView.webview.asWebviewUri(mediaRoot).toString());
+    webviewView.webview.html = panelHtml(crypto.randomBytes(16).toString("base64"), webviewView.webview.cspSource, codiconStylesheet.toString(), comicCss);
     webviewView.webview.onDidReceiveMessage((message: PanelMessage) => void this.receive(message), undefined, this.disposables);
     webviewView.onDidChangeVisibility(() => this.postState(), undefined, this.disposables);
   }
@@ -469,7 +471,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   }
 }
 
-function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string): string {
+function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string, comicCss: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -632,6 +634,7 @@ function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string):
   @media (prefers-reduced-motion: reduce) {
     .link-row, .ws-header, .button, .icon-button, .chevron .codicon, .disclosure .codicon { transition: none; }
   }
+${comicCss}
 </style>
 </head>
 <body>

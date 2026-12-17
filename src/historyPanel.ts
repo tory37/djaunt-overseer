@@ -1,5 +1,6 @@
 import * as crypto from "crypto";
 import * as vscode from "vscode";
+import { comicHistoryCss } from "./comicWebviewStyles";
 import { LiveSessionMonitor } from "./liveSessions";
 import { tildePath } from "./paths";
 import { Registry } from "./registry";
@@ -75,10 +76,10 @@ export class HistoryPanel {
     private readonly panel: vscode.WebviewPanel,
     private readonly dependencies: HistoryPanelDependencies,
   ) {
-    const codiconStylesheet = panel.webview.asWebviewUri(
-      vscode.Uri.joinPath(dependencies.extensionUri, "media", "codicons", "codicon.css"),
-    );
-    panel.webview.html = panelHtml(crypto.randomBytes(16).toString("base64"), panel.webview.cspSource, codiconStylesheet.toString());
+    const mediaRoot = vscode.Uri.joinPath(dependencies.extensionUri, "media");
+    const codiconStylesheet = panel.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, "codicons", "codicon.css"));
+    const comicCss = comicHistoryCss(panel.webview.asWebviewUri(mediaRoot).toString());
+    panel.webview.html = panelHtml(crypto.randomBytes(16).toString("base64"), panel.webview.cspSource, codiconStylesheet.toString(), comicCss);
     const { sessionIndex, liveMonitor, registry } = dependencies;
     this.disposables.push(
       panel.webview.onDidReceiveMessage((message: PanelMessage) => void this.receive(message)),
@@ -276,7 +277,7 @@ export class HistoryPanel {
   }
 }
 
-function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string): string {
+function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string, comicCss: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -401,6 +402,7 @@ function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string):
     .panes { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
     .list { border-right: none; border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
   }
+${comicCss}
 </style>
 </head>
 <body>

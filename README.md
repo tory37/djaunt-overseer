@@ -186,11 +186,23 @@ Type "Overseer" in the command palette (Cmd+Shift+P) for every setting:
 - Resuming a session that runs elsewhere offers a fork instead. Two processes on one transcript corrupt it.
 
 ### Themes
-- **Preferences: Color Theme** lists five Overseer themes: **Overseer Obsidian**, **Overseer Hoard**, **Overseer Ember**, and **Overseer Frost** (dark), and **Overseer Parchment** (light). Obsidian is the default until you set a color theme. It does not apply while VS Code follows your system's light or dark mode.
-- Each edges the window and the focused tab, list, and widgets in its accent color. Obsidian also draws every line between sections in it.
+- **Preferences: Color Theme** lists six Overseer themes: **Overseer Obsidian**, **Overseer Hoard**, **Overseer Ember**, **Overseer Frost**, and **Overseer Comic** (dark), and **Overseer Parchment** (light). Obsidian is the default until you set a color theme. It does not apply while VS Code follows your system's light or dark mode.
+- Each edges the window and the focused tab, list, and widgets in its accent color. Obsidian also draws every line between sections in it. Comic separates sections with near-black gutters instead, like comic panels.
 - VS Code's modern UI reads tab colors only from settings. So with an Overseer theme active, Overseer adds the focused tab's tint and edge to your user `workbench.colorCustomizations`, under that theme's block only.
 - It keeps your own values. It upgrades only the values an earlier release added.
 - `overseer.theme.tabSpotlight` off removes the values Overseer added.
+
+### Comic window (optional, Windows)
+An extension can only recolor VS Code. To give the whole window the comic look, run the patch script that ships with Overseer, with VS Code's own Node. Then quit VS Code completely and open it again. After only a window reload, VS Code can say that its installation is corrupt:
+
+```powershell
+$patch = (Get-ChildItem "$HOME\.vscode\extensions\djaunt.djaunt-overseer-*" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName + "\scripts\window-patch\windowPatch.mjs"
+$env:ELECTRON_RUN_AS_NODE = 1; & "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe" $patch --enable; Remove-Item Env:ELECTRON_RUN_AS_NODE
+```
+
+- It changes two of VS Code's own files, which VS Code does not support. It backs them up first. `--undo` restores them.
+- It only shows while **Overseer Comic** is the color theme.
+- A VS Code update removes it. Run the script with `--sync` to put it back. `--status` shows whether it is on.
 
 ### Office
 - The **Office** view, below Session, comes from the [Office Simulation](https://github.com/tory37/vscode-office-simulation) extension: install it and every session in the sidebar gets a pixel guy at a desk. [See it live](https://tory37.github.io/vscode-office-simulation/). Without it the view offers to install it, and the session rows keep their codicons.
@@ -205,7 +217,7 @@ Decorative only. They read nothing and do nothing.
 - **Core**, at the bottom of the Overseer sidebar, spins a lattice globe with solid logos orbiting it and fake telemetry.
 - Every so often a scan ring sweeps the globe and repaints it the next color of a spectrum. When the sweep ends, the globe bursts and recolors the logos. The Djaunt view and your second monitor in the Office take the new color.
 - Every 15-40 seconds a creature crosses the Core, in front of or behind the globe: a purple dragon breathing fire, Moltres, Zapdos, Articuno, Celebi, Raikou, Entei, Suicune, Jirachi, Kyogre, Groudon, or a few Unown that sometimes spell a word.
-- **Djaunt**, above Session, draws the djaunt dragon as a 3D point cloud that assembles, spins, ripples, glitches, and scatters.
+- **Djaunt**, above Session, draws the dragon mask logo as a 3D point cloud that assembles, spins, ripples, glitches, and scatters.
 - A strip along its bottom shows one line of fake hacker status at a time. Each line decrypts in and scrambles out.
 - `overseer.views.core`, `overseer.views.dragon`, and `overseer.views.ticker` turn each off.
 

@@ -2,6 +2,7 @@ import * as crypto from "crypto";
 import * as vscode from "vscode";
 import { commsHookPaths, hasCommsHook } from "./commsHooks";
 import { CommsMonitor } from "./commsMonitor";
+import { comicConnectCss } from "./comicWebviewStyles";
 import { CONNECT_SHARED_CSS, CONNECT_SHARED_SCRIPT } from "./connectWebviewStyles";
 import { OPEN_CONVERSATION_COMMAND, openThreadLog, stopThread } from "./connectActions";
 import { connectViewState } from "./connectView";
@@ -50,7 +51,8 @@ export class ConnectPanelProvider implements vscode.WebviewViewProvider, vscode.
     const mediaRoot = vscode.Uri.joinPath(this.extensionUri, "media");
     webviewView.webview.options = { enableScripts: true, localResourceRoots: [mediaRoot] };
     const codiconStylesheet = webviewView.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, "codicons", "codicon.css"));
-    webviewView.webview.html = panelHtml(crypto.randomBytes(16).toString("base64"), webviewView.webview.cspSource, codiconStylesheet.toString());
+    const comicCss = comicConnectCss(webviewView.webview.asWebviewUri(mediaRoot).toString());
+    webviewView.webview.html = panelHtml(crypto.randomBytes(16).toString("base64"), webviewView.webview.cspSource, codiconStylesheet.toString(), comicCss);
     this.viewDisposables.push(
       webviewView.webview.onDidReceiveMessage((message: PanelMessage) => void this.receive(message)),
       webviewView.onDidChangeVisibility(() => this.syncVisibility()),
@@ -148,7 +150,7 @@ export class ConnectPanelProvider implements vscode.WebviewViewProvider, vscode.
   }
 }
 
-function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string): string {
+function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string, comicCss: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -211,6 +213,7 @@ ${CONNECT_SHARED_CSS}
   .empty .headline .codicon { color: var(--muted); }
   .empty p { margin: 0; font-size: 12px; color: var(--muted); }
   .empty .link { align-self: flex-start; }
+${comicCss}
 </style>
 </head>
 <body>

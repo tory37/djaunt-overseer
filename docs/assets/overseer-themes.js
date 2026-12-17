@@ -188,6 +188,53 @@ window.OVERSEER_THEMES = {
       "ticketOther": "#B988F5"
     }
   },
+  "comic": {
+    "name": "Comic",
+    "label": "Overseer Comic",
+    "kind": "dark",
+    "palette": {
+      "deep": "#030406",
+      "editor": "#080C12",
+      "side": "#0A0F16",
+      "header": "#0D131C",
+      "raised": "#121A26",
+      "border": "#030406",
+      "hover": "#121C29",
+      "select": "#1D2F45",
+      "fg": "#D5DCE8",
+      "muted": "#A3AFC2",
+      "faint": "#7C889C",
+      "accent": "#F5B700",
+      "accentHi": "#FFD24A",
+      "onAccent": "#0A0D12",
+      "red": "#F47C78",
+      "orange": "#F09A5E",
+      "yellow": "#F2C94C",
+      "green": "#7CC9A0",
+      "blue": "#8FB8EA",
+      "purple": "#B3A4EE",
+      "cyan": "#86CFE0",
+      "pink": "#E59ABF"
+    },
+    "links": {
+      "prDraft": "#A3AFC2",
+      "prOpen": "#7CC9A0",
+      "prReviewRequired": "#F2C94C",
+      "prApproved": "#86CFE0",
+      "prChangesRequested": "#F09A5E",
+      "prMerged": "#B3A4EE",
+      "prClosed": "#F47C78",
+      "ticketBlocked": "#F47C78",
+      "ticketDone": "#7CC9A0",
+      "ticketRemoved": "#A3AFC2",
+      "ticketReady": "#86CFE0",
+      "ticketReview": "#B3A4EE",
+      "ticketQa": "#8FB8EA",
+      "ticketProgress": "#F09A5E",
+      "ticketTodo": "#A3AFC2",
+      "ticketOther": "#B3A4EE"
+    }
+  },
   "parchment": {
     "name": "Parchment",
     "label": "Overseer Parchment",

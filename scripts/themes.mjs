@@ -6,6 +6,7 @@ import { pathToFileURL } from "url";
 // floating layer (quick input, menus, notifications, widgets). The editor body and tab bar get a tinted surface
 // ladder (canvasSurfaces). `roles` picks each theme's second accent and its syntax and bracket hues.
 // `finish: "sleek"` keeps accent lines but swaps the accent tints for neutral lifts (sleekColors).
+// `sectionLines: "gutter"` draws a sleek theme's section lines in `deep` instead of the accent, like comic panels.
 export const THEMES = {
   obsidian: {
     label: "Overseer Obsidian", kind: "dark", finish: "sleek",
@@ -46,6 +47,16 @@ export const THEMES = {
     red: "#F06A6A", orange: "#F0B46B", yellow: "#EED27A", green: "#6BD6B5", blue: "#6BA4FF", purple: "#B58CE8", cyan: "#7FD8F0", pink: "#E88CC4",
     kw: "#B58CE8", fn: "#6BA4FF", str: "#6BD6B5", num: "#F0B46B", type: "#E8A6C8", cnst: "#7FD8F0", prop: "#B9C3D3", cmt: "#5F6B80", punc: "#8590A3",
     roles: { secondary: "purple", param: "yellow", tag: "pink", attr: "orange", brackets: ["cyan", "orange", "green", "pink"], elsewhere: "orange", duplicate: "yellow", ready: "pink", groupIcons: ["green", "yellow", "pink", "orange"] },
+  },
+  comic: {
+    label: "Overseer Comic", kind: "dark", finish: "sleek", sectionLines: "gutter",
+    deep: "#030406", editor: "#080C12", side: "#0A0F16", header: "#0D131C", raised: "#121A26", border: "#1C2836",
+    hover: "#121C29", select: "#1D2F45", inactiveSelect: "#152130",
+    fg: "#D5DCE8", muted: "#A3AFC2", faint: "#7C889C",
+    accent: "#F5B700", accentHi: "#FFD24A", onAccent: "#0A0D12",
+    red: "#F47C78", orange: "#F09A5E", yellow: "#F2C94C", green: "#7CC9A0", blue: "#8FB8EA", purple: "#B3A4EE", cyan: "#86CFE0", pink: "#E59ABF",
+    kw: "#F09A5E", fn: "#8FB8EA", str: "#F2C94C", num: "#9CC3F0", type: "#86CFE0", cnst: "#9CC3F0", prop: "#C9D3E2", cmt: "#7C889C", punc: "#A3AFC2",
+    roles: { secondary: "blue", param: "cyan", tag: "orange", attr: "yellow", brackets: ["blue", "orange", "cyan", "purple"], elsewhere: "purple", duplicate: "red", ready: "orange", groupIcons: ["blue", "orange", "cyan", "purple"] },
   },
   parchment: {
     label: "Overseer Parchment", kind: "light",
@@ -819,20 +830,27 @@ const SECTION_LINE_KEYS = [
   "activityBar.border", "modernActivityBar.border", "sideBar.border", "sideBarTitle.border", "sideBarSectionHeader.border", "sideBarActivityBarTop.border",
   "panel.border", "panelTitle.border", "panelSection.border", "panelSectionHeader.border", "terminal.border",
   "editorGroup.border", "editorGroupHeader.border", "sideBySideEditor.horizontalBorder", "sideBySideEditor.verticalBorder", "diffEditor.border",
+  "surface.border", "editor.border", "modernPanel.border", "editorGroupHeader.tabsBorder", "window.activeBorder",
+];
+const FLOATING_LINE_KEYS = [
   "menu.separatorBackground", "pickerGroup.border",
   "widget.border", "editorWidget.border", "editorHoverWidget.border", "editorSuggestWidget.border", "menu.border",
   "notifications.border", "notificationToast.border", "notificationCenter.border", "peekView.border",
-  "surface.border", "editor.border", "modernPanel.border", "editorGroupHeader.tabsBorder", "window.activeBorder",
 ];
+const GUTTER_FLOATING_LINE_ALPHA = "40";
 
-const sleekSectionLine = (theme) => withAlpha(theme.accent, RAIL_ALPHA);
+const hasGutters = (theme) => theme.sectionLines === "gutter";
+const sleekSectionLine = (theme) => (hasGutters(theme) ? theme.deep : withAlpha(theme.accent, RAIL_ALPHA));
+// A floating layer has no gutter around it, so a dark line would leave it without an edge.
+const sleekFloatingLine = (theme) => (hasGutters(theme) ? withAlpha(theme.fg, GUTTER_FLOATING_LINE_ALPHA) : sleekSectionLine(theme));
 
 // The chrome is one dark plane with the editor lifted off it. The accent draws the lines between sections and marks what is active or focused.
 function sleekColors(theme) {
   const focusRing = withAlpha(theme.accent, SLEEK_FOCUS_ALPHA);
   return {
     ...Object.fromEntries(SECTION_LINE_KEYS.map((key) => [key, sleekSectionLine(theme)])),
-    "window.inactiveBorder": withAlpha(theme.accent, SLEEK_INACTIVE_WINDOW_ALPHA),
+    ...Object.fromEntries(FLOATING_LINE_KEYS.map((key) => [key, sleekFloatingLine(theme)])),
+    "window.inactiveBorder": hasGutters(theme) ? theme.deep : withAlpha(theme.accent, SLEEK_INACTIVE_WINDOW_ALPHA),
     "widget.shadow": SLEEK_SHADOW,
     focusBorder: focusRing,
     "list.focusOutline": focusRing,

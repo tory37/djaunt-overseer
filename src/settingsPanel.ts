@@ -1,6 +1,7 @@
 import * as crypto from "crypto";
 import * as vscode from "vscode";
 import { ANALYZER_GATE_CONFIG_KEYS, AnalyzerGateSettings } from "./analyzerGates";
+import { comicSettingsCss } from "./comicWebviewStyles";
 import { PR_STATUS_KEYS, PrStatusKey, statusGlyph, ticketStatus } from "./linkStatus";
 import {
   customSessionColor,
@@ -127,10 +128,10 @@ export class SettingsPanel {
     initialSection: SettingsSection | undefined,
   ) {
     this.pendingSection = initialSection;
-    const codiconStylesheet = panel.webview.asWebviewUri(
-      vscode.Uri.joinPath(dependencies.extensionUri, "media", "codicons", "codicon.css"),
-    );
-    panel.webview.html = panelHtml(crypto.randomBytes(16).toString("base64"), panel.webview.cspSource, codiconStylesheet.toString());
+    const mediaRoot = vscode.Uri.joinPath(dependencies.extensionUri, "media");
+    const codiconStylesheet = panel.webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, "codicons", "codicon.css"));
+    const comicCss = comicSettingsCss(panel.webview.asWebviewUri(mediaRoot).toString());
+    panel.webview.html = panelHtml(crypto.randomBytes(16).toString("base64"), panel.webview.cspSource, codiconStylesheet.toString(), comicCss);
     this.disposables.push(
       panel.webview.onDidReceiveMessage((message: PanelMessage) => void this.receive(message)),
       vscode.workspace.onDidChangeConfiguration((event) => {
@@ -343,7 +344,7 @@ const SUGGESTED_ICONS = [
   "error",
 ];
 
-function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string): string {
+function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string, comicCss: string): string {
   const iconOptions = SUGGESTED_ICONS.map((iconName) => `<option value="${iconName}"></option>`).join("");
   return `<!DOCTYPE html>
 <html lang="en">
@@ -462,6 +463,7 @@ function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string):
   .general-row { display: flex; align-items: center; gap: 12px; min-height: 32px; }
   .general-row .muted { margin-left: auto; }
   .empty { margin: 0; }
+${comicCss}
 </style>
 </head>
 <body>
