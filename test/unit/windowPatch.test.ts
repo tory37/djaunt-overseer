@@ -129,7 +129,28 @@ describe("window patch", () => {
     expect(fileContents(appDir)).toEqual(originalFiles);
   });
 
-  it("restores a half-done patch on undo", () => {
+  it("deletes nothing on undo when the install is patched and a backup is missing", () => {
+    const appDir = installVersion("aaa111", "1.0.0");
+    runCommand("--enable", options);
+    fs.rmSync(path.join(appDir, "product.json.overseer-backup"));
+    const patchedFiles = fileContents(appDir);
+
+    expect(() => runCommand("--undo", options)).toThrow("Reinstall VS Code");
+    expect(fileContents(appDir)).toEqual(patchedFiles);
+  });
+
+  it("keeps the last backup when an earlier undo stopped between its two renames", () => {
+    const appDir = installVersion("aaa111", "1.0.0");
+    runCommand("--enable", options);
+    const htmlPath = path.join(appDir, "out", HTML_KEY);
+    fs.renameSync(`${htmlPath}.overseer-backup`, htmlPath);
+    const halfUndoneFiles = fileContents(appDir);
+
+    expect(() => runCommand("--undo", options)).toThrow("Reinstall VS Code");
+    expect(fileContents(appDir)).toEqual(halfUndoneFiles);
+  });
+
+  it("still restores a half-done patch on undo", () => {
     const appDir = installVersion("aaa111", "1.0.0");
     const originalFiles = fileContents(appDir);
     runCommand("--enable", options);

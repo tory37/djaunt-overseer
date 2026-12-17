@@ -94,7 +94,9 @@ export function undoPatch(installRoot) {
   const liveHtml = fs.readFileSync(paths.html, "utf8");
   const liveProduct = fs.readFileSync(paths.product, "utf8");
   const canRestore = hasCurrentBackups(paths, liveHtml, liveProduct);
-  if (!canRestore && liveHtml.includes(PATCH_LINK)) {
+  // Old backups go only when the live install is whole; a stopped undo leaves one backup that is still needed.
+  const isLiveWhole = JSON.parse(liveProduct).checksums?.[WORKBENCH_HTML_KEY] === vscodeChecksum(liveHtml);
+  if (!canRestore && (liveHtml.includes(PATCH_LINK) || !isLiveWhole)) {
     throw new WindowPatchError("The backups are missing or out of date. Reinstall VS Code to remove the patch");
   }
   for (const filePath of [paths.html, paths.product]) {
