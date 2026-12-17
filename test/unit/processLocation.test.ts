@@ -76,7 +76,7 @@ describe("paneRunningPid", () => {
 describe("tmuxAttachCommand", () => {
   it("attaches to the pane's session, then selects its window and pane", () => {
     expect(tmuxAttachCommand({ panePid: 1, paneId: "%3", sessionId: "$1" })).toBe(
-      "tmux attach-session -t '$1' ';' select-window -t '%3' ';' select-pane -t '%3'",
+      "env -u TMUX tmux attach-session -t '$1' ';' select-window -t '%3' ';' select-pane -t '%3'",
     );
   });
 

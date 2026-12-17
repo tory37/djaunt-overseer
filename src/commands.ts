@@ -65,7 +65,7 @@ const SWITCH_OR_FORK_DETAIL =
 const OPEN_PANE_OR_FORK_DETAIL =
   "Resuming it here would run two copies of the same conversation. Open that tmux pane here, or fork a copy with its own session ID.";
 const OTHER_WINDOW_DETAIL =
-  "VS Code can't focus a terminal in another window, so switch to it there. Resuming it here would run two copies of the same conversation, so fork a copy with its own session ID instead.";
+  "VS Code can't focus a terminal in another window or app, so switch to it there. Resuming it here would run two copies of the same conversation, so fork a copy with its own session ID instead.";
 const SUSPEND_ANYWAY_CHOICE = "Suspend Anyway";
 const DOUBLE_CLICK_WINDOW_MS = 400;
 const RECENT_DIRECTORY_LIMIT = 12;

@@ -6,7 +6,8 @@ const LOCATE_TIMEOUT_MS = 5_000;
 const TMUX_PANE_FORMAT = "#{pane_pid} #{pane_id} #{session_id}";
 const TMUX_PANE_ID_PATTERN = /^%\d+$/;
 const TMUX_SESSION_ID_PATTERN = /^\$\d+$/;
-const NO_TTY = "??";
+// macOS ps prints "??" for a process with no tty; Linux prints "?".
+const NO_TTY_VALUES = ["??", "?"];
 
 export interface TmuxPane {
   panePid: number;
@@ -68,7 +69,8 @@ export function tmuxAttachCommand(pane: TmuxPane): string | undefined {
   }
   const sessionTarget = quoteForShell(pane.sessionId);
   const paneTarget = quoteForShell(pane.paneId);
-  return `tmux attach-session -t ${sessionTarget} ';' select-window -t ${paneTarget} ';' select-pane -t ${paneTarget}`;
+  // tmux refuses to attach inside another tmux client, and VS Code may have inherited $TMUX.
+  return `env -u TMUX tmux attach-session -t ${sessionTarget} ';' select-window -t ${paneTarget} ';' select-pane -t ${paneTarget}`;
 }
 
 export async function readPidChain(pid: number): Promise<number[]> {
@@ -83,7 +85,7 @@ export async function readTmuxPanes(): Promise<TmuxPane[]> {
 
 export async function readTty(pid: number): Promise<string | undefined> {
   const tty = (await readCommandOutput("ps", ["-o", "tty=", "-p", String(pid)]))?.trim();
-  return tty === undefined || tty === "" || tty === NO_TTY ? undefined : tty;
+  return tty === undefined || tty === "" || NO_TTY_VALUES.includes(tty) ? undefined : tty;
 }
 
 function readCommandOutput(command: string, args: string[]): Promise<string | undefined> {
