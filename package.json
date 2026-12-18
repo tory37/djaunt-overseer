@@ -361,6 +361,11 @@
         "icon": "$(add)"
       },
       {
+        "command": "overseer.newCodexSession",
+        "title": "New Codex Session…",
+        "category": "Overseer"
+      },
+      {
         "command": "overseer.newTerminal",
         "title": "New Terminal…",
         "category": "Overseer",
@@ -719,6 +724,11 @@
           "group": "navigation@0"
         },
         {
+          "command": "overseer.newCodexSession",
+          "when": "view == overseer.sessions",
+          "group": "0_new@1"
+        },
+        {
           "command": "overseer.newTerminal",
           "when": "view == overseer.terminals",
           "group": "navigation@0"
@@ -964,6 +974,11 @@
           "command": "overseer.newSession",
           "when": "view == overseer.sessions && viewItem =~ /^group\\./",
           "group": "1_group@0"
+        },
+        {
+          "command": "overseer.newCodexSession",
+          "when": "view == overseer.sessions && viewItem =~ /^group\\./",
+          "group": "1_group@1"
         },
         {
           "command": "overseer.suspendGroup",

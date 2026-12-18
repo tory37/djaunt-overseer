@@ -30,7 +30,7 @@ import { registerSettingsCommands } from "./settingsCommands";
 import { SettingsPanel } from "./settingsPanel";
 import { jiraProjectRefresher, registerStatusCommands } from "./statusCommands";
 import { StatusConfig } from "./statusConfig";
-import { matchTerminalsToSessions, sessionIdOfTerminal } from "./terminals";
+import { adoptCodexTerminals, matchTerminalsToSessions, sessionIdOfTerminal } from "./terminals";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
 import { RepoService } from "./repoService";
@@ -410,6 +410,7 @@ export function activate(context: vscode.ExtensionContext): void {
     new ConversationPanels(context.extensionUri, commsMonitor, liveMonitor),
     ...registerConnectNotifications(commsMonitor, liveMonitor),
     liveMonitor.onDidChange(() => {
+      adoptCodexTerminals(liveMonitor.all());
       updateReadySessions();
       refreshTree();
       void adoptRevivedTerminals();

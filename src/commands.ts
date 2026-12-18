@@ -22,9 +22,10 @@ import {
   resumeCodexSession,
   resumeSession,
   sendSlashCommand,
+  startNewCodexSession,
   startNewSession,
 } from "./terminals";
-import { withoutCodexSessions } from "./codexLaunch";
+import { CODEX_MODELS, withoutCodexSessions } from "./codexLaunch";
 import { isCodexSession } from "./codexRollout";
 import { LiveSession } from "./liveParse";
 import { RepoTreeNode } from "./repoTree";
@@ -674,6 +675,20 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       }
       await registry.pin(sessionId);
       startNewSession(sessionId, sessionName === "" ? undefined : sessionName, startDirectory, log);
+    }),
+    // Codex picks its own session id, so the row appears once its rollout does, not at launch.
+    vscode.commands.registerCommand("overseer.newCodexSession", async (clickedNode?: TreeNode) => {
+      const groupDirectories =
+        clickedNode?.kind === "group" ? clickedNode.group.sessions.map(sessionDirectory).filter(isDefined) : [];
+      const startDirectory = await pickDirectory(groupDirectories, "New Codex session: where should it start?");
+      if (startDirectory === undefined) {
+        return;
+      }
+      const pickedModel = await vscode.window.showQuickPick(CODEX_MODELS, { title: `New Codex session in ${tildePath(startDirectory)}`, placeHolder: "Model" });
+      if (pickedModel === undefined) {
+        return;
+      }
+      startNewCodexSession(pickedModel, startDirectory, log);
     }),
     vscode.commands.registerCommand("overseer.jira.startSession", async (ticket?: TicketStartFields) => {
       if (ticket?.key === undefined) {
