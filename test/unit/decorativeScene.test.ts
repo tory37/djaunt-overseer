@@ -196,7 +196,7 @@ describe("Djaunt helmet", () => {
     expectFramesPerSecond(scene, 30);
   });
 
-  it("stays under the canvas budget with the helmet drawing", async () => {
+  it("keeps the 2D canvas under budget while the helmet draws", async () => {
     const scene = djauntScene({ windowProperties: fakeHelmetViewer([]) });
     await settle();
     scene.send({ type: "working", isWorking: true });

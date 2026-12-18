@@ -64,7 +64,7 @@ export class SceneHost {
       documentElement: {},
       getElementById: (id: string) => {
         if (id === "scene") return this.canvas;
-        if (!labels.has(id)) labels.set(id, { style: {} });
+        if (!labels.has(id)) labels.set(id, { style: {}, addEventListener: () => undefined });
         return labels.get(id);
       },
       createElement: () => createCanvas(1, 1),

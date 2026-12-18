@@ -74,7 +74,7 @@ const DRAGON_SCRIPT = `
     distance: 10, yaw: 0.55, pitch: 0.1,
     bobHeight: 0.08, bobSpeed: 2.6,
     dartEverySeconds: [2.2, 4.0], dartReach: { side: 0.8, up: 0.7, depth: 0.6 }, dartStiffness: 26, dartDamping: 8,
-    facingFollow: 1.6, yawSway: 0.9, yawSwaySpeed: 0.5, pitchSway: 0.25, pitchSwaySpeed: 0.8,
+    facingFollow: 1.6, maxHeading: 0.5, yawSway: 0.9, yawSwaySpeed: 0.5, pitchSway: 0.25, pitchSwaySpeed: 0.8,
     trickChance: 0.4, trickSeconds: 1.6,
     idleJaw: 0.04, jawSpeed: 11, jawOpen: 0.9, jawBeatSpeed: 3.7,
     idleDriftBack: 1.5, idleDriftSpeed: 0.23,
@@ -103,6 +103,7 @@ const DRAGON_SCRIPT = `
   const SPEED_SAMPLE_SECONDS = 0.02;
   const TRICK_AXES = [0, 1, 2];
   const FULL_TURN = Math.PI * 2;
+  const QUIET_TALK = 0.05;
 
   // Each view picks its own run of darts and moves, so a view open all day doesn't replay the same order.
   const RUN_SEED = Math.random() * 1000;
@@ -110,9 +111,21 @@ const DRAGON_SCRIPT = `
 
   // Without WebGL 2 (an old GPU, or a test page) there is no helmet, and the rest of the view runs as usual.
   let helmet = null;
-  if (window.HelmetViewer !== undefined) {
-    window.HelmetViewer.create(helmetCanvas).then((viewer) => { helmet = viewer; }, () => { helmet = null; });
+  function createHelmet() {
+    if (window.HelmetViewer === undefined) return;
+    window.HelmetViewer.create(helmetCanvas).then((viewer) => {
+      helmet = viewer;
+      helmetCanvas.style.display = "";
+    }, () => { helmet = null; });
   }
+  createHelmet();
+  // A GPU reset or a sleep loses the context. The view lives all day, so it builds the helmet again once the
+  // context comes back instead of staying blank.
+  helmetCanvas.addEventListener("webglcontextlost", (lost) => {
+    lost.preventDefault();
+    helmet = null;
+  });
+  helmetCanvas.addEventListener("webglcontextrestored", createHelmet);
 
   let isWorking = false, talk = 0, lastSeconds = null;
   window.addEventListener("message", (message) => {
@@ -128,8 +141,8 @@ const DRAGON_SCRIPT = `
     lastSeconds = seconds;
     talk += ((isWorking ? 1 : 0) - talk) * (1 - Math.exp(-elapsed / MOTION.talkEaseSeconds));
     if (talk < 0.01) {
+      if (talkClock > 0) talkMove = { ...talkMove, start: -1, next: moveGap(talkMove.index) };
       talkClock = 0;
-      talkMove = { ...talkMove, start: -1, next: moveGap(talkMove.index) };
     } else {
       talkClock += elapsed * talk;
     }
@@ -195,38 +208,43 @@ const DRAGON_SCRIPT = `
   }
 
   // Where the current move wants the helmet, or null when there is no move. Each move fades in and out through
-  // its strength, so the roaming pose takes over again without a jump.
+  // its strength, so the roaming pose takes over again without a jump. A loop or a spin is a separate turn that
+  // the strength scales, never a target angle, so a half-done turn can't flip to the other way round.
+  const NO_SPIN = [0, 0, 0];
   function talkMovePose(roaming, layout) {
     const current = talkMoveProgress();
     if (current === null) return null;
     const { progress, strength } = current;
     const side = talkMove.side;
-    const turn = FULL_TURN * easeInOut(progress);
+    const turn = side * FULL_TURN * easeInOut(progress);
     if (talkMove.kind === "eye") {
       const eye = [side * LEFT_EYE_CENTER[0], LEFT_EYE_CENTER[1], LEFT_EYE_CENTER[2]];
-      return { strength, ...closeUpPose(layout.scale, eye, [MOTION.eyePitch, -side * MOTION.eyeYaw, 0], MOTION.eyeDistance) };
+      return { strength, spin: NO_SPIN, ...closeUpPose(layout.scale, eye, [MOTION.eyePitch, -side * MOTION.eyeYaw, 0], MOTION.eyeDistance) };
     }
     if (talkMove.kind === "loopZoom") {
-      return { strength, ...closeUpPose(layout.scale, [0, 0, 0], [MOTION.pitch + side * turn, side * MOTION.yaw, 0], MOTION.loopZoomDistance) };
+      return { strength, spin: [turn, 0, 0], ...closeUpPose(layout.scale, [0, 0, 0], [MOTION.pitch, side * MOTION.yaw, 0], MOTION.loopZoomDistance) };
     }
     if (talkMove.kind === "flyBy") {
       const across = side * (1 - 2 * progress) * MOTION.flyByReach;
       return {
         strength,
+        spin: NO_SPIN,
         position: [across, roaming.position[1], MOTION.flyByClosest],
         rotation: [MOTION.pitch, -side * MOTION.flyByYaw, side * MOTION.flyByBank * Math.sin(Math.PI * progress)],
       };
     }
     return {
       strength,
+      spin: [0, turn, 0],
       position: [roaming.position[0], roaming.position[1], roaming.position[2] - MOTION.retreatDepth],
-      rotation: [roaming.rotation[0], roaming.rotation[1] + side * turn, roaming.rotation[2]],
+      rotation: roaming.rotation,
     };
   }
 
-  // Now and then a dart ends in a trick: a full spin, a loop, or a barrel roll.
+  // Now and then a dart ends in a trick: a full spin, a loop, or a barrel roll. Only while quiet: a trick is a full
+  // turn added as is, and blending one into a talking move would spin the helmet the wrong way.
   function trickTurn(seconds) {
-    if (seeded(dart.index * 5.9) > MOTION.trickChance) return [0, 0, 0];
+    if (!dart.hasTrick) return [0, 0, 0];
     const progress = (seconds - dart.start) / MOTION.trickSeconds;
     if (progress <= 0 || progress >= 1) return [0, 0, 0];
     const axis = TRICK_AXES[Math.floor(seeded(dart.index * 2.3) * TRICK_AXES.length)];
@@ -247,12 +265,13 @@ const DRAGON_SCRIPT = `
   }
 
   // Time spent hidden doesn't count: a view shown again starts its next dart now instead of catching up.
-  let dart = { index: 0, start: 0, next: dartInterval(0) };
+  let dart = { index: 0, start: 0, next: dartInterval(0), hasTrick: false };
   function advanceDart(seconds) {
     if (seconds - dart.next > MOTION.dartEverySeconds[1]) dart.next = seconds;
     while (seconds >= dart.next) {
       const index = dart.index + 1;
-      dart = { index, start: dart.next, next: dart.next + dartInterval(index) };
+      const hasTrick = talk < QUIET_TALK && seeded(index * 5.9) < MOTION.trickChance;
+      dart = { index, start: dart.next, next: dart.next + dartInterval(index), hasTrick };
     }
   }
 
@@ -298,7 +317,7 @@ const DRAGON_SCRIPT = `
     const from = dartTarget(dart.index - 1), to = dartTarget(dart.index);
     const left = dartLeft(seconds - dart.start);
     const [shareX, shareY, depth, facing] = to.map((value, axis) => value + (from[axis] - value) * left);
-    const heading = (to[0] - from[0]) * dartSpeed(seconds - dart.start);
+    const heading = Math.max(-MOTION.maxHeading, Math.min(MOTION.maxHeading, (to[0] - from[0]) * dartSpeed(seconds - dart.start)));
     const yaw = MOTION.yaw * facing + MOTION.yawSway * Math.sin(seconds * MOTION.yawSwaySpeed) + MOTION.facingFollow * heading;
     const pitch = MOTION.pitch + MOTION.pitchSway * Math.sin(seconds * MOTION.pitchSwaySpeed);
     const trick = trickTurn(seconds);
@@ -317,24 +336,18 @@ const DRAGON_SCRIPT = `
         (shareY * layout.roomY + layout.centerY + bob) * perspective,
         towardCamera,
       ],
-      rotation: [pitch + trick[0], yaw + trick[1], trick[2]],
+      rotation: [pitch, yaw, 0],
     };
-    const move = talkMovePose(roaming, layout) ?? { strength: 0, ...roaming };
+    const move = talkMovePose(roaming, layout) ?? { strength: 0, spin: NO_SPIN, ...roaming };
     const moveShare = talk * move.strength;
     return {
       position: roaming.position.map((value, axis) => blend(value, move.position[axis], moveShare) + (axis < 2 ? shake() : 0)),
-      rotation: roaming.rotation.map((value, axis) => blend(value, nearestTurn(move.rotation[axis], value), moveShare) + (axis === 2 ? shake() : 0)),
+      rotation: roaming.rotation.map((value, axis) => blend(value, move.rotation[axis], moveShare) + move.spin[axis] * moveShare + trick[axis] + (axis === 2 ? shake() : 0)),
       scale: layout.scale,
       distance: MOTION.distance,
       jaw: MOTION.idleJaw + (jawFlap - MOTION.idleJaw) * talk,
       moveShare,
     };
-  }
-
-  // The same angle as target, moved by whole turns to sit nearest to reference. A trick that ends at a full turn
-  // drops back to 0, and this keeps the blend toward a move from jumping when it does.
-  function nearestTurn(target, reference) {
-    return target + FULL_TURN * Math.round((reference - target) / FULL_TURN);
   }
 
   function motionStage(seconds, pose) {
