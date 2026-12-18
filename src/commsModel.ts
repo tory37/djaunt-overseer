@@ -57,6 +57,7 @@ export interface CommsConversation {
   state: ConversationState;
   threadId: string | undefined;
   active: boolean;
+  hasLiveThread: boolean;
   modeMismatch: boolean;
 }
 
@@ -341,6 +342,7 @@ function buildConversations(
       state: latestThread?.state ?? "MESSAGE",
       threadId: latestThread?.id,
       active: isThreadLive || nowMs - lastAtMs <= ACTIVE_WINDOW_MS,
+      hasLiveThread: isThreadLive,
       modeMismatch: hasModeMismatch(conversationId, sendEntries),
     });
   }

@@ -243,11 +243,11 @@ export function comicConnectCss(mediaUri: string): string {
     mediaUri,
     `
     ${CONNECT_PARTS_CSS}
-    .board { background: linear-gradient(#0a1734b8, #09142aa8), url("${mediaUri}/comic-skyline.svg") center / cover; }
+    .board { height: 232px; background: linear-gradient(#0a1734b8, #09142aa8), url("${mediaUri}/comic-skyline.svg") center / cover; }
     .edge { stroke-width: 3; }
     .node .nm { padding: 2px 6px; box-sizing: border-box; font: 700 14px/1.2 var(--comic-font); background: var(--comic-ink); }
-    .node.linked .jack { border-color: var(--comic-gold); box-shadow: 0 0 0 3px var(--comic-ink); }
-    .node.linked .jack i { background: var(--comic-gold); }
+    .node .tag { font: 700 11px/12px var(--comic-font); }
+    .node.linked .jack { box-shadow: 0 0 0 2px var(--comic-ink), 0 0 0 4px var(--comic-gold); }
     .warn { border-radius: 0; font: 700 12px/14px var(--comic-font); }
     .row { padding-block: 12px; gap: 4px; }
     .row-top { flex-wrap: wrap; gap: 4px; }

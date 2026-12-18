@@ -109,18 +109,20 @@ export function stateTone(state: ConversationState): StateTone {
 export function connectViewState(input: ConnectViewInput): ConnectViewState {
   const { model, nowMs } = input;
   const activeConversations = model.conversations.filter((conversation) => conversation.active);
-  const nodes = switchboardNodes(model.conversations, input.liveSessions, {
+  const lookups: SessionLookups = {
     hasTerminalHere: input.hasTerminalHere ?? NO_SESSION_LOOKUPS.hasTerminalHere,
     overseerTitle: input.overseerTitle ?? NO_SESSION_LOOKUPS.overseerTitle,
-  });
+  };
+  const nodes = switchboardNodes(model.conversations, input.liveSessions, lookups);
   const shownKeys = new Set(nodes.map((node) => node.key));
   const edges = activeConversations.flatMap((conversation) => switchboardEdge(conversation, shownKeys));
   const isEmpty = model.conversations.length === 0 && model.threads.length === 0;
+  const labelOf = participantLabeler(input.liveSessions, lookups);
   return {
     nodes,
     edges,
-    threads: model.threads.map((thread) => threadRow(thread, model.conversations, nowMs)),
-    feed: model.feed.slice(0, MAX_FEED_ROWS).map(feedRow),
+    threads: model.threads.map((thread) => threadRow(thread, model.conversations, nowMs, labelOf)),
+    feed: model.feed.slice(0, MAX_FEED_ROWS).map((item) => feedRow(item, labelOf)),
     activeConversationCount: activeConversations.length,
     unreadableSendNote: unreadableSendNote(model.unreadableSendCount),
     isEmpty,
@@ -151,24 +153,24 @@ function switchboardEdge(conversation: CommsConversation, shownKeys: Set<string>
   ];
 }
 
-// A node is a session that is open now, or a party to a live conversation; with many, only linked ones, then other talkers,
+// A node is a session that is open now, or a party to a live thread; with many, only linked ones, then other talkers,
 // then busy ones, up to the cap. Shown nodes sort by name so the ring keeps its order between updates.
 export function switchboardNodes(
   conversations: readonly CommsConversation[],
   liveSessions: readonly LiveSession[],
   lookups: SessionLookups = NO_SESSION_LOOKUPS,
 ): SwitchboardNode[] {
-  const liveById = new Map(liveSessions.map((liveSession) => [liveSession.sessionId, liveSession]));
+  const liveById = liveSessionsById(liveSessions);
   const linkedKeys = new Set(conversations.filter((conversation) => conversation.active).flatMap(participantKeys));
+  const liveThreadKeys = new Set(conversations.filter((conversation) => conversation.hasLiveThread).flatMap(participantKeys));
   const candidates = new Map<string, SwitchboardNode>();
   const addCandidate = (participant: CommsParticipant): void => {
     if (candidates.has(participant.key)) {
       return;
     }
-    const liveSession = participant.sessionId === undefined ? undefined : liveById.get(participant.sessionId);
-    const agentKind = liveSession === undefined ? participant.agentKind ?? "claude" : liveSessionAi(liveSession);
-    const isLinked = linkedKeys.has(participant.key);
-    if (!isShownSession(participant, liveSession, agentKind, isLinked, lookups)) {
+    const liveSession = liveSessionOf(participant, liveById);
+    const agentKind = participantAi(participant, liveSession);
+    if (!isShownSession(participant, liveSession, agentKind, liveThreadKeys.has(participant.key), lookups)) {
       return;
     }
     const headerModel = participant.agentKind === agentKind ? participant.model : undefined;
@@ -180,7 +182,7 @@ export function switchboardNodes(
       aiName,
       model: liveSession?.model ?? headerModel,
       isBusy: liveSession !== undefined && isWorking(liveSession),
-      isLinked,
+      isLinked: linkedKeys.has(participant.key),
     });
   };
   conversations.forEach((conversation) => conversation.participants.forEach(addCandidate));
@@ -204,27 +206,51 @@ export function switchboardNodes(
   return shown.sort((first, second) => first.name.localeCompare(second.name) || first.key.localeCompare(second.key));
 }
 
+function liveSessionsById(liveSessions: readonly LiveSession[]): Map<string, LiveSession> {
+  return new Map(liveSessions.map((liveSession) => [liveSession.sessionId, liveSession]));
+}
+
+function liveSessionOf(participant: CommsParticipant, liveById: Map<string, LiveSession>): LiveSession | undefined {
+  return participant.sessionId === undefined ? undefined : liveById.get(participant.sessionId);
+}
+
+function participantAi(participant: CommsParticipant, liveSession: LiveSession | undefined): AgentKind {
+  return liveSession === undefined ? participant.agentKind ?? "claude" : liveSessionAi(liveSession);
+}
+
+// The node's label for any participant, so thread and feed rows name a session the way its node does.
+export function participantLabeler(
+  liveSessions: readonly LiveSession[],
+  lookups: SessionLookups = NO_SESSION_LOOKUPS,
+): (participant: CommsParticipant) => string {
+  const liveById = liveSessionsById(liveSessions);
+  return (participant) => {
+    const liveSession = liveSessionOf(participant, liveById);
+    return nodeLabel(participant, liveSession, sessionAiName(participantAi(participant, liveSession)), lookups);
+  };
+}
+
 // A Claude session with no live process is suspended or ended, so it never shows, not even from a live thread.
-// Background subagents and unresolved names show only while in a live conversation. Other AIs also show while
+// Background subagents and unresolved names show only while in a live thread. Other AIs also show while
 // their terminal is open here or a turn runs.
 function isShownSession(
   participant: CommsParticipant,
   liveSession: LiveSession | undefined,
   agentKind: AgentKind,
-  isInLiveConversation: boolean,
+  isInLiveThread: boolean,
   lookups: SessionLookups,
 ): boolean {
   const { sessionId } = participant;
   if (liveSession === undefined) {
-    return isInLiveConversation && (sessionId === undefined || agentKind !== "claude");
+    return isInLiveThread && (sessionId === undefined || agentKind !== "claude");
   }
   if (liveSession.kind === BACKGROUND_SESSION_KIND) {
-    return isInLiveConversation;
+    return isInLiveThread;
   }
   if (agentKind === "claude") {
     return true;
   }
-  return isInLiveConversation || isWorking(liveSession) || lookups.hasTerminalHere(liveSession.sessionId);
+  return isInLiveThread || isWorking(liveSession) || lookups.hasTerminalHere(liveSession.sessionId);
 }
 
 // The Sessions tree's title, then the agent's own name, then its AI and a short id.
@@ -252,7 +278,12 @@ export function isWorking(liveSession: LiveSession): boolean {
   return liveSession.status === "busy" && !liveSession.isWaitingWithBackgroundShell;
 }
 
-function threadRow(thread: CommsThread, conversations: readonly CommsConversation[], nowMs: number): ThreadRow {
+function threadRow(
+  thread: CommsThread,
+  conversations: readonly CommsConversation[],
+  nowMs: number,
+  labelOf: (participant: CommsParticipant) => string,
+): ThreadRow {
   const lastMessage = thread.messages.at(-1);
   const firstMessage = thread.messages[0];
   const requester = threadRequester(thread, conversations);
@@ -264,8 +295,8 @@ function threadRow(thread: CommsThread, conversations: readonly CommsConversatio
     tone: stateTone(thread.state),
     stateLabel: thread.state,
     metaText: `${thread.messages.length} · ${relativeAge(thread.lastActivityMs, nowMs)}`,
-    fromName: requester?.name ?? firstMessage?.from ?? "",
-    toName: peer?.name ?? firstMessage?.to ?? "",
+    fromName: requester === undefined ? firstMessage?.from ?? "" : labelOf(requester),
+    toName: peer === undefined ? firstMessage?.to ?? "" : labelOf(peer),
     progress: lastMessage?.progress || thread.summary || "",
     conversationId: thread.conversationId,
     isOpen: thread.isOpen,
@@ -287,15 +318,15 @@ export function threadRequester(thread: CommsThread, conversations: readonly Com
   );
 }
 
-function feedRow(item: CommsFeedItem): FeedRow {
+function feedRow(item: CommsFeedItem, labelOf: (participant: CommsParticipant) => string): FeedRow {
   const chip = FEED_CHIP_STATES.has(item.state) ? { tone: stateTone(item.state), label: item.state } : undefined;
   return {
     key: item.key,
     timeLabel: clockTime(item.atMs),
     fromKey: item.from.key,
-    fromName: item.from.name,
+    fromName: labelOf(item.from),
     toKey: item.to.key,
-    toName: item.to.name,
+    toName: labelOf(item.to),
     conversationId: item.conversationId,
     chip,
     text: item.summary || firstBodyLine(item.text),

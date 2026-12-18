@@ -174,7 +174,7 @@ ${CONNECT_SHARED_CSS}
     color: var(--vscode-foreground);
     background: var(--vscode-sideBar-background);
   }
-  .board { position: relative; height: 184px; margin-bottom: var(--s3); }
+  .board { position: relative; height: 200px; margin-bottom: var(--s3); }
   .board[hidden] { display: none; }
   .board svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .edge { fill: none; stroke-width: 1.5; stroke: var(--c); opacity: .5; animation: breathe 2.4s ease-in-out infinite; }
@@ -197,7 +197,7 @@ ${CONNECT_SHARED_CSS}
   .node.busy .jack { border-color: var(--vscode-charts-blue); }
   .node.busy .jack i { background: var(--vscode-charts-blue); }
   .node.linked .jack { box-shadow: 0 0 0 3px color-mix(in srgb, var(--vscode-charts-blue) 22%, transparent); }
-  .node .nm { font: 500 10.5px var(--mono); max-width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+  .node .nm { font: 500 10.5px/13px var(--mono); max-width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
   .node.idle .nm { color: var(--muted); }
   .node .tag {
     position: absolute; top: 100%; margin-top: var(--s1);
@@ -247,6 +247,7 @@ ${comicCss}
   const PACKET_DURATION_MS = 900;
   const PACKET_TRAIL_LENGTH = 12;
   const MAX_PACKETS_PER_UPDATE = 3;
+  const BOARD_PADDING = 4;
   const MODE_TAG_TITLE = "Different permission modes: messages may be held for approval in the receiving session";
 ${CONNECT_SHARED_SCRIPT}
   const board = document.getElementById("board");
@@ -281,6 +282,22 @@ ${CONNECT_SHARED_SCRIPT}
     });
   }
 
+  // A node sits centered on its point and its AI tag hangs below it, so the ring needs more room below than above.
+  function nodeFootprint() {
+    const probe = element("div", "node");
+    probe.style.visibility = "hidden";
+    const nameProbe = element("span", "nm");
+    nameProbe.textContent = "M";
+    const tagProbe = element("span", "tag");
+    tagProbe.textContent = "M";
+    probe.append(element("span", "jack"), nameProbe, tagProbe);
+    board.append(probe);
+    const above = probe.offsetHeight / 2;
+    const below = tagProbe.offsetTop + tagProbe.offsetHeight - above;
+    probe.remove();
+    return { above, below };
+  }
+
   function layoutKeyOf(nodes) {
     return JSON.stringify([nodes.map((node) => node.key), board.clientWidth, board.clientHeight]);
   }
@@ -299,9 +316,10 @@ ${CONNECT_SHARED_SCRIPT}
     }
     const width = board.clientWidth;
     const height = board.clientHeight;
-    boardCenter = { x: width / 2, y: height / 2 + 4 };
+    const footprint = nodeFootprint();
     const radiusX = Math.max(0, width / 2 - 48);
-    const radiusY = Math.max(0, height / 2 - 30);
+    const radiusY = Math.max(0, (height - footprint.above - footprint.below - 2 * BOARD_PADDING) / 2);
+    boardCenter = { x: width / 2, y: BOARD_PADDING + footprint.above + radiusY };
     nodes.forEach((node, index) => {
       const angle = -Math.PI / 2 + (index * 2 * Math.PI) / nodes.length;
       nodePositions[node.key] = { x: boardCenter.x + radiusX * Math.cos(angle), y: boardCenter.y + radiusY * Math.sin(angle) };
