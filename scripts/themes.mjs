@@ -50,12 +50,12 @@ export const THEMES = {
   },
   comic: {
     label: "Overseer Comic", kind: "dark", finish: "sleek", sectionLines: "gutter",
-    deep: "#030406", editor: "#080C12", side: "#0A0F16", header: "#0D131C", raised: "#121A26", border: "#1C2836",
-    hover: "#121C29", select: "#1D2F45", inactiveSelect: "#152130",
-    fg: "#D5DCE8", muted: "#A3AFC2", faint: "#7C889C",
-    accent: "#F5B700", accentHi: "#FFD24A", onAccent: "#0A0D12",
-    red: "#F47C78", orange: "#F09A5E", yellow: "#F2C94C", green: "#7CC9A0", blue: "#8FB8EA", purple: "#B3A4EE", cyan: "#86CFE0", pink: "#E59ABF",
-    kw: "#F09A5E", fn: "#8FB8EA", str: "#F2C94C", num: "#9CC3F0", type: "#86CFE0", cnst: "#9CC3F0", prop: "#C9D3E2", cmt: "#7C889C", punc: "#A3AFC2",
+    deep: "#04070E", editor: "#0C1220", side: "#101A2B", header: "#16243A", raised: "#1B2B43", border: "#354967",
+    hover: "#1D304B", select: "#253E60", inactiveSelect: "#1D324F",
+    fg: "#F6F3E9", muted: "#BBCBE1", faint: "#91A5C2",
+    accent: "#FFCA36", accentHi: "#FFDF77", onAccent: "#090F1C",
+    red: "#FF8985", orange: "#FF9A52", yellow: "#FFCE51", green: "#69E1BA", blue: "#90C8FF", purple: "#C2AEFF", cyan: "#70E0EA", pink: "#FFA3C6",
+    kw: "#FF927E", fn: "#90C8FF", str: "#FFDA75", num: "#C2AEFF", type: "#70E0EA", cnst: "#C2AEFF", prop: "#E0E9F7", cmt: "#91A5C2", punc: "#BBCBE1",
     roles: { secondary: "blue", param: "cyan", tag: "orange", attr: "yellow", brackets: ["blue", "orange", "cyan", "purple"], elsewhere: "purple", duplicate: "red", ready: "orange", groupIcons: ["blue", "orange", "cyan", "purple"] },
   },
   parchment: {
@@ -1072,6 +1072,7 @@ const tabSpotlightColors = (theme) => ({
 // Every tab spotlight value an earlier release copied into user settings, from `git log -p -- src/themeTabSpotlight.ts`.
 // The extension treats a stored value found here as its own and upgrades it. Add the old value when a shipped one changes.
 const SHIPPED_TAB_SPOTLIGHT_HISTORY = {
+  "Overseer Comic": { "tab.activeBackground": ["#1D2F45"], "tab.unfocusedActiveBackground": ["#080C12"], "tab.activeBorderTop": ["#F5B700"] },
   "Overseer Hoard": { "tab.unfocusedActiveBackground": ["#0D0C0A"] },
   "Overseer Ember": { "tab.unfocusedActiveBackground": ["#100A07"] },
   "Overseer Frost": { "tab.unfocusedActiveBackground": ["#060B14"] },

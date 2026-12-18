@@ -1,13 +1,51 @@
 import { describe, expect, it } from "vitest";
+import type * as vscode from "vscode";
 import { CorePanelProvider } from "../../src/corePanel";
 import { DragonPanelProvider } from "../../src/dragonPanel";
 import type { SceneEventDirector } from "../../src/sceneEvents";
 import { EVENT_SECONDS } from "../../src/sceneEventSchedule";
 import { FakeBattery, SceneHost, SceneHostOptions } from "../fakes/sceneHost";
+import { Disposable, FakeWebviewView, Uri } from "../fakes/vscode";
 
 const noEvents = { attach: () => undefined } as unknown as SceneEventDirector;
-const djauntScene = (options?: SceneHostOptions) => new SceneHost((view) => new DragonPanelProvider(noEvents).resolveWebviewView(view), options);
+const EXTENSION_URI = Uri.file("/extension") as unknown as vscode.Uri;
+const noSessions = { turnStatuses: () => new Map(), onDidChange: () => new Disposable() };
+const noFocus = { focusedSessionId: () => undefined, onDidChange: () => new Disposable() };
+const djauntProvider = () =>
+  new DragonPanelProvider({ extensionUri: EXTENSION_URI, sceneEvents: noEvents, liveMonitor: noSessions, sessionFocus: noFocus });
+const djauntScene = (options?: SceneHostOptions) => new SceneHost((view) => djauntProvider().resolveWebviewView(view), options);
 const coreScene = (options?: SceneHostOptions) => new SceneHost((view) => new CorePanelProvider(noEvents).resolveWebviewView(view), options);
+
+function resolvedView(provider: vscode.WebviewViewProvider): FakeWebviewView {
+  const view = new FakeWebviewView();
+  void provider.resolveWebviewView(view as unknown as vscode.WebviewView, {} as vscode.WebviewViewResolveContext, {} as vscode.CancellationToken);
+  return view;
+}
+
+function contentSecurityPolicy(html: string): { policy: string; nonce: string } {
+  const policy = /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)![1];
+  const nonce = /'nonce-([^']*)'/.exec(policy)![1];
+  return { policy, nonce };
+}
+
+describe("decorative scene media", () => {
+  it("keeps Core's page closed to every file", () => {
+    const view = resolvedView(new CorePanelProvider(noEvents));
+    const { policy, nonce } = contentSecurityPolicy(view.webview.html);
+    expect(policy).toBe(`default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';`);
+    expect(view.webview.options).toEqual({ enableScripts: true, localResourceRoots: [] });
+    expect(view.webview.html).not.toContain('id="backdrop"');
+  });
+
+  it("lets Djaunt load only the helmet folder from the webview's own source", () => {
+    const view = resolvedView(djauntProvider());
+    const { policy, nonce } = contentSecurityPolicy(view.webview.html);
+    expect(policy).toBe(`default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}' fake-csp; connect-src fake-csp;`);
+    const { localResourceRoots } = view.webview.options as { localResourceRoots: Uri[] };
+    expect(localResourceRoots.map((root) => root.fsPath)).toEqual(["/extension/media/helmet"]);
+    expect(view.webview.html).toContain(`<script src="file:///extension/media/helmet/viewer.js" nonce="${nonce}"></script>`);
+  });
+});
 
 function framesIn(scene: SceneHost, seconds: number): number {
   const before = scene.frameTimes.length;
@@ -122,4 +160,47 @@ describe("scene events", () => {
       }
     });
   }
+});
+
+type HelmetPose = { jaw: number; position: number[] };
+
+function fakeHelmetViewer(poses: HelmetPose[], options: { fails?: boolean } = {}) {
+  const viewer = { draw: (pose: HelmetPose) => poses.push(pose) };
+  return { HelmetViewer: { create: () => (options.fails ? Promise.reject(new Error("WebGL 2 is unavailable")) : Promise.resolve(viewer)) } };
+}
+
+describe("Djaunt helmet", () => {
+  const widestJaw = (poses: HelmetPose[]) => Math.max(...poses.map((pose) => pose.jaw));
+
+  it("talks while an agent works and stops once it is idle", async () => {
+    const poses: HelmetPose[] = [];
+    const scene = djauntScene({ windowProperties: fakeHelmetViewer(poses) });
+    await settle();
+    scene.play(1);
+    expect(poses.length).toBeGreaterThan(20);
+    const idleJaw = widestJaw(poses);
+    poses.length = 0;
+    scene.send({ type: "working", isWorking: true });
+    scene.play(2);
+    expect(widestJaw(poses)).toBeGreaterThan(idleJaw + 0.3);
+    scene.send({ type: "working", isWorking: false });
+    scene.play(2);
+    poses.length = 0;
+    scene.play(1);
+    expect(widestJaw(poses)).toBeLessThan(idleJaw + 0.02);
+  });
+
+  it("keeps the view running when the helmet can't load", async () => {
+    const scene = djauntScene({ windowProperties: fakeHelmetViewer([], { fails: true }) });
+    await settle();
+    expectFramesPerSecond(scene, 30);
+  });
+
+  it("keeps the 2D canvas under budget while the helmet draws", async () => {
+    const scene = djauntScene({ windowProperties: fakeHelmetViewer([]) });
+    await settle();
+    scene.send({ type: "working", isWorking: true });
+    const busiestFrame = Math.max(...Array.from({ length: 40 }, () => scene.callsPerFrame(0.1)));
+    expect(busiestFrame).toBeLessThan(50);
+  });
 });

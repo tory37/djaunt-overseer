@@ -1,36 +1,59 @@
 import * as vscode from "vscode";
+import { isAgentWorking } from "./agentWorking";
 import { resolveDecorativeScene } from "./decorativeScene";
 import { HACKER_TICKER_SCRIPT } from "./hackerTicker";
-import { MASK_MARK_PATHS, MASK_MARK_VIEW_BOX } from "./maskMark";
+import type { LiveSessionMonitor } from "./liveSessions";
 import type { SceneEventDirector } from "./sceneEvents";
+import type { SessionFocusTracker } from "./sessionFocus";
 
 export const DRAGON_PANEL_VIEW_ID = "overseer.dragon";
 
 const TICKER_SETTING = "overseer.views.ticker";
 
-// Decorative only: the dragon mask logo as a 3D point cloud on a loop, its half of the ERROR, HACK, and DEFENSE bits, and
-// the hacker ticker strip along the bottom. It reads nothing and does nothing.
+export interface DragonPanelDependencies {
+  extensionUri: vscode.Uri;
+  sceneEvents: SceneEventDirector;
+  liveMonitor: Pick<LiveSessionMonitor, "turnStatuses" | "onDidChange">;
+  sessionFocus: Pick<SessionFocusTracker, "focusedSessionId" | "onDidChange">;
+}
+
+// Decorative: the dragon helmet floats around the view and talks while an agent works, plays its half of the ERROR,
+// HACK, and DEFENSE bits, and runs the hacker ticker strip along the bottom. It reads only whether an agent is working.
 export class DragonPanelProvider implements vscode.WebviewViewProvider {
-  constructor(private readonly sceneEvents: SceneEventDirector) {}
+  constructor(private readonly dependencies: DragonPanelDependencies) {}
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
+    const { extensionUri, sceneEvents, liveMonitor, sessionFocus } = this.dependencies;
+    const helmetFolder = vscode.Uri.joinPath(extensionUri, "media", "helmet");
+    const helmetMedia = { folder: helmetFolder, scripts: [vscode.Uri.joinPath(helmetFolder, "viewer.js")] };
     const render = () => {
       const strip = vscode.workspace.getConfiguration().get<boolean>(TICKER_SETTING, true);
-      resolveDecorativeScene(webviewView, "Djaunt", readouts(strip), dragonScript(strip));
+      resolveDecorativeScene(webviewView, "Djaunt", readouts(strip), dragonScript(strip), helmetMedia);
+    };
+    const postWorking = () => {
+      const isWorking = isAgentWorking(liveMonitor.turnStatuses(), sessionFocus.focusedSessionId());
+      void webviewView.webview.postMessage({ type: "working", isWorking });
     };
     render();
-    const configListener = vscode.workspace.onDidChangeConfiguration((change) => {
-      if (change.affectsConfiguration(TICKER_SETTING)) render();
-    });
-    webviewView.onDidDispose(() => configListener.dispose());
-    this.sceneEvents.attach(webviewView);
+    const listeners = [
+      vscode.workspace.onDidChangeConfiguration((change) => {
+        if (change.affectsConfiguration(TICKER_SETTING)) render();
+      }),
+      liveMonitor.onDidChange(postWorking),
+      sessionFocus.onDidChange(postWorking),
+      webviewView.webview.onDidReceiveMessage((message: { type?: unknown } | undefined) => {
+        if (message?.type === "ready") postWorking();
+      }),
+    ];
+    webviewView.onDidDispose(() => listeners.forEach((listener) => listener.dispose()));
+    sceneEvents.attach(webviewView);
   }
 }
 
 function readouts(strip: boolean): string {
   const bottom = strip ? "above-strip" : "bottom";
-  return `<div class="readout top left"><span class="live">djaunt</span> // mark</div>
-<div class="readout top right" id="points"></div>
+  return `<div class="readout top left"><span class="live">djaunt</span> // helmet</div>
+<div class="readout top right" id="agent">agent idle</div>
 <div class="readout ${bottom} left" id="stage"></div>
 <div class="readout ${bottom} right" id="clock"></div>`;
 }
@@ -41,64 +64,233 @@ function dragonScript(strip: boolean): string {
 }
 
 const DRAGON_SCRIPT = `
-  const MARK_VIEW_BOX = ${JSON.stringify(MASK_MARK_VIEW_BOX)};
-  const MARK_PATHS = ${JSON.stringify(MASK_MARK_PATHS)};
   const stageLabel = document.getElementById("stage");
   const clockLabel = document.getElementById("clock");
-  const dragon = buildDragon();
-  document.getElementById("points").textContent = "pts " + dragon.points.length;
-  const LOOP_SECONDS = 16;
-  const STAGES = [[2, "assemble"], [9, "spin"], [11.5, "ripple"], [13.5, "glitch"], [16, "scatter"]];
+  const agentLabel = document.getElementById("agent");
+  const helmetCanvas = document.getElementById("backdrop");
 
-  // Rasterizes the mark, then samples it into a point cloud: both faces, plus edge rings through the depth.
-  function buildDragon() {
-    const [minX, minY, viewWidth, viewHeight] = MARK_VIEW_BOX;
-    const columns = 96;
-    const rows = Math.round(columns * viewHeight / viewWidth);
-    const mask = document.createElement("canvas");
-    mask.width = columns;
-    mask.height = rows;
-    const maskContext = mask.getContext("2d");
-    maskContext.scale(columns / viewWidth, rows / viewHeight);
-    maskContext.translate(-minX, -minY);
-    MARK_PATHS.forEach((path) => maskContext.fill(new Path2D(path), "evenodd"));
-    const alpha = maskContext.getImageData(0, 0, columns, rows).data;
-    const filled = (column, row) => column >= 0 && row >= 0 && column < columns && row < rows && alpha[(row * columns + column) * 4 + 3] > 96;
-    const thickness = 0.14;
-    const points = [];
-    const add = (column, row, z, kind) => {
-      const x = (column / columns) * 2 - 1;
-      const y = (1 - row / rows * 2) * (rows / columns);
-      const direction = [Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1];
-      const length = Math.hypot(...direction) || 1;
-      const reach = 1.2 + Math.random() * 1.6;
-      points.push({ home: [x, y, z], scatter: direction.map((value) => (value / length) * reach), row, kind, delay: Math.random() * 0.4 });
-    };
-    for (let row = 0; row < rows; row++) {
-      for (let column = 0; column < columns; column++) {
-        if (!filled(column, row)) continue;
-        const edge = !filled(column - 1, row) || !filled(column + 1, row) || !filled(column, row - 1) || !filled(column, row + 1);
-        if ((row + column) % 2 === 0) { add(column, row, thickness, "front"); add(column, row, -thickness, "back"); }
-        if (edge) [-0.5, 0, 0.5].forEach((depth) => add(column, row, depth * 2 * thickness, "side"));
-      }
+  // Every motion number lives here, so tuning is one place. Lengths are model units: the helmet is about 2 tall.
+  const MOTION = {
+    distance: 10, yaw: 0.55, pitch: 0.1,
+    bobHeight: 0.08, bobSpeed: 2.6,
+    dartEverySeconds: [2.2, 4.0], dartReach: { side: 0.8, up: 0.7, depth: 0.6 }, dartStiffness: 26, dartDamping: 8,
+    facingFollow: 1.6, maxHeading: 0.5, yawSway: 0.9, yawSwaySpeed: 0.5, pitchSway: 0.25, pitchSwaySpeed: 0.8,
+    trickChance: 0.4, trickSeconds: 1.6,
+    idleJaw: 0.04, jawSpeed: 11, jawOpen: 0.9, jawBeatSpeed: 3.7,
+    idleDriftBack: 1.5, idleDriftSpeed: 0.23,
+    dollySeconds: 11, dollyFarthest: -4, dollyNearest: 1.5,
+    moveGapSeconds: [8, 22],
+    moves: {
+      eye: { weight: 0.3, seconds: 4.5 },
+      loopZoom: { weight: 0.25, seconds: 3.4 },
+      flyBy: { weight: 0.25, seconds: 3 },
+      retreat: { weight: 0.2, seconds: 4 },
+    },
+    eyeDistance: 0.8, eyeYaw: 0.3, eyePitch: 0.05,
+    loopZoomDistance: 3, flyByReach: 3.2, flyByClosest: 6, flyByYaw: 0.8, flyByBank: 0.35, retreatDepth: 7,
+    talkEaseSeconds: 0.6, errorShake: 0.1,
+  };
+  const HELMET_HALF_WIDTH = 0.95;
+  const HELMET_HALF_HEIGHT = 1.05;
+  const HELMET_HEIGHT_SHARE = 0.55;
+  const HELMET_WIDTH_SHARE = 0.6;
+  // The center of the amber lens on the helmet's left side, in model units, measured from helmet.glb. The right
+  // lens mirrors it across x.
+  const LEFT_EYE_CENTER = [0.427, -0.03, 0.572];
+  // viewer.js sets its focal length to 4.4 times the canvas's short side.
+  const VIEWER_FOCAL_PER_SHORT_SIDE = 4.4;
+  const DART_SETTLED_SECONDS = 0.8;
+  const SPEED_SAMPLE_SECONDS = 0.02;
+  const TRICK_AXES = [0, 1, 2];
+  const FULL_TURN = Math.PI * 2;
+  const QUIET_TALK = 0.05;
+
+  // Each view picks its own run of darts and moves, so a view open all day doesn't replay the same order.
+  const RUN_SEED = Math.random() * 1000;
+  const seeded = (seed) => { const wave = Math.sin((seed + RUN_SEED) * 127.1 + 311.7) * 43758.5453; return wave - Math.floor(wave); };
+
+  // Without WebGL 2 (an old GPU, or a test page) there is no helmet, and the rest of the view runs as usual.
+  let helmet = null;
+  function createHelmet() {
+    if (window.HelmetViewer === undefined) return;
+    window.HelmetViewer.create(helmetCanvas).then((viewer) => {
+      helmet = viewer;
+      helmetCanvas.style.display = "";
+    }, () => { helmet = null; });
+  }
+  createHelmet();
+  // A GPU reset or a sleep loses the context. The view lives all day, so it builds the helmet again once the
+  // context comes back instead of staying blank.
+  helmetCanvas.addEventListener("webglcontextlost", (lost) => {
+    lost.preventDefault();
+    helmet = null;
+  });
+  helmetCanvas.addEventListener("webglcontextrestored", createHelmet);
+
+  let isWorking = false, talk = 0, lastSeconds = null;
+  window.addEventListener("message", (message) => {
+    const data = message.data;
+    if (!data || data.type !== "working") return;
+    isWorking = data.isWorking === true;
+    agentLabel.textContent = isWorking ? "agent working" : "agent idle";
+  });
+
+  // Talking eases in and out, so the jaw and the camera glide never snap.
+  function easeTalk(seconds) {
+    const elapsed = lastSeconds === null ? 0 : Math.min(0.25, Math.max(0, seconds - lastSeconds));
+    lastSeconds = seconds;
+    talk += ((isWorking ? 1 : 0) - talk) * (1 - Math.exp(-elapsed / MOTION.talkEaseSeconds));
+    if (talk < 0.01) {
+      if (talkClock > 0) talkMove = { ...talkMove, next: moveGap(talkMove.index) };
+      talkClock = 0;
+    } else {
+      talkClock += elapsed * talk;
     }
-    return { points, rows };
   }
 
-  // One loop: assemble, spin, ripple, glitch, scatter. The scatter ends where the next assemble starts.
-  // During HACK the cloud blows apart, then pulls back together for the reveal.
-  function hackGather(event) {
-    if (event === null || event.kind !== "hack" || event.age >= HACK_REVEAL_SECONDS) return -1;
-    return event.age < 0.6 ? easeInOut(event.age / 0.6) : 1 - easeInOut((event.age - 0.6) / (HACK_REVEAL_SECONDS - 0.6));
+  // While talking it drifts between near and far. Every so often it does one move, picked at random.
+  let talkClock = 0;
+  const smoothstep = (from, to, value) => { const t = Math.min(1, Math.max(0, (value - from) / (to - from))); return t * t * (3 - 2 * t); };
+  const blend = (from, to, share) => from + (to - from) * share;
+  function dollyWave() {
+    return 0.5 - 0.5 * Math.cos(FULL_TURN * talkClock / MOTION.dollySeconds);
   }
 
-  // During DEFENSE the cloud bristles at the alert, holds tight while blocking, and bursts once when safe.
-  function defenseSpread(event, point, seconds) {
-    if (event === null || event.kind !== "defense") return -1;
-    if (event.beat === 0) return 0.015 + 0.035 * (0.5 + 0.5 * Math.sin(seconds * 38 + point.row * 1.7 + point.delay * 40));
-    if (event.beat === 2) return 0.02 * Math.random();
-    if (event.beat === 3 && event.beatAge < 0.7) return 0.4 * (1 - easeInOut(event.beatAge / 0.7));
-    return 0;
+  function moveGap(index) {
+    const [shortest, longest] = MOTION.moveGapSeconds;
+    return shortest + seeded(index * 7.7) * (longest - shortest);
+  }
+
+  function pickMove(index) {
+    const roll = seeded(index * 1.9);
+    let reached = 0;
+    for (const [kind, move] of Object.entries(MOTION.moves)) {
+      reached += move.weight;
+      if (roll < reached) return kind;
+    }
+    return "eye";
+  }
+
+  // A move is scheduled on talking time but plays on the view's clock, so once started it always finishes, even
+  // when the agent stops partway.
+  let talkMove = { index: 0, kind: "eye", side: 1, startSeconds: null, next: moveGap(0) };
+  function advanceTalkMove(seconds) {
+    if (talkClock === 0 || talkClock < talkMove.next) return;
+    const index = talkMove.index + 1;
+    const kind = pickMove(index);
+    const side = seeded(index * 3.1) < 0.5 ? -1 : 1;
+    talkMove = { index, kind, side, startSeconds: seconds, next: talkClock + MOTION.moves[kind].seconds + moveGap(index) };
+  }
+
+  // How far through the current move, and how strongly it holds: 0 outside it, easing up to 1 and back down.
+  function talkMoveProgress(seconds) {
+    if (talkMove.startSeconds === null) return null;
+    const progress = (seconds - talkMove.startSeconds) / MOTION.moves[talkMove.kind].seconds;
+    if (progress <= 0 || progress >= 1) return null;
+    return { progress, strength: smoothstep(0, 0.3, progress) * (1 - smoothstep(0.7, 1, progress)) };
+  }
+
+  // The viewer's own rotation math, column-major, so the close-up can find where the eye lands.
+  const rotatePoint = (m, v) => [0, 1, 2].map((i) => m[i] * v[0] + m[i + 3] * v[1] + m[i + 6] * v[2]);
+  const multiply = (a, b) => [0, 3, 6].flatMap((i) => rotatePoint(a, b.slice(i, i + 3)));
+  function orientation([x, y, z]) {
+    const pitchMatrix = [1, 0, 0, 0, Math.cos(x), Math.sin(x), 0, -Math.sin(x), Math.cos(x)];
+    const yawMatrix = [Math.cos(y), 0, -Math.sin(y), 0, 1, 0, Math.sin(y), 0, Math.cos(y)];
+    const rollMatrix = [Math.cos(z), Math.sin(z), 0, -Math.sin(z), Math.cos(z), 0, 0, 0, 1];
+    return multiply(rollMatrix, multiply(pitchMatrix, yawMatrix));
+  }
+
+  // The pose that puts a point of the helmet dead center, a given distance from the camera.
+  function closeUpPose(scale, point, rotation, fromCamera) {
+    const placed = rotatePoint(orientation(rotation), point).map((value) => value * scale);
+    return {
+      position: [-placed[0], -placed[1], MOTION.distance - fromCamera - placed[2]],
+      rotation,
+    };
+  }
+
+  // Where the current move wants the helmet, or null when there is no move. Each move fades in and out through
+  // its strength, so the roaming pose takes over again without a jump. A loop or a spin is a separate full turn
+  // added as is: it ends at a whole turn, which looks the same as none, so it never has to unwind.
+  const NO_SPIN = [0, 0, 0];
+  function talkMovePose(roaming, layout, seconds) {
+    const current = talkMoveProgress(seconds);
+    if (current === null) return null;
+    const { progress, strength } = current;
+    const side = talkMove.side;
+    const turn = side * FULL_TURN * easeInOut(progress);
+    if (talkMove.kind === "eye") {
+      const eye = [side * LEFT_EYE_CENTER[0], LEFT_EYE_CENTER[1], LEFT_EYE_CENTER[2]];
+      return { strength, spin: NO_SPIN, ...closeUpPose(layout.scale, eye, [MOTION.eyePitch, -side * MOTION.eyeYaw, 0], MOTION.eyeDistance) };
+    }
+    if (talkMove.kind === "loopZoom") {
+      return { strength, spin: [turn, 0, 0], ...closeUpPose(layout.scale, [0, 0, 0], [MOTION.pitch, side * MOTION.yaw, 0], MOTION.loopZoomDistance) };
+    }
+    if (talkMove.kind === "flyBy") {
+      const across = side * (1 - 2 * progress) * MOTION.flyByReach;
+      return {
+        strength,
+        spin: NO_SPIN,
+        position: [across, roaming.position[1], MOTION.flyByClosest],
+        rotation: [MOTION.pitch, -side * MOTION.flyByYaw, side * MOTION.flyByBank * Math.sin(Math.PI * progress)],
+      };
+    }
+    return {
+      strength,
+      spin: [0, turn, 0],
+      position: [roaming.position[0], roaming.position[1], roaming.position[2] - MOTION.retreatDepth],
+      rotation: roaming.rotation,
+    };
+  }
+
+  // Now and then a dart ends in a trick: a full spin, a loop, or a barrel roll. Only while quiet, with no move
+  // running, so a trick never stacks on a move's own turn.
+  function trickTurn(seconds) {
+    if (!dart.hasTrick) return [0, 0, 0];
+    const progress = (seconds - dart.start) / MOTION.trickSeconds;
+    if (progress <= 0 || progress >= 1) return [0, 0, 0];
+    const axis = TRICK_AXES[Math.floor(seeded(dart.index * 2.3) * TRICK_AXES.length)];
+    const direction = seeded(dart.index * 4.1) < 0.5 ? -1 : 1;
+    return TRICK_AXES.map((index) => index === axis ? direction * FULL_TURN * easeInOut(progress) : 0);
+  }
+  const isTricking = (seconds) => trickTurn(seconds).some((turn) => turn !== 0);
+
+  // x and y are shares of the room the view leaves around the helmet; z is model units toward the camera.
+  function dartTarget(index) {
+    const { side, up, depth } = MOTION.dartReach;
+    return [(seeded(index) * 2 - 1) * side, (seeded(index + 0.37) * 2 - 1) * up, (seeded(index + 0.71) * 2 - 1) * depth, seeded(index + 0.53) * 2 - 1];
+  }
+
+  function dartInterval(index) {
+    const [shortest, longest] = MOTION.dartEverySeconds;
+    return shortest + seeded(index * 3.3) * (longest - shortest);
+  }
+
+  // Time spent hidden doesn't count: a view shown again starts its next dart now instead of catching up.
+  let dart = { index: 0, start: 0, next: dartInterval(0), hasTrick: false };
+  function advanceDart(seconds) {
+    if (seconds - dart.next > MOTION.dartEverySeconds[1]) dart.next = seconds;
+    while (seconds >= dart.next) {
+      const index = dart.index + 1;
+      const isQuiet = talkClock === 0 && talk < QUIET_TALK && talkMoveProgress(seconds) === null;
+      const hasTrick = isQuiet && seeded(index * 5.9) < MOTION.trickChance;
+      dart = { index, start: dart.next, next: dart.next + dartInterval(index), hasTrick };
+    }
+  }
+
+  // How much of the last dart is still left to travel: 1 at its start, then a damped spring that overshoots a little.
+  function dartLeft(age) {
+    const natural = Math.sqrt(MOTION.dartStiffness);
+    const dampingRatio = MOTION.dartDamping / (2 * natural);
+    const damped = natural * Math.sqrt(Math.max(0.0001, 1 - dampingRatio * dampingRatio));
+    return Math.exp(-dampingRatio * natural * age) * (Math.cos(damped * age) + (dampingRatio * natural / damped) * Math.sin(damped * age));
+  }
+
+  // How fast the dart is moving, about 1 at its fastest: 0 at the start and as it settles, so the head turns
+  // toward where it heads without snapping when a new dart begins.
+  function dartSpeed(age) {
+    const travelled = dartLeft(age) - dartLeft(age + SPEED_SAMPLE_SECONDS);
+    return travelled / SPEED_SAMPLE_SECONDS / Math.sqrt(MOTION.dartStiffness) * Math.E;
   }
 
   // The scene lives above the ticker strip. Big text centers there too.
@@ -109,105 +301,89 @@ const DRAGON_SCRIPT = `
     return { ...rest, centerY: ratio / 2, maxHeight: maxHeight * ratio };
   };
 
-  // When Core's globe bursts, a burst from the mark's center paints it the same tint.
-  const TINT_BURST_SECONDS = 0.8;
-  let tintBurst = { start: -1, from: 0, to: 0 };
-  onTint((index, isBurst) => {
-    tintBurst = isBurst ? { start: null, from: tintBurst.to, to: index } : { start: -1, from: index, to: index };
-  });
-
-  const cloud = pixelLayer();
-
-  // One square in device pixels. Its edges take the smaller of the two overlaps, the way the GPU softens a fillRect.
-  function plotSquare(left, top, size, [red, green, blue, colorAlpha], alpha) {
-    const { pixels, columns, rows } = cloud;
-    const right = left + size, bottom = top + size;
-    const firstColumn = Math.max(0, Math.floor(left)), endColumn = Math.min(columns, Math.ceil(right));
-    const endRow = Math.min(rows, Math.ceil(bottom));
-    for (let row = Math.max(0, Math.floor(top)); row < endRow; row++) {
-      const rowCoverage = Math.min(bottom, row + 1) - Math.max(top, row);
-      for (let column = firstColumn; column < endColumn; column++) {
-        const coverage = Math.min(rowCoverage, Math.min(right, column + 1) - Math.max(left, column));
-        const at = row * columns + column;
-        const over = coverage * colorAlpha * alpha;
-        blendPixel(pixels, at, red, green, blue, over, alphaOf(pixels[at]) * (1 - over));
-      }
-    }
+  // The helmet shrinks to fit a small view, and roams the room left around it.
+  function helmetLayout() {
+    const unitsPerPixel = MOTION.distance / (VIEWER_FOCAL_PER_SHORT_SIDE / 2 * Math.min(width, height));
+    const heightFit = HELMET_HEIGHT_SHARE * sceneHeight() * unitsPerPixel / (2 * HELMET_HALF_HEIGHT);
+    const widthFit = HELMET_WIDTH_SHARE * width * unitsPerPixel / (2 * HELMET_HALF_WIDTH);
+    const scale = Math.min(1, heightFit, widthFit);
+    return {
+      scale,
+      unitsPerPixel,
+      roomX: Math.max(0, width / 2 * unitsPerPixel - HELMET_HALF_WIDTH * scale),
+      roomY: Math.max(0, sceneHeight() / 2 * unitsPerPixel - HELMET_HALF_HEIGHT * scale),
+      centerY: STRIP_HEIGHT / 2 * unitsPerPixel,
+    };
   }
 
-  const tintInks = (tint) => ({ dot: rgbaOf(tint.dot), line: rgbaOf(tint.line), ring: rgbaOf(tint.ring) });
+  function helmetPose(seconds, layout, event) {
+    const from = dartTarget(dart.index - 1), to = dartTarget(dart.index);
+    const left = dartLeft(seconds - dart.start);
+    const [shareX, shareY, depth, facing] = to.map((value, axis) => value + (from[axis] - value) * left);
+    const heading = Math.max(-MOTION.maxHeading, Math.min(MOTION.maxHeading, (to[0] - from[0]) * dartSpeed(seconds - dart.start)));
+    const yaw = MOTION.yaw * facing + MOTION.yawSway * Math.sin(seconds * MOTION.yawSwaySpeed) + MOTION.facingFollow * heading;
+    const pitch = MOTION.pitch + MOTION.pitchSway * Math.sin(seconds * MOTION.pitchSwaySpeed);
+    const trick = trickTurn(seconds);
+    const jawFlap = MOTION.jawOpen * Math.max(0, Math.sin(seconds * MOTION.jawSpeed)) * (0.55 + 0.45 * Math.sin(seconds * MOTION.jawBeatSpeed));
+    const wave = dollyWave();
+    const idleDrift = -MOTION.idleDriftBack * (0.5 + 0.5 * Math.sin(seconds * MOTION.idleDriftSpeed));
+    const towardCamera = depth + blend(idleDrift, blend(MOTION.dollyFarthest, MOTION.dollyNearest, wave), talk);
+    // Scaled by depth, so coming closer grows the helmet without sliding it across the view.
+    const perspective = (MOTION.distance - towardCamera) / MOTION.distance;
+    const isShaking = event !== null && event.kind === "error" && event.age < ERROR_FLASH_SECONDS;
+    const shake = () => isShaking ? (Math.random() - 0.5) * 2 * MOTION.errorShake : 0;
+    const bob = MOTION.bobHeight * Math.sin(seconds * MOTION.bobSpeed);
+    const roaming = {
+      position: [
+        (shareX * layout.roomX) * perspective,
+        (shareY * layout.roomY + layout.centerY + bob) * perspective,
+        towardCamera,
+      ],
+      rotation: [pitch, yaw, 0],
+    };
+    const move = talkMovePose(roaming, layout, seconds) ?? { strength: 0, spin: NO_SPIN, ...roaming };
+    const moveShare = talk * move.strength;
+    return {
+      position: roaming.position.map((value, axis) => blend(value, move.position[axis], moveShare) + (axis < 2 ? shake() : 0)),
+      rotation: roaming.rotation.map((value, axis) => blend(value, move.rotation[axis], moveShare) + move.spin[axis] + trick[axis] + (axis === 2 ? shake() : 0)),
+      scale: layout.scale,
+      distance: MOTION.distance,
+      jaw: MOTION.idleJaw + (jawFlap - MOTION.idleJaw) * talk,
+      moveShare,
+    };
+  }
 
-  // How far the loop has pulled a point toward its scatter spot: in from it, at home, then back out.
-  function loopGather(loop, delay) {
-    if (loop < 2) return 1 - easeInOut(clamp01((loop / 2 - delay) / (1 - delay)));
-    if (loop < 13.5) return 0;
-    return easeInOut(clamp01(((loop - 13.5) / 2.5 - delay) / (1 - delay)));
+  function motionStage(seconds, pose) {
+    if (pose !== null && pose.moveShare > 0.5) return talkMove.kind;
+    if (isTricking(seconds)) return "trick";
+    if (talk > 0.5) return "talk";
+    return seconds - dart.start < DART_SETTLED_SECONDS ? "dart" : "hover";
+  }
+
+  function drawHelmet(seconds, event) {
+    if (helmetCanvas.width !== canvas.width || helmetCanvas.height !== canvas.height) {
+      helmetCanvas.width = canvas.width;
+      helmetCanvas.height = canvas.height;
+    }
+    const layout = helmetLayout();
+    const pose = helmetPose(seconds, layout, event);
+    try {
+      helmet.draw(pose);
+    } catch {
+      helmet = null;
+      helmetCanvas.style.display = "none";
+      return null;
+    }
+    return pose;
   }
 
   function draw(seconds, event) {
-    const half = Math.min(width, sceneHeight()) * 0.4;
-    if (half < 12 || dragon.points.length === 0) return;
-    const centerX = width / 2;
-    const centerY = sceneHeight() / 2;
-    const loop = seconds % LOOP_SECONDS;
-    const spin = seconds * 0.9 + (loop > 2 && loop < 9 ? easeInOut((loop - 2) / 7) * Math.PI * 2 : loop >= 9 ? Math.PI * 2 : 0);
-    const tilt = Math.sin(seconds * 0.6) * 0.25;
-    const ripple = loop > 9 && loop < 11.5 ? Math.sin(((loop - 9) / 2.5) * Math.PI) : 0;
-    const erroring = (event !== null && event.kind === "error" && event.age < ERROR_FLASH_SECONDS)
-      || (event !== null && event.kind === "defense" && event.beat === 2);
-    const glitching = erroring || (loop > 11.5 && loop < 13.5);
-    const forcedGather = hackGather(event);
-    const glitchSeed = Math.floor(seconds * 12);
-    const scanX = loop > 2 && loop < 9 ? Math.sin(seconds * 2.2) * 0.9 : 9;
-    if (tintBurst.start === null) tintBurst.start = seconds;
-    const burstAge = tintBurst.start < 0 ? 1 : (seconds - tintBurst.start) / TINT_BURST_SECONDS;
-    if (burstAge >= 1) tintBurst.start = -1;
-    const bursting = burstAge < 1;
-    const front = bursting ? 1.15 * (1 - Math.pow(1 - burstAge, 2)) : 9;
-    // Events recolor the whole scene, so the mark shows the theme's own look under them.
-    const tintList = tints();
-    const newTint = tintInks(event === null ? tintList[tintBurst.to] : tintList[0]);
-    const oldTint = event === null && bursting ? tintInks(tintList[tintBurst.from]) : newTint;
-
-    cloud.clear(canvas.width, canvas.height);
-    const { a: scale, e: shiftX, f: shiftY } = context.getTransform();
-    const cosSpin = Math.cos(spin), sinSpin = Math.sin(spin), cosTilt = Math.cos(tilt), sinTilt = Math.sin(tilt);
-    let alpha = 1;
-    dragon.points.forEach((point) => {
-      const spread = defenseSpread(event, point, seconds);
-      const gather = spread >= 0 ? spread : forcedGather >= 0 ? forcedGather : loopGather(loop, point.delay);
-      const [hx, hy, hz] = point.home;
-      let x = hx + (point.scatter[0] - hx) * gather;
-      const y = hy + (point.scatter[1] - hy) * gather;
-      const z = hz + (point.scatter[2] - hz) * gather + ripple * 0.35 * Math.sin(point.row * 0.35 - seconds * 8);
-      let glitchRow = false;
-      if (glitching) {
-        const band = Math.floor(point.row / 6);
-        glitchRow = Math.sin(band * 91.7 + glitchSeed * 13.3) > (erroring ? 0 : 0.55);
-        if (glitchRow) x += Math.sin(band * 7.1 + glitchSeed) * (erroring ? 0.5 : 0.25);
-      }
-      const rx = x * cosSpin + z * sinSpin;
-      const turnedZ = z * cosSpin - x * sinSpin;
-      const ry = y * cosTilt - turnedZ * sinTilt;
-      const rz = y * sinTilt + turnedZ * cosTilt;
-      const perspective = 3 / (3 - rz);
-      const screenX = centerX + rx * half * perspective;
-      const screenY = centerY - ry * half * perspective;
-      const fromCenter = Math.hypot(rx, ry);
-      const onFront = bursting && Math.abs(fromCenter - front) < 0.08;
-      const tint = !bursting || fromCenter < front ? newTint : oldTint;
-      const lit = glitchRow || onFront || Math.abs(rx - scanX) < 0.05;
-      const ink = lit ? (onFront ? newTint.ring : tint.ring) : point.kind === "side" ? tint.line : tint.dot;
-      const pointAlpha = depthAlpha(rz, point.kind === "side" ? 0.7 : 1, 0.15) * (glitchRow && Math.random() < 0.3 ? 0.2 : 1);
-      // A point scattered past the depth range keeps the last point's alpha, as the canvas does with a globalAlpha outside 0-1.
-      if (pointAlpha >= 0 && pointAlpha <= 1) alpha = pointAlpha;
-      const dot = (point.kind === "side" ? 1.4 : 1.8) * perspective;
-      plotSquare((screenX - dot / 2) * scale + shiftX, (screenY - dot / 2) * scale + shiftY, dot * scale, ink, alpha);
-    });
-    cloud.show(0, 0);
-
-    stageLabel.textContent = STAGES.find(([end]) => loop < end)[1];
-    clockLabel.textContent = "t+" + loop.toFixed(2).padStart(5, "0");
+    easeTalk(seconds);
+    advanceDart(seconds);
+    advanceTalkMove(seconds);
+    const pose = helmet === null ? null : drawHelmet(seconds, event);
+    stageLabel.textContent = motionStage(seconds, pose);
+    clockLabel.textContent = "t+" + (seconds % 1000).toFixed(2).padStart(6, "0");
   }
 
   // Djaunt's half of each bit. ERROR shows here on odd beats and in the Core view on even ones. During HACK, Djaunt

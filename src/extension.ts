@@ -404,7 +404,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(SESSION_PANEL_VIEW_ID, sessionPanelProvider),
     sceneEvents,
     vscode.window.registerWebviewViewProvider(CORE_PANEL_VIEW_ID, new CorePanelProvider(sceneEvents)),
-    vscode.window.registerWebviewViewProvider(DRAGON_PANEL_VIEW_ID, new DragonPanelProvider(sceneEvents)),
+    vscode.window.registerWebviewViewProvider(DRAGON_PANEL_VIEW_ID, new DragonPanelProvider({ extensionUri: context.extensionUri, sceneEvents, liveMonitor, sessionFocus })),
     ...registerSceneEventCommands(sceneEvents),
     portraitIcons,
     portraitIcons.onDidChange(() => {

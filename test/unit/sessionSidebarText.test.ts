@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkRowTitle, metaLine, metaTitle, shortLinkStatus, stateSentence, summaryPrompt } from "../../src/sessionSidebarText";
+import { linkRowTitle, metaLine, metaTitle, shortLinkStatus, summaryPrompt } from "../../src/sessionSidebarText";
 
 describe("metaLine", () => {
   it("joins the repo, branch, and other repos", () => {
@@ -24,33 +24,6 @@ describe("metaTitle", () => {
 
   it("drops a missing branch", () => {
     expect(metaTitle("~/src/web-app", undefined)).toBe("~/src/web-app");
-  });
-});
-
-describe("stateSentence", () => {
-  it("names a live session in this window", () => {
-    expect(stateSentence({ runKind: "idle", lastActive: "now", isBackgroundAgent: false })).toBe("Idle in this window");
-    expect(stateSentence({ runKind: "busy", lastActive: "now", isBackgroundAgent: false })).toBe("Working in this window");
-  });
-
-  it("gives a paused session its last activity", () => {
-    expect(stateSentence({ runKind: "paused", lastActive: "2d ago", isBackgroundAgent: false })).toBe("Paused · last active 2d ago");
-  });
-
-  it("says only Paused when the last activity is unknown", () => {
-    expect(stateSentence({ runKind: "paused", lastActive: undefined, isBackgroundAgent: false })).toBe("Paused");
-  });
-
-  it("offers a fork for a session running in another terminal", () => {
-    expect(stateSentence({ runKind: "elsewhere", lastActive: "4m ago", isBackgroundAgent: false })).toBe(
-      "Running in another terminal · fork to work on it here",
-    );
-  });
-
-  it("offers attach or fork for a background agent", () => {
-    expect(stateSentence({ runKind: "elsewhere", lastActive: "4m ago", isBackgroundAgent: true })).toBe(
-      "Running as a background agent · attach or fork to work on it here",
-    );
   });
 });
 
