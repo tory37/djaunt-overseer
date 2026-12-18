@@ -78,22 +78,35 @@ const DRAGON_SCRIPT = `
     trickChance: 0.4, trickSeconds: 1.6,
     idleJaw: 0.04, jawSpeed: 11, jawOpen: 0.9, jawBeatSpeed: 3.7,
     idleDriftBack: 1.5, idleDriftSpeed: 0.23,
-    dollySeconds: 7, dollyFarthest: -5, dollyNearest: 1, closeUpFrom: 0.55,
-    eyeDistance: 0.8, closeUpRotation: [0.05, 0.3, 0],
+    dollySeconds: 11, dollyFarthest: -4, dollyNearest: 1.5,
+    moveGapSeconds: [8, 22],
+    moves: {
+      eye: { weight: 0.3, seconds: 4.5 },
+      loopZoom: { weight: 0.25, seconds: 3.4 },
+      flyBy: { weight: 0.25, seconds: 3 },
+      retreat: { weight: 0.2, seconds: 4 },
+    },
+    eyeDistance: 0.8, eyeYaw: 0.3, eyePitch: 0.05,
+    loopZoomDistance: 3, flyByReach: 3.2, flyByClosest: 6, retreatDepth: 7,
     talkEaseSeconds: 0.6, errorShake: 0.1,
   };
   const HELMET_HALF_WIDTH = 0.95;
   const HELMET_HALF_HEIGHT = 1.05;
   const HELMET_HEIGHT_SHARE = 0.55;
   const HELMET_WIDTH_SHARE = 0.6;
-  // The amber lens on the helmet's right side, in model units, measured from helmet.glb.
-  const EYE_CENTER = [-0.427, -0.03, 0.572];
+  // The center of the amber lens on the helmet's left side, in model units, measured from helmet.glb. The right
+  // lens mirrors it across x.
+  const LEFT_EYE_CENTER = [0.427, -0.03, 0.572];
   // viewer.js sets its focal length to 4.4 times the canvas's short side.
   const VIEWER_FOCAL_PER_SHORT_SIDE = 4.4;
   const DART_SETTLED_SECONDS = 0.8;
   const SPEED_SAMPLE_SECONDS = 0.02;
   const TRICK_AXES = [0, 1, 2];
   const FULL_TURN = Math.PI * 2;
+
+  // Each view picks its own run of darts and moves, so a view open all day doesn't replay the same order.
+  const RUN_SEED = Math.random() * 1000;
+  const seeded = (seed) => { const wave = Math.sin((seed + RUN_SEED) * 127.1 + 311.7) * 43758.5453; return wave - Math.floor(wave); };
 
   // Without WebGL 2 (an old GPU, or a test page) there is no helmet, and the rest of the view runs as usual.
   let helmet = null;
@@ -114,15 +127,52 @@ const DRAGON_SCRIPT = `
     const elapsed = lastSeconds === null ? 0 : Math.min(0.25, Math.max(0, seconds - lastSeconds));
     lastSeconds = seconds;
     talk += ((isWorking ? 1 : 0) - talk) * (1 - Math.exp(-elapsed / MOTION.talkEaseSeconds));
-    dollyClock = talk < 0.01 ? 0 : dollyClock + elapsed * talk;
+    if (talk < 0.01) {
+      talkClock = 0;
+      talkMove = { ...talkMove, start: -1, next: moveGap(talkMove.index) };
+    } else {
+      talkClock += elapsed * talk;
+    }
   }
 
-  // While talking it drifts out far, then glides in until one eye fills the view, and back out again.
-  let dollyClock = 0;
+  // While talking it drifts between near and far. Every so often it does one move, picked at random.
+  let talkClock = 0;
   const smoothstep = (from, to, value) => { const t = Math.min(1, Math.max(0, (value - from) / (to - from))); return t * t * (3 - 2 * t); };
   const blend = (from, to, share) => from + (to - from) * share;
   function dollyWave() {
-    return 0.5 - 0.5 * Math.cos(FULL_TURN * dollyClock / MOTION.dollySeconds);
+    return 0.5 - 0.5 * Math.cos(FULL_TURN * talkClock / MOTION.dollySeconds);
+  }
+
+  function moveGap(index) {
+    const [shortest, longest] = MOTION.moveGapSeconds;
+    return shortest + seeded(index * 7.7) * (longest - shortest);
+  }
+
+  function pickMove(index) {
+    const roll = seeded(index * 1.9);
+    let reached = 0;
+    for (const [kind, move] of Object.entries(MOTION.moves)) {
+      reached += move.weight;
+      if (roll < reached) return kind;
+    }
+    return "eye";
+  }
+
+  let talkMove = { index: 0, kind: "eye", side: 1, start: -1, next: moveGap(0) };
+  function advanceTalkMove() {
+    if (talkClock < talkMove.next) return;
+    const index = talkMove.index + 1;
+    const kind = pickMove(index);
+    const start = talkMove.next;
+    talkMove = { index, kind, side: seeded(index * 3.1) < 0.5 ? -1 : 1, start, next: start + MOTION.moves[kind].seconds + moveGap(index) };
+  }
+
+  // How far through the current move, and how strongly it holds: 0 outside it, easing up to 1 and back down.
+  function talkMoveProgress() {
+    if (talkMove.start < 0) return null;
+    const progress = (talkClock - talkMove.start) / MOTION.moves[talkMove.kind].seconds;
+    if (progress <= 0 || progress >= 1) return null;
+    return { progress, strength: smoothstep(0, 0.3, progress) * (1 - smoothstep(0.7, 1, progress)) };
   }
 
   // The viewer's own rotation math, column-major, so the close-up can find where the eye lands.
@@ -135,12 +185,42 @@ const DRAGON_SCRIPT = `
     return multiply(rollMatrix, multiply(pitchMatrix, yawMatrix));
   }
 
-  // The pose that puts the eye dead center, close enough to fill the view.
-  function closeUpPose(scale) {
-    const eye = rotatePoint(orientation(MOTION.closeUpRotation), EYE_CENTER).map((value) => value * scale);
+  // The pose that puts a point of the helmet dead center, a given distance from the camera.
+  function closeUpPose(scale, point, rotation, fromCamera) {
+    const placed = rotatePoint(orientation(rotation), point).map((value) => value * scale);
     return {
-      position: [-eye[0], -eye[1], MOTION.distance - MOTION.eyeDistance - eye[2]],
-      rotation: MOTION.closeUpRotation,
+      position: [-placed[0], -placed[1], MOTION.distance - fromCamera - placed[2]],
+      rotation,
+    };
+  }
+
+  // Where the current move wants the helmet, or null when there is no move. Each move fades in and out through
+  // its strength, so the roaming pose takes over again without a jump.
+  function talkMovePose(roaming, layout) {
+    const current = talkMoveProgress();
+    if (current === null) return null;
+    const { progress, strength } = current;
+    const side = talkMove.side;
+    const turn = FULL_TURN * easeInOut(progress);
+    if (talkMove.kind === "eye") {
+      const eye = [side * LEFT_EYE_CENTER[0], LEFT_EYE_CENTER[1], LEFT_EYE_CENTER[2]];
+      return { strength, ...closeUpPose(layout.scale, eye, [MOTION.eyePitch, -side * MOTION.eyeYaw, 0], MOTION.eyeDistance) };
+    }
+    if (talkMove.kind === "loopZoom") {
+      return { strength, ...closeUpPose(layout.scale, [0, 0, 0], [MOTION.pitch + side * turn, MOTION.yaw, 0], MOTION.loopZoomDistance) };
+    }
+    if (talkMove.kind === "flyBy") {
+      const across = side * (1 - 2 * progress) * MOTION.flyByReach;
+      return {
+        strength,
+        position: [across, roaming.position[1], MOTION.flyByClosest],
+        rotation: [MOTION.pitch, MOTION.yaw - side * 0.8, side * 0.35 * Math.sin(Math.PI * progress)],
+      };
+    }
+    return {
+      strength,
+      position: [roaming.position[0], roaming.position[1], roaming.position[2] - MOTION.retreatDepth],
+      rotation: [roaming.rotation[0], roaming.rotation[1] + side * turn, roaming.rotation[2]],
     };
   }
 
@@ -154,8 +234,6 @@ const DRAGON_SCRIPT = `
     return TRICK_AXES.map((index) => index === axis ? direction * FULL_TURN * easeInOut(progress) : 0);
   }
   const isTricking = (seconds) => trickTurn(seconds).some((turn) => turn !== 0);
-
-  const seeded = (seed) => { const wave = Math.sin(seed * 127.1 + 311.7) * 43758.5453; return wave - Math.floor(wave); };
 
   // x and y are shares of the room the view leaves around the helmet; z is model units toward the camera.
   function dartTarget(index) {
@@ -241,20 +319,26 @@ const DRAGON_SCRIPT = `
       ],
       rotation: [pitch + trick[0], yaw + trick[1], trick[2]],
     };
-    const closeUp = closeUpPose(layout.scale);
-    const closeness = talk * smoothstep(MOTION.closeUpFrom, 1, wave);
+    const move = talkMovePose(roaming, layout) ?? { strength: 0, ...roaming };
+    const moveShare = talk * move.strength;
     return {
-      position: roaming.position.map((value, axis) => blend(value, closeUp.position[axis], closeness) + (axis < 2 ? shake() : 0)),
-      rotation: roaming.rotation.map((value, axis) => blend(value, closeUp.rotation[axis], closeness) + (axis === 2 ? shake() : 0)),
+      position: roaming.position.map((value, axis) => blend(value, move.position[axis], moveShare) + (axis < 2 ? shake() : 0)),
+      rotation: roaming.rotation.map((value, axis) => blend(value, nearestTurn(move.rotation[axis], value), moveShare) + (axis === 2 ? shake() : 0)),
       scale: layout.scale,
       distance: MOTION.distance,
       jaw: MOTION.idleJaw + (jawFlap - MOTION.idleJaw) * talk,
-      closeness,
+      moveShare,
     };
   }
 
+  // The same angle as target, moved by whole turns to sit nearest to reference. A trick that ends at a full turn
+  // drops back to 0, and this keeps the blend toward a move from jumping when it does.
+  function nearestTurn(target, reference) {
+    return target + FULL_TURN * Math.round((reference - target) / FULL_TURN);
+  }
+
   function motionStage(seconds, pose) {
-    if (pose !== null && pose.closeness > 0.5) return "close";
+    if (pose !== null && pose.moveShare > 0.5) return talkMove.kind;
     if (isTricking(seconds)) return "trick";
     if (talk > 0.5) return "talk";
     return seconds - dart.start < DART_SETTLED_SECONDS ? "dart" : "hover";
@@ -280,6 +364,7 @@ const DRAGON_SCRIPT = `
   function draw(seconds, event) {
     easeTalk(seconds);
     advanceDart(seconds);
+    advanceTalkMove();
     const pose = helmet === null ? null : drawHelmet(seconds, event);
     stageLabel.textContent = motionStage(seconds, pose);
     clockLabel.textContent = "t+" + (seconds % 1000).toFixed(2).padStart(6, "0");
