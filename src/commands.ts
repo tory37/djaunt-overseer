@@ -5,7 +5,8 @@ import { PinnedSession, pinnedSessionTitle } from "./grouping";
 import * as path from "path";
 import { displayTitle, SessionMeta } from "./indexer";
 import { tildePath } from "./paths";
-import { LiveSessionMonitor } from "./liveSessions";
+import { LiveSessionMonitor, resolveCliBinary } from "./liveSessions";
+import { aiChoice, cachedForMs, detectInstalledClis, InstalledClis, SessionAi, sessionAiName } from "./aiChoice";
 import { paneRunningPid, readPidChain, readTmuxPanes, readTty, TmuxPane } from "./processLocation";
 import { pickSession } from "./quickPick";
 import { Registry } from "./registry";
@@ -77,6 +78,13 @@ const RESUME_ANYWAY_CHOICE = "Resume Anyway";
 // Codex has no per-session process to ask, so a session written to this recently may still be open in another client.
 const CODEX_OTHER_CLIENT_RECENT_MS = 5 * 60_000;
 const DOUBLE_CLICK_WINDOW_MS = 400;
+const INSTALLED_CLIS_TTL_MS = 60_000;
+
+const installedClis = cachedForMs(
+  () => detectInstalledClis((binaryName) => resolveCliBinary(binaryName).then(() => true, () => false)),
+  INSTALLED_CLIS_TTL_MS,
+  Date.now,
+);
 const RECENT_DIRECTORY_LIMIT = 12;
 const USAGE_TAIL_BYTES = 64 * 1024;
 
@@ -667,19 +675,29 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       }
     }),
     vscode.commands.registerCommand("overseer.newSession", async (clickedNode?: TreeNode) => {
+      const pendingInstalledClis = installedClis();
       const groupDirectories =
         clickedNode?.kind === "group" ? clickedNode.group.sessions.map(sessionDirectory).filter(isDefined) : [];
-      const startDirectory = await pickDirectory(groupDirectories, "New Claude session: where should it start?");
+      const startDirectory = await pickDirectory(groupDirectories, "New session: where should it start?");
       if (startDirectory === undefined) {
+        return;
+      }
+      const sessionAi = await pickSessionAi(await pendingInstalledClis, startDirectory);
+      if (sessionAi === undefined) {
         return;
       }
       const sessionName = (
         await vscode.window.showInputBox({
-          title: `New Claude session in ${tildePath(startDirectory)}`,
+          title: `New ${sessionAiName(sessionAi)} session in ${tildePath(startDirectory)}`,
           prompt: "Name (optional). A ticket key like PROJ-2567 files it under that ticket.",
         })
       )?.trim();
       if (sessionName === undefined) {
+        return;
+      }
+      if (sessionAi.cli === "codex") {
+        const groupRef = clickedNode?.kind === "group" && clickedNode.group.kind !== "ungrouped" ? clickedNode.group.ref : undefined;
+        startNewCodexSession(sessionAi.model, startDirectory, groupRef, sessionName === "" ? undefined : sessionName, log);
         return;
       }
       const sessionId = randomUUID();
@@ -693,21 +711,6 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       }
       await registry.pin(sessionId);
       startNewSession(sessionId, sessionName === "" ? undefined : sessionName, startDirectory, log);
-    }),
-    // Codex picks its own session id, so the row appears once its rollout does, not at launch.
-    vscode.commands.registerCommand("overseer.newCodexSession", async (clickedNode?: TreeNode) => {
-      const groupDirectories =
-        clickedNode?.kind === "group" ? clickedNode.group.sessions.map(sessionDirectory).filter(isDefined) : [];
-      const startDirectory = await pickDirectory(groupDirectories, "New Codex session: where should it start?");
-      if (startDirectory === undefined) {
-        return;
-      }
-      const pickedModel = await vscode.window.showQuickPick(CODEX_MODELS, { title: `New Codex session in ${tildePath(startDirectory)}`, placeHolder: "Model" });
-      if (pickedModel === undefined) {
-        return;
-      }
-      const groupRef = clickedNode?.kind === "group" && clickedNode.group.kind !== "ungrouped" ? clickedNode.group.ref : undefined;
-      startNewCodexSession(pickedModel, startDirectory, groupRef, log);
     }),
     vscode.commands.registerCommand("overseer.jira.startSession", async (ticket?: TicketStartFields) => {
       if (ticket?.key === undefined) {
@@ -849,6 +852,15 @@ export async function openRepoInSourceControl(repoRoot: string, log: vscode.Outp
     log.appendLine(`Can't open ${repoRoot} in Source Control: ${String(error)}`);
     void vscode.window.showErrorMessage(`Overseer: can't open ${tildePath(repoRoot)} in Source Control. Is the Git extension on?`);
   }
+}
+
+async function pickSessionAi(installed: InstalledClis, startDirectory: string): Promise<SessionAi | undefined> {
+  const choice = aiChoice(installed, CODEX_MODELS);
+  if (choice.kind === "auto") {
+    return choice.ai;
+  }
+  const picked = await vscode.window.showQuickPick(choice.items, { title: `New session in ${tildePath(startDirectory)}`, placeHolder: "AI" });
+  return picked?.ai;
 }
 
 function showAnalyzerOutcomes(outcomes: AnalyzerPassOutcome[]): void {

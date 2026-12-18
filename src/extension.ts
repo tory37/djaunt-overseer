@@ -191,12 +191,18 @@ export function activate(context: vscode.ExtensionContext): void {
       await registry.setSessionOrder(completedOrder);
     }
   };
-  const assignAdoptedCodexSessions = async (adoptedLaunches: AdoptedCodexLaunch[]): Promise<void> => {
-    const groupedLaunches = adoptedLaunches.filter((adoptedLaunch) => adoptedLaunch.groupRef !== undefined);
-    for (const { sessionId, groupRef } of groupedLaunches) {
-      await registry.assign([sessionId], groupRef!);
+  // Codex picks its own session id, so the group and name chosen at launch are applied once the session is adopted.
+  const recordAdoptedCodexSessions = async (adoptedLaunches: AdoptedCodexLaunch[]): Promise<void> => {
+    for (const { sessionId, groupRef, sessionName } of adoptedLaunches) {
+      if (groupRef !== undefined) {
+        await registry.assign([sessionId], groupRef);
+      }
+      if (sessionName !== undefined) {
+        await registry.setLabel(sessionId, sessionName);
+        await registry.setTitleLocked(sessionId, true);
+      }
     }
-    if (groupedLaunches.length > 0) {
+    if (adoptedLaunches.length > 0) {
       refreshTree();
     }
   };
@@ -442,7 +448,7 @@ export function activate(context: vscode.ExtensionContext): void {
     new ConversationPanels(context.extensionUri, commsMonitor, liveMonitor),
     ...registerConnectNotifications(commsMonitor, liveMonitor),
     liveMonitor.onDidChange(() => {
-      void assignAdoptedCodexSessions(adoptCodexTerminals(liveMonitor.all())).then(pruneGoneCodexAssignments);
+      void recordAdoptedCodexSessions(adoptCodexTerminals(liveMonitor.all())).then(pruneGoneCodexAssignments);
       updateReadySessions();
       refreshTree();
       void adoptRevivedTerminals();

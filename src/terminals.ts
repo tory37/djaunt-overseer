@@ -53,11 +53,13 @@ const CODEX_ADOPTIONS_KEY = "overseer.codexLaunchAdoptions";
 
 interface PendingCodexLaunch extends CodexLaunch {
   groupRef: GroupRef | undefined;
+  sessionName: string | undefined;
 }
 
 export interface AdoptedCodexLaunch {
   sessionId: string;
   groupRef: GroupRef | undefined;
+  sessionName: string | undefined;
 }
 
 const pendingCodexLaunches = new Map<vscode.Terminal, PendingCodexLaunch>();
@@ -103,6 +105,7 @@ export function startNewCodexSession(
   model: string,
   cwd: string,
   groupRef: GroupRef | undefined,
+  sessionName: string | undefined,
   log: vscode.OutputChannel,
 ): vscode.Terminal | undefined {
   const codexCommand = newCodexSessionCommand(model);
@@ -111,10 +114,11 @@ export function startNewCodexSession(
     return undefined;
   }
   log.appendLine(`Starting new Codex session with ${model} in ${cwd}`);
-  const terminal = launchCliTerminal(`Codex · ${model}`, cwd, `${CODEX_LAUNCH_ID_PREFIX}${randomUUID()}`, codexCommand, {
+  const terminalName = sessionName ?? `Codex · ${model}`;
+  const terminal = launchCliTerminal(terminalName, cwd, `${CODEX_LAUNCH_ID_PREFIX}${randomUUID()}`, codexCommand, {
     [CLI_ENV_VAR]: CODEX_CLI_NAME,
   });
-  pendingCodexLaunches.set(terminal, { cwd, model, launchedAtMs: Date.now(), groupRef });
+  pendingCodexLaunches.set(terminal, { cwd, model, launchedAtMs: Date.now(), groupRef, sessionName });
   return terminal;
 }
 
@@ -136,7 +140,7 @@ export function adoptCodexTerminals(liveSessions: LiveSession[]): AdoptedCodexLa
     if (launchId !== undefined) {
       adoptedSessionIdsByLaunchId[launchId] = codexSession.sessionId;
     }
-    adoptedLaunches.push({ sessionId: codexSession.sessionId, groupRef: launch.groupRef });
+    adoptedLaunches.push({ sessionId: codexSession.sessionId, groupRef: launch.groupRef, sessionName: launch.sessionName });
   }
   if (adoptedLaunches.length > 0) {
     void persistCodexAdoptions(adoptedSessionIdsByLaunchId);
