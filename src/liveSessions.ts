@@ -1,15 +1,13 @@
-import { execFile } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { LiveSession, LiveStatus, parseAgentsJson, sessionFileShowsBackgroundShell, turnStatus } from "./liveParse";
+import { execFileText, resolveClaudeBinary } from "./cliBinaries";
 import { agyBrainDir, agyPresenceDir, AgySessionScanner } from "./agySessions";
 import { CodexSessionScanner, codexSessionsDir } from "./codexSessions";
-import { executableNames, loginShellLookupCommand, resolveLoginShell } from "./loginShell";
 
 const POLL_INTERVAL_MS = 15_000;
 const WATCH_DEBOUNCE_MS = 300;
-const COMMAND_TIMEOUT_MS = 10_000;
 
 interface SessionScanner {
   scan(): Promise<LiveSession[]>;
@@ -263,61 +261,6 @@ export class LiveSessionMonitor implements vscode.Disposable {
     this.agySource.dispose();
     this.changeEmitter.dispose();
   }
-}
-
-export function resolveClaudeBinary(): Promise<string> {
-  return resolveCliBinary("claude");
-}
-
-// VS Code's own PATH can miss version-manager installs like nvm, so ask the user's login shell.
-export async function resolveCliBinary(binaryName: string): Promise<string> {
-  const pathMatch = await findOnPath(binaryName);
-  if (pathMatch !== undefined) {
-    // Windows cannot run a bare "claude" without its extension, so it gets the full path.
-    return process.platform === "win32" ? pathMatch : binaryName;
-  }
-  const userShell = resolveLoginShell(process.platform, process.env, fs.existsSync);
-  if (userShell === undefined) {
-    throw new Error(`${binaryName} not found on PATH, and Git Bash is not installed to look further`);
-  }
-  const resolvedPath = (await execFileText(userShell, ["-l", "-i", "-c", loginShellLookupCommand(binaryName, process.platform)]))
-    .trim()
-    .split(/\r?\n/)
-    .pop();
-  if (!resolvedPath) {
-    throw new Error(`${binaryName} not found on PATH or in the login shell`);
-  }
-  return resolvedPath;
-}
-
-async function findOnPath(binaryName: string): Promise<string | undefined> {
-  const pathDirectories = (process.env.PATH ?? "").split(path.delimiter).filter((directory) => directory !== "");
-  const fileNames = executableNames(binaryName, process.platform, process.env);
-  for (const directory of pathDirectories) {
-    for (const fileName of fileNames) {
-      const candidate = path.join(directory, fileName);
-      const isExecutable = await fs.promises
-        .access(candidate, fs.constants.X_OK)
-        .then(() => true)
-        .catch(() => false);
-      if (isExecutable) {
-        return candidate;
-      }
-    }
-  }
-  return undefined;
-}
-
-function execFileText(file: string, args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(file, args, { timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
-      if (error) {
-        reject(error);
-      } else {
-        resolve(stdout);
-      }
-    });
-  });
 }
 
 function sameLiveSessions(left: Map<string, LiveSession>, right: Map<string, LiveSession>): boolean {

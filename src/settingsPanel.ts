@@ -76,6 +76,9 @@ type PanelMessage =
   | { type: "setAnalyzerSetting"; settingName: keyof AnalyzerGateSettings; value: unknown }
   | { type: "setMobileEnabled"; isEnabled: boolean }
   | { type: "removeMobile" }
+  | { type: "pairPhone" }
+  | { type: "cancelPairing" }
+  | { type: "revokePhone"; phoneId: string }
   | { type: "setSessionStatuses"; statuses: unknown }
   | { type: "resetSessionStatuses" }
   | { type: "setSessionIcon"; state: SessionIconState; iconName: string }
@@ -152,6 +155,7 @@ export class SettingsPanel {
     panel.onDidDispose(() => {
       clearInterval(mobileStateTimer);
       SettingsPanel.openPanel = undefined;
+      void dependencies.mobileSwitch.cancelPairing();
       this.disposables.forEach((disposable) => disposable.dispose());
     });
   }
@@ -172,9 +176,15 @@ export class SettingsPanel {
       return;
     }
     const { mobileSwitch } = this.dependencies;
-    const stateText = mobileStateText(await mobileSwitch.readState());
+    const { state, phones, pairing } = await mobileSwitch.readOverview();
     if (SettingsPanel.openPanel === this) {
-      void this.panel.webview.postMessage({ type: "mobileState", isEnabled: mobileSwitch.isEnabled, stateText });
+      void this.panel.webview.postMessage({
+        type: "mobileState",
+        isEnabled: mobileSwitch.isEnabled,
+        stateText: mobileStateText(state),
+        phones,
+        pairing,
+      });
     }
   }
 
@@ -260,6 +270,17 @@ export class SettingsPanel {
         return;
       case "removeMobile":
         await this.dependencies.mobileSwitch.remove();
+        return;
+      case "pairPhone":
+        await this.dependencies.mobileSwitch.pairPhone();
+        return;
+      case "cancelPairing":
+        await this.dependencies.mobileSwitch.cancelPairing();
+        return;
+      case "revokePhone":
+        if (typeof message.phoneId === "string") {
+          await this.dependencies.mobileSwitch.revokePhone(message.phoneId);
+        }
         return;
       case "setSessionStatuses":
         await saveStatuses(parseSessionStatuses(message.statuses));
@@ -577,6 +598,16 @@ ${comicCss}
       <label class="switch"><input type="checkbox" id="mobile-enabled"> Run the Overseer host on this computer</label>
       <p class="note muted">The host keeps sessions running without VS Code and starts at login. Settings Sync never copies this switch. It needs Windows and Node.js 22 or later.</p>
       <div class="general-row" role="status">Host: <span id="mobile-state"></span></div>
+      <div id="phones" hidden>
+        <div class="general-row" role="status">Phones: <span id="phone-link"></span></div>
+        <div id="phone-list"></div>
+        <div class="general-row"><button id="pair-phone">Pair a phone…</button><span class="muted">A paired phone can read and control your sessions. It connects over Tailscale only.</span></div>
+        <div id="pairing" hidden>
+          <p class="note muted">Scan this in the Overseer app. <span id="pairing-expires"></span></p>
+          <p class="note"><img id="pairing-qr" alt="Pairing code"></p>
+          <button id="cancel-pairing">Cancel pairing</button>
+        </div>
+      </div>
     </section>
 
     <section id="general">
@@ -883,9 +914,51 @@ ${comicCss}
   mobileBox.addEventListener("change", () => vscodeApi.postMessage({ type: "setMobileEnabled", isEnabled: mobileBox.checked }));
   document.getElementById("remove-mobile").addEventListener("click", () => vscodeApi.postMessage({ type: "removeMobile" }));
 
-  function renderMobileState(isEnabled, stateText) {
+  const pairButton = document.getElementById("pair-phone");
+  pairButton.addEventListener("click", () => {
+    pairButton.disabled = true;
+    vscodeApi.postMessage({ type: "pairPhone" });
+  });
+  document.getElementById("cancel-pairing").addEventListener("click", () => vscodeApi.postMessage({ type: "cancelPairing" }));
+
+  function phoneRow(phone) {
+    const row = document.createElement("div");
+    row.className = "general-row";
+    const revokeButton = document.createElement("button");
+    revokeButton.className = "link";
+    revokeButton.textContent = "Revoke";
+    revokeButton.setAttribute("aria-label", "Revoke " + phone.name);
+    revokeButton.addEventListener("click", () => vscodeApi.postMessage({ type: "revokePhone", phoneId: phone.phoneId }));
+    row.append(textSpan("", phone.name), textSpan("muted", phone.seenText), revokeButton);
+    return row;
+  }
+
+  let shownPhones = "";
+
+  function renderPhones(phonesView, pairing) {
+    document.getElementById("phones").hidden = phonesView === undefined;
+    document.getElementById("pairing").hidden = pairing === undefined;
+    if (phonesView !== undefined) {
+      document.getElementById("phone-link").textContent = phonesView.linkText;
+      pairButton.disabled = !phonesView.canPair || pairing !== undefined;
+      // Rows are kept while nothing changed, so a focused Revoke button keeps its focus.
+      if (JSON.stringify(phonesView.phones) !== shownPhones) {
+        shownPhones = JSON.stringify(phonesView.phones);
+        document.getElementById("phone-list").replaceChildren(...phonesView.phones.map(phoneRow));
+      }
+    }
+    if (pairing === undefined) {
+      document.getElementById("pairing-qr").removeAttribute("src");
+    } else {
+      document.getElementById("pairing-qr").src = pairing.qrImage;
+      document.getElementById("pairing-expires").textContent = pairing.expiresText;
+    }
+  }
+
+  function renderMobileState({ isEnabled, stateText, phones, pairing }) {
     mobileBox.checked = isEnabled;
     document.getElementById("mobile-state").textContent = stateText;
+    renderPhones(phones, pairing);
   }
 
   let shownStatuses = [];
@@ -1069,7 +1142,7 @@ ${comicCss}
       return;
     }
     if (event.data.type === "mobileState") {
-      renderMobileState(event.data.isEnabled, event.data.stateText);
+      renderMobileState(event.data);
       return;
     }
     if (event.data.type !== "state") {

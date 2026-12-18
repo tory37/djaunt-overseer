@@ -1,5 +1,4 @@
 import * as vscode from "vscode";
-import { withoutParentAppEnv } from "../host/src/hiddenStart";
 import { HostConnection, HostRefusal } from "../host/src/hostConnection";
 import { HostEndpoint, hostDir, readHostEndpoint, readHostEndpointSync } from "../host/src/hostEndpoint";
 import { SessionLaunch } from "../host/src/protocol";
@@ -10,8 +9,6 @@ const START_TIMEOUT_MS = 30_000;
 const CRASHED_HOST_PROGRAMS_END_MS = 10_000;
 const NOT_RUNNING_REASON = "The mobile host is not running.";
 const NOT_ANSWERING_REASON = "The mobile host is not answering.";
-// The tab's own size replaces this as soon as it attaches.
-const START_SIZE = { cols: 120, rows: 30 };
 
 // refused: no program ran, so it may start another way. unknown: one may be running, so it must not.
 export type HostStartOutcome = { kind: "started" } | { kind: "alreadyRunning" } | { kind: "refused"; reason: string } | { kind: "unknown" };
@@ -29,17 +26,6 @@ export function isMobileOn(): boolean {
 
 export function hostTabClient(): HostEndpoint["client"] {
   return readHostEndpointSync(hostDir())?.client;
-}
-
-// VS Code gives its terminals these names, and the CLIs pick their colors and keys by them.
-export function hostedProgram(programFile: string, programArgs: string[], env: Record<string, string>): Pick<SessionLaunch, "file" | "args" | "env" | "cols" | "rows"> {
-  const inheritedEnv = Object.entries(withoutParentAppEnv(process.env)).filter((entry): entry is [string, string] => entry[1] !== undefined);
-  return {
-    file: programFile,
-    args: programArgs,
-    env: { ...Object.fromEntries(inheritedEnv), TERM_PROGRAM: "vscode", COLORTERM: "truecolor", ...env },
-    ...START_SIZE,
-  };
 }
 
 // A crashed host's programs take a moment to end, and resuming a session before that would run two on one transcript.

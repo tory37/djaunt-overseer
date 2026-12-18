@@ -6,10 +6,11 @@ import * as pty from "node-pty";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostConnection } from "../src/hostConnection";
 import { HOST_DIR_ENV_VAR, HostEndpoint, readHostEndpoint } from "../src/hostEndpoint";
+import { openHostLog } from "../src/hostLog";
 import { descendantNames } from "./processTree";
 import { TestTerminal, waitUntil } from "./testTerminal";
 
-const CLI = path.join(__dirname, "..", "dist", "cli.js");
+const CLI = path.join(__dirname, "..", "dist", "host", "src", "cli.js");
 const SAMPLE_PROGRAM = path.join(__dirname, "fixtures", "sampleProgram.js");
 const SIZE = { cols: 100, rows: 30 };
 
@@ -64,7 +65,9 @@ function startSample(sessionId = "one"): void {
 beforeEach(async () => {
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "overseer-host-cli-"));
   const hostDir = path.join(workDir, "host");
-  environment = { ...process.env, [HOST_DIR_ENV_VAR]: hostDir };
+  // A real Tailscale on this computer must never be found from a test.
+  const pathWithoutTailscale = (process.env.PATH ?? "").split(path.delimiter).filter((directory) => !/tailscale/i.test(directory));
+  environment = { ...process.env, ProgramFiles: workDir, PATH: pathWithoutTailscale.join(path.delimiter), [HOST_DIR_ENV_VAR]: hostDir };
   spawn(process.execPath, [CLI, "serve"], { env: environment, detached: true, stdio: "ignore", windowsHide: true }).unref();
   await waitUntil(async () => (await readHostEndpoint(hostDir)) !== undefined, "the host to start");
   endpoint = (await readHostEndpoint(hostDir)) as HostEndpoint;
@@ -164,6 +167,22 @@ describe("a tab opened before its session starts", () => {
   });
 });
 
+describe("the host log", () => {
+  it("drops its oldest lines at its size limit, while the host runs", () => {
+    const logPath = path.join(workDir, "small.log");
+    const log = openHostLog(logPath, 1_000);
+    for (let line = 0; line < 200; line++) {
+      log(`line ${line}`);
+      expect(fs.statSync(logPath).size).toBeLessThanOrEqual(1_000);
+    }
+    log("x".repeat(5_000));
+    expect(fs.statSync(logPath).size).toBeLessThanOrEqual(1_000);
+    log("the last line");
+    const lines = fs.readFileSync(logPath, "utf8").trim().split("\n");
+    expect(lines.at(-1)).toContain("the last line");
+  });
+});
+
 describe("serve", () => {
   it("saves only the last sidebar snapshot, and deletes it when the switch goes off", async () => {
     const control = await HostConnection.open(endpoint);
@@ -171,10 +190,18 @@ describe("serve", () => {
     const groups = [{ title: "Work \u00e9", sessionIds: ["one"] }];
     await control.request({ type: "publish", snapshot: { groups: [], sessions: [] } });
     await control.request({ type: "publish", snapshot: { groups, sessions: [] } });
-    expect(JSON.parse(fs.readFileSync(snapshotFile, "utf8"))).toEqual({ groups, sessions: [] });
+    expect(JSON.parse(fs.readFileSync(snapshotFile, "utf8"))).toEqual({ groups, sessions: [], publisherPid: process.pid });
     await control.request({ type: "drain" });
     await waitUntil(() => !isAlive(endpoint.pid), "the host to stop");
     expect(fs.existsSync(snapshotFile)).toBe(false);
+  });
+
+  it("offers no pairing without Tailscale, says why, and opens and saves nothing for phones", async () => {
+    const connection = await HostConnection.open(endpoint);
+    await expect(connection.request({ type: "offerPairing" })).rejects.toThrow("Tailscale isn't installed on this computer.");
+    expect(await connection.status()).toMatchObject({ phoneLink: { kind: "waiting", reason: "Tailscale isn't installed on this computer." }, phones: [] });
+    connection.close();
+    expect(fs.existsSync(path.join(workDir, "host", "phones.json"))).toBe(false);
   });
 
   it("refuses to start a second host", () => {

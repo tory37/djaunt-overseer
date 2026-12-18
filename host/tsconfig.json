@@ -9,7 +9,7 @@
     "noUnusedParameters": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "rootDir": "."
+    "rootDir": ".."
   },
   "include": ["src", "test"]
 }

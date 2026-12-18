@@ -1,7 +1,7 @@
 import { ChildProcess, fork } from "child_process";
 import { HostRefusal } from "./hostConnection";
 import { HostedSession, HostMessage, SessionLaunch, TerminalSize } from "./protocol";
-import { ScreenMirror } from "./screenMirror";
+import { ScreenMirror, TerminalScreen } from "./screenMirror";
 import { HelperReport, HelperRequest, SESSION_HELPER_COMMAND } from "./sessionHelper";
 import { withoutTerminalReplies } from "./terminalReplies";
 
@@ -28,7 +28,8 @@ async function waitForProgramExit(pid: number): Promise<void> {
 }
 
 export interface SessionClient {
-  readonly pid: number;
+  // A phone has no process on this computer.
+  readonly pid?: number;
   size: TerminalSize;
   send(message: HostMessage): void;
   backlogBytes(): number;
@@ -111,9 +112,10 @@ export class HostSession {
       launchId: this.launch.sessionId,
       startedAtMs: this.startedAtMs,
       cli: this.launch.cli,
+      name: this.launch.name,
       pid: this.programPid,
       cwd: this.launch.cwd,
-      clientPids: [...this.feeds.keys()].map((client) => client.pid),
+      clientPids: [...this.feeds.keys()].map((client) => client.pid).filter((pid) => pid !== undefined),
       ...this.size,
     };
   }
@@ -138,6 +140,10 @@ export class HostSession {
 
   type(input: string): void {
     this.tellHelper({ type: "input", data: input });
+  }
+
+  screen(): Promise<TerminalScreen> {
+    return new Promise((resolve) => (this.hasExited ? resolve({ text: "", isPasteBracketed: false }) : this.mirror.readScreen(resolve)));
   }
 
   attach(client: SessionClient): void {

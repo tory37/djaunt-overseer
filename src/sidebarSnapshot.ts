@@ -6,6 +6,7 @@ export interface SnapshotSources {
   isBusy: (sessionId: string) => boolean;
   isReady: (sessionId: string) => boolean;
   statusName: (sessionId: string) => string | undefined;
+  cliName: (sessionId: string) => string;
 }
 
 export function sidebarSnapshot(groups: SessionGroup[], sources: SnapshotSources): SidebarSnapshot {
@@ -23,9 +24,17 @@ export function sidebarSnapshot(groups: SessionGroup[], sources: SnapshotSources
     sessions: groups
       .flatMap(({ sessions }) => sessions)
       .map((pinned) => {
-        const status = sources.statusName(pinned.sessionId);
-        const session = { sessionId: pinned.sessionId, title: pinnedSessionTitle(pinned), state: stateOf(pinned.sessionId) };
-        return status === undefined ? session : { ...session, status };
+        const { sessionId, meta, pending } = pinned;
+        const status = sources.statusName(sessionId);
+        const folder = meta?.resumeCwd ?? meta?.startCwd ?? pending?.cwd;
+        return {
+          sessionId,
+          title: pinnedSessionTitle(pinned),
+          state: stateOf(sessionId),
+          cli: sources.cliName(sessionId),
+          ...(status === undefined ? {} : { status }),
+          ...(folder === undefined ? {} : { folder }),
+        };
       }),
   };
 }

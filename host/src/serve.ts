@@ -2,8 +2,10 @@ import * as fs from "fs";
 import { startHostHidden } from "./hiddenStart";
 import { HostConnection } from "./hostConnection";
 import { createHostDir, HostEndpoint, newHostEndpoint, readHostEndpoint, removeHostEndpoint, writeHostEndpoint } from "./hostEndpoint";
-import { hostLogPath, readHostBuild, snapshotPath, startScriptPath, writeSnapshot } from "./hostFiles";
+import { hostLogPath, readHostBuild, snapshotPath, startScriptPath } from "./hostFiles";
 import { lockHostDir } from "./hostLock";
+import { openHostLog } from "./hostLog";
+import { PhoneService, phoneServiceOptions } from "./phoneService";
 import { HostEndReason, SessionHost } from "./sessionHost";
 
 async function isHostAnswering(endpoint: HostEndpoint): Promise<boolean> {
@@ -22,11 +24,10 @@ export async function serve(directory: string, hostScript: string, buildDir: str
     throw new Error(`The host is already running as process ${previousEndpoint.pid}`);
   }
   const unlockHostDir = await lockHostDir(directory);
-  const logPath = hostLogPath(directory);
-  fs.writeFileSync(logPath, "");
+  const writeLog = openHostLog(hostLogPath(directory));
   const log = (message: string): void => {
     console.error(`[overseer-host] ${message}`);
-    fs.appendFileSync(logPath, `${new Date().toISOString()} ${message}\n`);
+    writeLog(message);
   };
 
   const endpoint = { ...newHostEndpoint(directory), client: { nodePath: process.execPath, scriptPath: hostScript } };
@@ -54,12 +55,15 @@ export async function serve(directory: string, hostScript: string, buildDir: str
     buildHash: readHostBuild(buildDir)?.contentHash,
     onFinished: (reason) => void stop(reason),
     onProblem: log,
-    onSnapshot: (snapshot) => writeSnapshot(directory, snapshot),
+    onSnapshot: (snapshot, publisherPid) => phones.publish(snapshot, publisherPid),
   });
+  const phones = new PhoneService({ ...phoneServiceOptions(), directory, host, log });
+  host.usePhones(phones);
   try {
     removeHostEndpoint(directory);
     await host.listen(endpoint.pipePath);
     writeHostEndpoint(directory, endpoint);
+    phones.open();
   } catch (error) {
     log(`failed to start: ${(error as Error).message}`);
     throw error;

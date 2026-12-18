@@ -4,6 +4,11 @@ import { Terminal } from "@xterm/headless";
 import { TerminalSize } from "./protocol";
 import { ModeTracker, RESET_TERMINAL_MODES } from "./terminalModes";
 
+export interface TerminalScreen {
+  text: string;
+  isPasteBracketed: boolean;
+}
+
 const SCROLLBACK_LINES = 5_000;
 const CLEAR_SCREEN_AND_SCROLLBACK = "\x1b[r\x1b[H\x1b[2J\x1b[3J";
 
@@ -30,6 +35,14 @@ export class ScreenMirror {
   // Output is parsed later than it is written, so the snapshot waits its turn behind everything written before it.
   snapshot(onSnapshot: (screen: string) => void): void {
     this.terminal.write("", () => onSnapshot(this.serialize()));
+  }
+
+  readScreen(onRead: (screen: TerminalScreen) => void): void {
+    this.terminal.write("", () => {
+      const buffer = this.terminal.buffer.active;
+      const rows = Array.from({ length: this.terminal.rows }, (_, row) => buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? "");
+      onRead({ text: rows.join("\n"), isPasteBracketed: this.terminal.modes.bracketedPasteMode });
+    });
   }
 
   resize(size: TerminalSize): void {

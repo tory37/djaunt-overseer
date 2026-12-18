@@ -1,0 +1,80 @@
+{
+  "protocol": 1,
+  "pairingLink": "overseer://pair?v=1&host=pc.example.ts.net&address=100.101.102.103&port=47653&secret=one-time-secret&expires=1767323345000",
+  "responses": {
+    "POST /v1/pair": {
+      "phoneId": "0123456789abcdef",
+      "token": "0123456789abcdef.random-part",
+      "computerName": "PC",
+      "protocol": 1
+    },
+    "GET /v1/status": { "phoneId": "0123456789abcdef", "computerName": "PC", "protocol": 1 },
+    "GET /v1/sessions": {
+      "sessions": [
+        {
+          "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f",
+          "title": "Fix the build",
+          "group": "Work",
+          "status": "Blocked",
+          "ai": "claude",
+          "folder": "C:\\Code\\app",
+          "state": "suspended",
+          "isHosted": false
+        },
+        {
+          "sessionId": "codex-launch-0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e60",
+          "launchId": "codex-launch-0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e60",
+          "title": "GPT",
+          "group": null,
+          "status": null,
+          "ai": "codex",
+          "folder": "C:\\Code\\app",
+          "state": "idle",
+          "isHosted": true
+        }
+      ]
+    },
+    "GET /v1/start-options": {
+      "folders": ["C:\\Code\\app"],
+      "ais": ["claude", "codex", "agy"],
+      "commands": [{ "name": "Triage", "prompt": "Triage {ticket link}", "parameters": ["ticket link"] }]
+    },
+    "GET /v1/sessions/:id/messages": {
+      "messages": [{ "id": "172.0", "atMs": 1767323041000, "kind": "user", "text": "Fix the failing test" }],
+      "before": null,
+      "after": "0123abcd-172"
+    },
+    "POST /v1/sessions": { "sessionId": "codex-launch-0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e60" },
+    "POST /v1/sessions/:id/stop": {}
+  },
+  "errors": {
+    "unauthorized": { "status": 401, "body": { "error": "unauthorized", "message": "This phone isn't paired with the computer" } },
+    "updateNeeded": {
+      "status": 426,
+      "body": { "error": "updateNeeded", "message": "Update the Overseer app on this phone.", "update": "phone", "protocol": 1 }
+    }
+  },
+  "liveRequests": [
+    { "type": "watchChat", "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f", "after": "start" },
+    { "type": "unwatchChat" },
+    { "type": "attach", "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f", "cols": 80, "rows": 24 },
+    { "type": "input", "data": "ls\r" },
+    { "type": "resize", "cols": 100, "rows": 30 },
+    { "type": "detach" }
+  ],
+  "liveEvents": [
+    { "type": "sessions", "sessions": [] },
+    {
+      "type": "messages",
+      "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f",
+      "messages": [{ "id": "172.0", "atMs": 1767323041000, "kind": "user", "text": "Fix the failing test" }],
+      "after": "0123abcd-172"
+    },
+    { "type": "chatReset", "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f" },
+    { "type": "attached", "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f" },
+    { "type": "screen", "data": "\u001b[2J> " },
+    { "type": "output", "data": "ls\r\n" },
+    { "type": "exit", "exitCode": 0 },
+    { "type": "error", "code": "notHosted", "message": "The session runs outside the host, so the phone can only read it" }
+  ]
+}

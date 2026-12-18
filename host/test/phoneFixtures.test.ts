@@ -1,0 +1,119 @@
+import * as fs from "fs";
+import * as path from "path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { chatMessagesOfLine } from "../src/chatMessages";
+import { ChatMessage, PHONE_AIS, PHONE_PROTOCOL_VERSION, PhoneAi, pairingLink } from "../src/phoneProtocol";
+import { Answer, Phone, PhoneRig } from "./phoneRig";
+
+const FIXTURE_DIR = path.join(__dirname, "fixtures", "phone");
+const SAVED_SESSION_ID = "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f";
+const HOST_MESSAGES = ["sessions", "messages", "attached", "screen", "output", "exit", "chatReset", "error"];
+
+function readFixture<Content>(fileName: string): Content {
+  return JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, fileName), "utf8")) as Content;
+}
+
+interface ApiFixture {
+  protocol: number;
+  pairingLink: string;
+  responses: Record<string, unknown>;
+  errors: Record<string, { status: number; body: unknown }>;
+  liveRequests: { type: string }[];
+  liveEvents: { type: string }[];
+}
+
+// The Android tests read the same files, so a sample that drifts from the host fails here.
+const api = readFixture<ApiFixture>("api.json");
+
+function shapeOf(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(shapeOf);
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([field, fieldValue]) => [field, shapeOf(fieldValue)]));
+  }
+  return value === null ? "null" : typeof value;
+}
+
+describe("the sample chats", () => {
+  it.each(PHONE_AIS)("show what the host reads from a %s transcript", (ai: PhoneAi) => {
+    const { transcript, messages } = readFixture<{ transcript: object[]; messages: ChatMessage[] }>(`chat-${ai}.json`);
+    let endOffsetBytes = 0;
+    const readMessages = transcript.flatMap((record) => {
+      const line = JSON.stringify(record);
+      endOffsetBytes += Buffer.byteLength(line) + 1;
+      return chatMessagesOfLine(ai, line, endOffsetBytes);
+    });
+    expect(readMessages).toEqual(messages);
+  });
+
+  it.each(PHONE_AIS)("leave hidden context out of a %s chat", (ai: PhoneAi) => {
+    expect(JSON.stringify(readFixture<{ messages: ChatMessage[] }>(`chat-${ai}.json`).messages)).not.toContain("hidden");
+  });
+
+  it("never fail on a line the host doesn't know, and cut a long text short", () => {
+    for (const line of ["", "null", "[]", '"text"', "{", '{"type":"user"}', '{"type":"assistant","message":{"content":[null,7,{"type":"tool_use"}]}}', '{"type":"response_item"}']) {
+      PHONE_AIS.forEach((ai) => expect(() => chatMessagesOfLine(ai, line, 1)).not.toThrow());
+    }
+    const [message] = chatMessagesOfLine("claude", JSON.stringify({ type: "user", message: { content: "x".repeat(100_000) } }), 1);
+    expect(message).toMatchObject({ kind: "user", isTruncated: true });
+  });
+});
+
+describe("the sample API messages", () => {
+  let rig: PhoneRig;
+
+  beforeEach(async () => {
+    rig = await PhoneRig.start();
+  });
+
+  afterEach(() => rig.stop());
+
+  it("have the host's shape", async () => {
+    const pairing = await rig.offer();
+    const paired = await new Phone(rig, undefined).post("/v1/pair", { secret: pairing.secret, phoneName: "Pixel" });
+    const phone = new Phone(rig, paired.body.token);
+    const folder = rig.project;
+    rig.writeClaudeTranscript(SAVED_SESSION_ID, [{ type: "user", timestamp: "2026-01-02T03:04:01.000Z", message: { content: "Fix the failing test" } }]);
+    await rig.publish({
+      groups: [{ title: "Work", sessionIds: [SAVED_SESSION_ID] }],
+      sessions: [{ sessionId: SAVED_SESSION_ID, title: "Fix the build", state: "suspended", status: "Blocked", cli: "claude", folder }],
+      sessionCommands: [{ name: "Triage", prompt: "Triage {ticket link}" }],
+    });
+    const started = await phone.startSession({ cli: "codex" });
+    const answers: Record<string, Answer> = {
+      "POST /v1/pair": paired,
+      "POST /v1/sessions": started,
+      "GET /v1/status": await phone.get("/v1/status"),
+      "GET /v1/sessions": await phone.get("/v1/sessions"),
+      "GET /v1/start-options": await phone.get("/v1/start-options"),
+      "GET /v1/sessions/:id/messages": await phone.get(`/v1/sessions/${SAVED_SESSION_ID}/messages`),
+      "POST /v1/sessions/:id/stop": await phone.post(`/v1/sessions/${started.body.sessionId}/stop`),
+    };
+    expect(Object.keys(answers).sort()).toEqual(Object.keys(api.responses).sort());
+    for (const [request, { status, body }] of Object.entries(answers)) {
+      expect([request, status, shapeOf(body)]).toEqual([request, 200, shapeOf(api.responses[request])]);
+    }
+    const refusals = {
+      unauthorized: await new Phone(rig, undefined).get("/v1/status"),
+      updateNeeded: await phone.get("/v1/status", { "x-overseer-protocol": "0" }),
+    };
+    for (const [name, { status, body }] of Object.entries(refusals)) {
+      expect({ status, body }).toEqual(api.errors[name]);
+    }
+    const offer = { hostName: "pc.example.ts.net", address: "100.101.102.103", port: 47653, secret: "one-time-secret", expiresAtMs: 1767323345000 };
+    expect(pairingLink(offer)).toBe(api.pairingLink);
+    expect(api.protocol).toBe(PHONE_PROTOCOL_VERSION);
+  });
+
+  it("are live requests the host takes, and name every live event", async () => {
+    const phone = await rig.pair();
+    await rig.publish({});
+    const { body } = await phone.startSession();
+    const socket = await phone.live();
+    api.liveRequests.forEach((request) => socket.send("sessionId" in request ? { ...request, sessionId: body.sessionId } : request));
+    await socket.sees("screen");
+    expect(socket.ofType("error")).toEqual([]);
+    expect(api.liveEvents.map(({ type }) => type).sort()).toEqual([...HOST_MESSAGES].sort());
+  });
+});

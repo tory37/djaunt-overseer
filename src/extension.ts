@@ -27,12 +27,15 @@ import { SessionLinkService } from "./sessionLinks";
 import { SessionSummaryService } from "./sessionSummaries";
 import { StoredStatusCache } from "./statusCache";
 import { registerSettingsCommands } from "./settingsCommands";
+import { recentFolders } from "./recentFolders";
+import { parseSessionCommands } from "./sessionCommands";
 import { SettingsPanel } from "./settingsPanel";
 import { jiraProjectRefresher, registerStatusCommands } from "./statusCommands";
 import { StatusConfig } from "./statusConfig";
 import {
   AdoptedCliLaunch,
   adoptCliTerminals,
+  cliNameOfRow,
   isSessionRunningHere,
   matchTerminalsToSessions,
   nextCliAdoptionRetryMs,
@@ -244,13 +247,20 @@ export function activate(context: vscode.ExtensionContext): void {
     scheduleCliAdoptionRetry();
   };
   const snapshotPublisher = new SnapshotPublisher(
-    () =>
-      sidebarSnapshot(treeProvider.groups(), {
+    () => ({
+      ...sidebarSnapshot(treeProvider.groups(), {
         isRunning: (sessionId) => liveMonitor.get(sessionId) !== undefined || isSessionRunningHere(sessionId),
         isBusy: (sessionId) => liveMonitor.get(sessionId)?.status === "busy",
         isReady: (sessionId) => registry.isReady(sessionId),
         statusName: (sessionId) => sessionStatusFor(registry, sessionId)?.name,
+        cliName: (sessionId) => cliNameOfRow(sessionId, liveMonitor.get(sessionId)),
       }),
+      recentFolders: recentFolders(
+        (vscode.workspace.workspaceFolders ?? []).map(({ uri }) => uri.fsPath),
+        sessionIndex.currentSessions,
+      ),
+      sessionCommands: parseSessionCommands(vscode.workspace.getConfiguration("overseer").get<unknown>("sessionCommands")),
+    }),
     (message) => log.appendLine(`[mobile] ${message}`),
   );
   const refreshTree = (): void => {

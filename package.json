@@ -2290,6 +2290,7 @@
     "@vscode/codicons": "0.0.46-24",
     "@vscode/vsce": "4.0.0",
     "esbuild": "0.28.2",
+    "qrcode-generator": "2.0.4",
     "typescript": "6.0.3",
     "vitest": "5.0.3"
   }

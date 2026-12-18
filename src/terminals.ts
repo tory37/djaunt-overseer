@@ -1,6 +1,16 @@
 import * as fs from "fs";
 import * as vscode from "vscode";
-import { launchShellCommand, newSessionCommand } from "./claudeLaunch";
+import { newSessionCommand } from "./claudeLaunch";
+import {
+  AGY_LAUNCH_ID_PREFIX,
+  CLI_ENV_VAR,
+  cliEnvOf,
+  CODEX_LAUNCH_ID_PREFIX,
+  hostedProgram,
+  isCliLaunchId,
+  loginShellArgs,
+  SESSION_ID_ENV_VAR,
+} from "./cliProgram";
 import { randomUUID } from "crypto";
 import { AGY_BINARY_NAME, CLAUDE_BINARY_NAME, CODEX_BINARY_NAME } from "./aiChoice";
 import { nextAgyFolderWaitEndMs, pairAgyLaunches, resumeAgyCommand } from "./agyLaunch";
@@ -11,7 +21,7 @@ import { CliLaunch } from "./launchPairing";
 import { HostedSession } from "../host/src/protocol";
 import { HOST_DIR_ENV_VAR, hostDir } from "../host/src/hostEndpoint";
 import { askHost, endHostedSession, hostedSession, hostedSessions, refreshHostedSessions, renameHostedSession } from "./hostedSessions";
-import { hostedProgram, hostTabClient, isMobileOn, startInHost } from "./hostLaunch";
+import { hostTabClient, isMobileOn, startInHost } from "./hostLaunch";
 import { matchHostedTerminals } from "./hostedTerminalMatching";
 import { GroupRef } from "./registry";
 import { isCodexSession } from "./codexRollout";
@@ -30,7 +40,6 @@ const SUBMIT_KEY = "\r";
 const SUBMIT_DELAY_MS = 200;
 const HOSTED_EXIT_POLL_MS = 200;
 const TERMINAL_ICON_COLOR_ID = "overseer.terminalIcon";
-export const SESSION_ID_ENV_VAR = "OVERSEER_SESSION_ID";
 
 // Terminals revived after a window reload can lose their env, so they are matched to sessions by pid instead.
 // A terminal whose session changed under it is also here, and this entry wins over its stale env.
@@ -57,10 +66,6 @@ export function sessionIdOfTerminal(terminal: vscode.Terminal): string | undefin
   );
 }
 
-const CODEX_LAUNCH_ID_PREFIX = "codex-launch-";
-const AGY_LAUNCH_ID_PREFIX = "agy-launch-";
-const CLI_LAUNCH_ID_PREFIXES = [CODEX_LAUNCH_ID_PREFIX, AGY_LAUNCH_ID_PREFIX];
-const CLI_ENV_VAR = "OVERSEER_CLI";
 const NON_CLAUDE_CLI_NAMES = new Set([CODEX_BINARY_NAME, AGY_BINARY_NAME]);
 const CLI_ADOPTIONS_KEY = "overseer.codexLaunchAdoptions";
 
@@ -87,10 +92,6 @@ let isHostFailureTold = false;
 // A window reload drops in-memory adoptions, so each one is saved by the launch id in its terminal's env.
 export function useCliAdoptionStore(workspaceState: vscode.Memento): void {
   cliAdoptionStore = workspaceState;
-}
-
-function isCliLaunchId(sessionId: string): boolean {
-  return CLI_LAUNCH_ID_PREFIXES.some((prefix) => sessionId.startsWith(prefix));
 }
 
 function persistedCliAdoptionOf(envSessionId: string | undefined): string | undefined {
@@ -123,6 +124,17 @@ export function isNonClaudeTerminal(terminal: vscode.Terminal): boolean {
   const creationOptions = terminal.creationOptions as vscode.TerminalOptions;
   const cliName = creationOptions.env?.[CLI_ENV_VAR];
   return typeof cliName === "string" && NON_CLAUDE_CLI_NAMES.has(cliName);
+}
+
+export function cliNameOfRow(sessionId: string, liveSession: LiveSession | undefined): string {
+  if (isCodexSession(liveSession)) {
+    return CODEX_BINARY_NAME;
+  }
+  if (isAgySession(liveSession)) {
+    return AGY_BINARY_NAME;
+  }
+  const terminalOptions = findSessionTerminal(sessionId)?.creationOptions as vscode.TerminalOptions | undefined;
+  return hostedSession(sessionId)?.cli ?? terminalOptions?.env?.[CLI_ENV_VAR] ?? CLAUDE_BINARY_NAME;
 }
 
 export function isNonClaudeRow(sessionId: string, liveSession: LiveSession | undefined): boolean {
@@ -168,13 +180,13 @@ export function startNewAgySession(
 function unadoptedHostedLaunches(): PendingCliLaunch[] {
   return hostedSessions()
     .filter(({ sessionId }) => isCliLaunchId(sessionId) && !pendingCliLaunches.has(sessionId) && otherCliSessionIdOf(sessionId) === undefined)
-    .map(({ sessionId, cli, cwd, startedAtMs }) => ({
+    .map(({ sessionId, cli, name, cwd, startedAtMs }) => ({
       launchId: sessionId,
       cliName: cli ?? "",
       cwd,
       launchedAtMs: startedAtMs,
       groupRef: undefined,
-      sessionName: undefined,
+      sessionName: name,
     }));
 }
 
@@ -687,10 +699,6 @@ export async function attachHostedSession(sessionId: string, title: string, log:
   return showHostedSession(sessionId, title);
 }
 
-function cliEnvOf(cliName: string | undefined): Record<string, string> {
-  return cliName === undefined ? {} : { [CLI_ENV_VAR]: cliName };
-}
-
 function openHostTab(tab: { title: string; sessionId: string; cwd?: string; cliName?: string }): vscode.Terminal | undefined {
   const tabClient = hostTabClient();
   if (tabClient === undefined) {
@@ -703,10 +711,6 @@ function openHostTab(tab: { title: string; sessionId: string; cwd?: string; cliN
     shellArgs: [tabClient.scriptPath, "tab", tab.sessionId],
     env: { ...cliEnvOf(tab.cliName), [SESSION_ID_ENV_VAR]: tab.sessionId, [HOST_DIR_ENV_VAR]: hostDir() },
   });
-}
-
-function loginShellArgs(cliCommand: string): string[] {
-  return ["-l", "-i", "-c", launchShellCommand(cliCommand)];
 }
 
 // The CLI runs as the shell's own command, so exiting it ends the process and VS Code closes the tab.

@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HostStatus } from "../../host/src/protocol";
+import { HostStatus, PairedPhone, PairingOffer } from "../../host/src/protocol";
 import { SetupOutcome } from "../../src/hostSetupLock";
 import { mobileStateOf, mobileStateText } from "../../src/mobileState";
 import { MobileSwitch } from "../../src/mobileSwitch";
@@ -29,6 +29,9 @@ class FakeHost {
     return { isTurnedOn: false, failure: this.failure };
   }
   status = vi.fn(async () => this.hostStatus);
+  offerPairing = vi.fn(async (): Promise<PairingOffer> => ({ address: "100.101.102.103", port: 1, secret: "s", expiresAtMs: Date.now() + 60_000 }));
+  withdrawPairing = vi.fn(async () => undefined);
+  revokePhone = vi.fn(async () => undefined);
   isTurnOffNeeded(): boolean {
     return this.hasLeftovers;
   }
@@ -76,6 +79,55 @@ describe("the manifest", () => {
     const declared = contributes.commands.map(({ command }: { command: string }) => command);
     expect(fake.registered.size).toBe(3);
     expect(declared).toEqual(expect.arrayContaining([...fake.registered.keys()]));
+  });
+});
+
+describe("pairing a phone", () => {
+  const pixel: PairedPhone = { phoneId: "p1", name: "Pixel", pairedAtMs: Date.now(), isConnected: true };
+
+  async function openRunning(): Promise<MobileSwitch> {
+    fake.setSetting(SETTING, true);
+    const mobileSwitch = await openWindow();
+    host.hostStatus = { sessionCount: 0, isDraining: false, phoneLink: { kind: "ready" }, phones: [] };
+    return mobileSwitch;
+  }
+
+  it("shows a code until a new phone has used it", async () => {
+    const mobileSwitch = await openRunning();
+    await mobileSwitch.pairPhone();
+    expect((await mobileSwitch.readOverview()).pairing?.qrImage).toMatch(/^data:image\/gif;base64,/);
+    host.hostStatus = { sessionCount: 0, isDraining: false, phoneLink: { kind: "open", address: "pc.ts.net", port: 1 }, phones: [pixel] };
+    const { pairing, phones } = await mobileSwitch.readOverview();
+    expect(pairing).toBeUndefined();
+    expect(phones).toEqual({
+      linkText: "Open on Tailscale at pc.ts.net:1",
+      canPair: true,
+      phones: [{ phoneId: "p1", name: "Pixel", seenText: "Connected" }],
+    });
+  });
+
+  it("withdraws the code when it is cancelled, and drops it when the switch goes off", async () => {
+    const mobileSwitch = await openRunning();
+    await mobileSwitch.pairPhone();
+    await mobileSwitch.cancelPairing();
+    expect(host.withdrawPairing).toHaveBeenCalledTimes(1);
+    expect((await mobileSwitch.readOverview()).pairing).toBeUndefined();
+    await mobileSwitch.pairPhone();
+    host.hostStatus = { sessionCount: 1, isDraining: true, phones: [pixel] };
+    expect(await mobileSwitch.readOverview()).toMatchObject({ phones: undefined, pairing: undefined });
+  });
+
+  it("says why the host can't pair, and passes a revoke on", async () => {
+    const mobileSwitch = await openRunning();
+    host.offerPairing.mockRejectedValueOnce(new Error("Tailscale isn't installed on this computer."));
+    await mobileSwitch.pairPhone();
+    expect(fake.errors.at(-1)).toContain("Tailscale isn't installed");
+    host.hostStatus = { sessionCount: 0, isDraining: false, phoneLink: { kind: "waiting", reason: "Tailscale isn't installed on this computer." } };
+    expect((await mobileSwitch.readOverview()).phones).toMatchObject({ linkText: "Tailscale isn't installed on this computer.", canPair: false });
+    host.hostStatus = { sessionCount: 0, isDraining: false };
+    expect((await mobileSwitch.readOverview()).phones?.linkText).toContain("older Overseer");
+    await mobileSwitch.revokePhone("p1");
+    expect(host.revokePhone).toHaveBeenCalledWith("p1");
   });
 });
 

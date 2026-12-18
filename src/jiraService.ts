@@ -22,7 +22,7 @@ import {
   searchError,
   SPRINT_FIELD,
 } from "./jiraQueries";
-import { resolveCliBinary } from "./liveSessions";
+import { resolveCliBinary } from "./cliBinaries";
 import { claudeJsonPath, McpServerConfig, McpStdioClient, readClaudeJson, readMcpServerConfig } from "./mcpClient";
 
 const JIRA_TOOL_NAME = "jira_issues";

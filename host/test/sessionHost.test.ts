@@ -11,7 +11,7 @@ import { newNonce, signInProof } from "../src/signIn";
 import { TestTerminal, waitUntil } from "./testTerminal";
 
 const SAMPLE_PROGRAM = path.join(__dirname, "fixtures", "sampleProgram.js");
-const HELPER_SCRIPT = path.join(__dirname, "..", "dist", "cli.js");
+const HELPER_SCRIPT = path.join(__dirname, "..", "dist", "host", "src", "cli.js");
 const SIZE = { cols: 100, rows: 30 };
 const FLOOD_ROUNDS = 12;
 const BACKLOG_CEILING_BYTES = 12 * 1024 * 1024;

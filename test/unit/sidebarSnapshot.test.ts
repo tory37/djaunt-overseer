@@ -4,8 +4,12 @@ import { loginEntryNameFor } from "../../src/hostLoginEntry";
 import { previewRunState } from "../../src/sessionPreviewModel";
 import { sidebarSnapshot } from "../../src/sidebarSnapshot";
 
+function pendingOf(sessionId: string): { cwd: string; createdAtMs: number } | undefined {
+  return sessionId === "asleep" ? { cwd: "/work", createdAtMs: 1 } : undefined;
+}
+
 function group(label: string, sessionIds: string[]): SessionGroup {
-  const sessions = sessionIds.map((sessionId) => ({ sessionId, meta: undefined, label: `Title ${sessionId}`, pending: undefined }));
+  const sessions = sessionIds.map((sessionId) => ({ sessionId, meta: undefined, label: `Title ${sessionId}`, pending: pendingOf(sessionId) }));
   return { ref: `user:${label}`, kind: "user", label, sessions };
 }
 
@@ -17,6 +21,7 @@ describe("sidebarSnapshot", () => {
       isBusy: (sessionId) => sessionId === "busy",
       isReady: (sessionId) => sessionId === "ready" || sessionId === "asleep",
       statusName: (sessionId) => (sessionId === "idle" ? "Blocked" : undefined),
+      cliName: (sessionId) => (sessionId === "busy" ? "codex" : "claude"),
     });
     expect(snapshot).toEqual({
       groups: [
@@ -25,10 +30,10 @@ describe("sidebarSnapshot", () => {
         { title: "Empty", sessionIds: [] },
       ],
       sessions: [
-        { sessionId: "busy", title: "Title busy", state: "working" },
-        { sessionId: "ready", title: "Title ready", state: "ready" },
-        { sessionId: "idle", title: "Title idle", state: "idle", status: "Blocked" },
-        { sessionId: "asleep", title: "Title asleep", state: "suspended" },
+        { sessionId: "busy", title: "Title busy", state: "working", cli: "codex" },
+        { sessionId: "ready", title: "Title ready", state: "ready", cli: "claude" },
+        { sessionId: "idle", title: "Title idle", state: "idle", cli: "claude", status: "Blocked" },
+        { sessionId: "asleep", title: "Title asleep", state: "suspended", cli: "claude", folder: "/work" },
       ],
     });
   });

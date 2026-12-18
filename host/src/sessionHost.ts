@@ -7,6 +7,7 @@ import {
   HostedSession,
   HostMessage,
   HostStatus,
+  PairingOffer,
   LineDecoder,
   MAX_CLIENT_MESSAGE_CHARS,
   onlySnapshotFields,
@@ -26,6 +27,15 @@ const LAST_REPLY_TIMEOUT_MS = 500;
 
 type SignedInMessage = Exclude<ClientMessage, { type: "hello" | "challenge" }>;
 
+export interface PhoneAccess {
+  open(): void;
+  close(): Promise<void>;
+  describe(): Pick<HostStatus, "phoneLink" | "phones">;
+  offerPairing(): Promise<PairingOffer>;
+  withdrawPairing(): void;
+  revokePhone(phoneId: string): void;
+}
+
 export type HostEndReason = "shutdown" | "drained" | "replaced";
 
 export interface SessionHostOptions {
@@ -34,7 +44,11 @@ export interface SessionHostOptions {
   buildHash?: string;
   onFinished?: (reason: HostEndReason) => void;
   onProblem?: (message: string) => void;
-  onSnapshot?: (snapshot: SidebarSnapshot) => void;
+  onSnapshot?: (snapshot: SidebarSnapshot, publisherPid: number) => void;
+}
+
+function alreadyRunning(sessionId: string): HostRefusal {
+  return new HostRefusal(`Session ${sessionId} is already running`, "alreadyRunning");
 }
 
 class SocketClient implements SessionClient {
@@ -61,11 +75,16 @@ export class SessionHost {
   private readonly sockets = new Set<net.Socket>();
   private readonly server = net.createServer((socket) => this.accept(socket));
 
+  private phones: PhoneAccess | undefined;
   private isDraining = false;
   private isReplacedWhenIdle = false;
   private isFinished = false;
 
   constructor(private readonly options: SessionHostOptions) {}
+
+  usePhones(phones: PhoneAccess): void {
+    this.phones = phones;
+  }
 
   listen(pipePath: string): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -80,6 +99,7 @@ export class SessionHost {
 
   async close(): Promise<void> {
     this.isFinished = true;
+    await this.phones?.close();
     this.sessions.forEach((session) => session.end());
     const deadlineMs = Date.now() + SESSION_END_TIMEOUT_MS;
     while (this.sessions.size > 0 && Date.now() < deadlineMs) {
@@ -159,7 +179,7 @@ export class SessionHost {
   private async handle(client: SocketClient, message: SignedInMessage): Promise<void> {
     switch (message.type) {
       case "list":
-        client.send({ type: "reply", requestId: message.requestId, sessions: this.describeSessions() });
+        client.send({ type: "reply", requestId: message.requestId, sessions: this.hostedSessions() });
         return;
       case "status":
         client.send({ type: "reply", requestId: message.requestId, status: this.status() });
@@ -167,29 +187,40 @@ export class SessionHost {
       case "start":
         await this.waitForEarlierProgram(message.launch.sessionId);
         this.requireSameProtocol(client);
-        await this.start(message.launch);
+        await this.startSession(message.launch);
         break;
       case "end":
-        await this.end(message.sessionId);
+        await this.endSession(message.sessionId);
         break;
       case "find":
         this.attachableSession(message.sessionId);
         break;
       case "rename":
-        this.rename(message.sessionId, message.newSessionId);
+        this.renameSession(message.sessionId, message.newSessionId);
         break;
       case "type":
         this.sessionOf(message.sessionId).type(message.data);
         break;
       case "publish":
-        this.options.onSnapshot?.(onlySnapshotFields(message.snapshot));
+        this.options.onSnapshot?.(onlySnapshotFields(message.snapshot), client.pid);
         break;
       case "drain":
-        this.drain();
+        this.isDraining = true;
+        await this.phones?.close();
         break;
       case "cancelDrain":
         this.requireUnfinished();
         this.isDraining = false;
+        this.phones?.open();
+        break;
+      case "offerPairing":
+        client.send({ type: "reply", requestId: message.requestId, pairing: await this.offerPairing() });
+        return;
+      case "withdrawPairing":
+        this.phones?.withdrawPairing();
+        break;
+      case "revokePhone":
+        this.phones?.revokePhone(message.phoneId);
         break;
       case "replaceWhenIdle":
         this.isReplacedWhenIdle = true;
@@ -221,17 +252,20 @@ export class SessionHost {
     }
   }
 
-  private describeSessions(): HostedSession[] {
+  private offerPairing(): Promise<PairingOffer> {
+    this.requireUnfinished();
+    if (this.phones === undefined || this.isDraining) {
+      throw new Error("Overseer Mobile is off");
+    }
+    return this.phones.offerPairing();
+  }
+
+  hostedSessions(): HostedSession[] {
     return [...this.sessions.values()].map((session) => session.describe()).filter((session) => session !== undefined);
   }
 
   private status(): HostStatus {
-    return { buildHash: this.options.buildHash, sessionCount: this.sessions.size, isDraining: this.isDraining };
-  }
-
-  private drain(): void {
-    this.isDraining = true;
-    // Phase 4 disconnects and refuses phones here, so Off cuts them off at once.
+    return { buildHash: this.options.buildHash, sessionCount: this.sessions.size, isDraining: this.isDraining, ...this.phones?.describe() };
   }
 
   private finishWhenIdle(): void {
@@ -264,7 +298,13 @@ export class SessionHost {
     }
   }
 
-  private async start(launch: SessionLaunch): Promise<void> {
+  async startSession(launch: SessionLaunch, permit?: AbortSignal): Promise<void> {
+    await this.waitForEarlierProgram(launch.sessionId);
+    permit?.throwIfAborted();
+    // A phone and VS Code can ask at the same moment.
+    if (this.sessions.has(launch.sessionId)) {
+      throw alreadyRunning(launch.sessionId);
+    }
     this.requireUnfinished();
     if (this.isDraining) {
       throw new HostRefusal("Overseer Mobile is off, so the host takes no new sessions", "notStarted");
@@ -288,19 +328,19 @@ export class SessionHost {
   private async waitForEarlierProgram(sessionId: string): Promise<void> {
     for (let earlier = this.sessions.get(sessionId); earlier !== undefined; earlier = this.sessions.get(sessionId)) {
       if (!earlier.isStopping) {
-        throw new HostRefusal(`Session ${sessionId} is already running`, "alreadyRunning");
+        throw alreadyRunning(sessionId);
       }
       await earlier.ended;
     }
   }
 
-  private async end(sessionId: string): Promise<void> {
+  async endSession(sessionId: string): Promise<void> {
     const session = this.sessionOf(sessionId);
     session.end();
     await session.ended;
   }
 
-  private rename(sessionId: string, newSessionId: string): void {
+  renameSession(sessionId: string, newSessionId: string): void {
     const session = this.sessionOf(sessionId);
     if (this.sessions.has(newSessionId)) {
       throw new Error(`Session ${newSessionId} is already running`);
@@ -324,7 +364,7 @@ export class SessionHost {
     return this.sessions.get(sessionId) ?? renamedSession ?? this.sessionOf(sessionId);
   }
 
-  private sessionOf(sessionId: string): HostSession {
+  sessionOf(sessionId: string): HostSession {
     const session = this.sessions.get(sessionId);
     if (session === undefined) {
       throw new Error(`The host has no session ${sessionId}`);

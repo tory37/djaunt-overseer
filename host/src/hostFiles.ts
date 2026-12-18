@@ -1,11 +1,12 @@
 import * as fs from "fs";
 import * as path from "path";
-import { SidebarSnapshot } from "./protocol";
+import { isSnapshot, SidebarSnapshot } from "./protocol";
 
 export const HOST_SCRIPT_NAME = "cli.js";
 export const BUILD_FILE_NAME = "build.json";
 const LOG_FILE_NAME = "host.log";
 const SNAPSHOT_FILE_NAME = "sidebar.json";
+const PHONES_FILE_NAME = "phones.json";
 const OWNER_ONLY_FILE_MODE = 0o600;
 const START_SCRIPT_NAME = "start-host.js";
 
@@ -26,10 +27,29 @@ export function snapshotPath(directory: string): string {
   return path.join(directory, SNAPSHOT_FILE_NAME);
 }
 
-export function writeSnapshot(directory: string, snapshot: SidebarSnapshot): void {
-  const unfinishedPath = `${snapshotPath(directory)}.tmp`;
-  fs.writeFileSync(unfinishedPath, JSON.stringify(snapshot), { mode: OWNER_ONLY_FILE_MODE });
-  fs.renameSync(unfinishedPath, snapshotPath(directory));
+export function phonesPath(directory: string): string {
+  return path.join(directory, PHONES_FILE_NAME);
+}
+
+// A reader never sees a half-written file.
+export function writePrivateJson(filePath: string, content: unknown): void {
+  const unfinishedPath = `${filePath}.tmp`;
+  fs.writeFileSync(unfinishedPath, JSON.stringify(content), { mode: OWNER_ONLY_FILE_MODE });
+  fs.renameSync(unfinishedPath, filePath);
+}
+
+// Its states hold only while the VS Code window that sent it is open.
+export interface PublishedSnapshot extends SidebarSnapshot {
+  publisherPid: number;
+}
+
+export function readSnapshot(directory: string): PublishedSnapshot | undefined {
+  try {
+    const saved: unknown = JSON.parse(fs.readFileSync(snapshotPath(directory), "utf8"));
+    return isSnapshot(saved) && typeof (saved as Partial<PublishedSnapshot>).publisherPid === "number" ? (saved as PublishedSnapshot) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function readHostBuild(buildDir: string): HostBuild | undefined {

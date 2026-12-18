@@ -5,7 +5,7 @@ import { JiraService, MAX_TICKETS_PER_CALL } from "./jiraService";
 import { LinkStatus, parsePrStatus, prStatusArgs, ticketStatus } from "./linkStatus";
 import { LinkCandidate } from "./linkCandidates";
 import { ConcurrencyLimiter } from "./linkView";
-import { resolveCliBinary } from "./liveSessions";
+import { resolveCliBinary } from "./cliBinaries";
 import { StatusCacheEntry, StoredStatusCache } from "./statusCache";
 import { StatusConfig } from "./statusConfig";
 

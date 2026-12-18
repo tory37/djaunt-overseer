@@ -1,0 +1,273 @@
+import { randomUUID } from "crypto";
+import * as fs from "fs";
+import * as http from "http";
+import * as net from "net";
+import * as os from "os";
+import * as path from "path";
+import WebSocket from "ws";
+import { HostConnection } from "../src/hostConnection";
+import { HostEndpoint, newHostEndpoint } from "../src/hostEndpoint";
+import { PHONE_AIS, PHONE_PROTOCOL_VERSION } from "../src/phoneProtocol";
+import { PhoneService } from "../src/phoneService";
+import { HostRequest, HostStatus, PairingOffer, SidebarSnapshot } from "../src/protocol";
+import { SessionHost } from "../src/sessionHost";
+import { waitUntil } from "./testTerminal";
+
+const FAKE_TAILSCALE = path.join(__dirname, "fixtures", "fakeTailscale.js");
+const STAND_IN_CLI = path.join(__dirname, "fixtures", "standInCli.js");
+export const HELPER_SCRIPT = path.join(__dirname, "..", "dist", "host", "src", "cli.js");
+export const HOST_NAME = "pc.example.ts.net";
+export const ADDRESS = "100.101.102.103";
+
+export interface Answer {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  text: string;
+  body: any;
+}
+
+export interface CliNote {
+  cli: string;
+  pid: number;
+  cwd: string;
+  args?: string[];
+  typed?: string;
+  submitted?: string;
+  isStopped?: boolean;
+}
+type LiveEvent = any;
+type HeaderChanges = Record<string, string | undefined>;
+
+export async function freePort(): Promise<number> {
+  const server = net.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as net.AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+function posixPath(file: string): string {
+  return file.replace(/\\/g, "/");
+}
+
+export function readLines(file: string): string[] {
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n") : [];
+}
+
+export class PhoneRig {
+  readonly workDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "overseer-phone-")));
+  readonly home = path.join(this.workDir, "home");
+  readonly project = path.join(this.workDir, "project");
+  readonly directory = path.join(this.workDir, "host");
+  readonly tailscaleDir = path.join(this.workDir, "tailscale");
+  readonly cliLog = path.join(this.workDir, "cli.log");
+  readonly logLines: string[] = [];
+  readonly endpoint: HostEndpoint;
+  readonly sockets: LiveSocket[] = [];
+  isTailscaleInstalled = true;
+  clockOffsetMs = 0;
+  cliLookup: Promise<void> = Promise.resolve();
+  host!: SessionHost;
+  phones!: PhoneService;
+  private control!: HostConnection;
+
+  private constructor(readonly port: number) {
+    for (const directory of [this.project, this.directory, this.tailscaleDir, path.join(this.home, "bin")]) {
+      fs.mkdirSync(directory, { recursive: true });
+    }
+    this.endpoint = newHostEndpoint(this.directory);
+    // Git Bash rebuilds PATH at login, and the real CLIs must never be found from a test.
+    fs.writeFileSync(path.join(this.home, ".bash_profile"), 'export PATH="$HOME/bin:/usr/bin:/bin"\n');
+    for (const cli of PHONE_AIS) {
+      const command = [process.execPath, STAND_IN_CLI].map((file) => `"${posixPath(file)}"`).join(" ");
+      const script = `#!/bin/bash\nexec ${command} ${cli} "${posixPath(this.home)}" "${posixPath(this.cliLog)}" "$@"\n`;
+      fs.writeFileSync(path.join(this.home, "bin", cli), script);
+    }
+  }
+
+  static async start(): Promise<PhoneRig> {
+    const rig = new PhoneRig(await freePort());
+    rig.setTailscale({});
+    await rig.startHost();
+    return rig;
+  }
+
+  async startHost(): Promise<void> {
+    this.host = new SessionHost({
+      token: this.endpoint.token,
+      helperScript: HELPER_SCRIPT,
+      onProblem: (line) => this.logLines.push(line),
+      onSnapshot: (snapshot, publisherPid) => this.phones.publish(snapshot, publisherPid),
+    });
+    this.phones = new PhoneService({
+      directory: this.directory,
+      host: this.host,
+      homes: { claude: path.join(this.home, ".claude"), codex: path.join(this.home, ".codex"), agy: path.join(this.home, ".agy") },
+      port: this.port,
+      findTailscale: () => (this.isTailscaleInstalled ? { file: process.execPath, args: [FAKE_TAILSCALE, this.tailscaleDir] } : undefined),
+      launchEnvironment: { HOME: this.home },
+      installedClis: () => this.cliLookup.then(() => [...PHONE_AIS]),
+      agyCommand: () => this.cliLookup.then(() => "agy"),
+      linkCheckMs: 150,
+      sessionCheckMs: 100,
+      nowMs: () => Date.now() + this.clockOffsetMs,
+      log: (line) => this.logLines.push(line),
+    });
+    this.host.usePhones(this.phones);
+    await this.host.listen(this.endpoint.pipePath);
+    this.phones.open();
+    this.control = await HostConnection.open(this.endpoint);
+  }
+
+  async stopHost(): Promise<void> {
+    this.control.close();
+    await this.host.close();
+  }
+
+  async stop(): Promise<void> {
+    this.sockets.forEach(({ socket }) => socket.terminate());
+    await this.stopHost();
+    fs.rmSync(this.workDir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+
+  setTailscale(changes: Record<string, unknown>): void {
+    const state = { backendState: "Running", dnsName: `${HOST_NAME}.`, addresses: [ADDRESS, "fd7a:115c:a1e0::1"], ...changes };
+    const stateFile = path.join(this.tailscaleDir, "state.json");
+    fs.writeFileSync(`${stateFile}.tmp`, JSON.stringify(state));
+    fs.renameSync(`${stateFile}.tmp`, stateFile);
+  }
+
+  // The host's own port, behind Tailscale's.
+  localPort(): number {
+    const serveCall = this.tailscaleCalls().filter((call) => call.startsWith("serve --tcp")).at(-1) ?? "";
+    return Number(/127\.0\.0\.1:(\d+)/.exec(serveCall)?.[1]);
+  }
+
+  tailscaleCalls(): string[] {
+    return readLines(path.join(this.tailscaleDir, "calls.log"));
+  }
+
+  ask(request: HostRequest): ReturnType<HostConnection["request"]> {
+    return this.control.request(request);
+  }
+
+  status(): Promise<HostStatus> {
+    return this.control.status();
+  }
+
+  async publish(snapshot: Partial<SidebarSnapshot>): Promise<void> {
+    await this.ask({ type: "publish", snapshot: { groups: [], sessions: [], recentFolders: [this.project], ...snapshot } });
+  }
+
+  async offer(): Promise<PairingOffer> {
+    const { pairing } = await this.ask({ type: "offerPairing" });
+    if (pairing === undefined) {
+      throw new Error("The host offered no pairing");
+    }
+    return pairing;
+  }
+
+  async pair(phoneName = "Pixel"): Promise<Phone> {
+    const { secret } = await this.offer();
+    const answer = await new Phone(this, undefined).post("/v1/pair", { secret, phoneName });
+    if (answer.status !== 200) {
+      throw new Error(`Pairing failed: ${answer.text}`);
+    }
+    return new Phone(this, answer.body.token, answer.body.phoneId);
+  }
+
+  notes(): CliNote[] {
+    return readLines(this.cliLog).map((line) => JSON.parse(line) as CliNote);
+  }
+
+  writeClaudeTranscript(sessionId: string, records: object[], folder = this.project): string {
+    const directory = path.join(this.home, ".claude", "projects", folder.replace(/[^a-zA-Z0-9]/g, "-"));
+    fs.mkdirSync(directory, { recursive: true });
+    const file = path.join(directory, `${sessionId}.jsonl`);
+    fs.appendFileSync(file, records.map((record) => `${JSON.stringify({ cwd: folder, ...record })}\n`).join(""));
+    return file;
+  }
+}
+
+export class LiveSocket {
+  readonly events: LiveEvent[] = [];
+  closeCode: number | undefined;
+
+  constructor(readonly socket: WebSocket) {
+    socket.on("message", (data) => this.events.push(JSON.parse(String(data))));
+    socket.on("close", (code) => (this.closeCode = code));
+    socket.on("error", () => undefined);
+  }
+
+  send(message: object | string): void {
+    this.socket.send(typeof message === "string" ? message : JSON.stringify(message));
+  }
+
+  ofType(type: string): LiveEvent[] {
+    return this.events.filter((event) => event.type === type);
+  }
+
+  async sees(type: string, isWanted: (event: LiveEvent) => boolean = () => true): Promise<LiveEvent> {
+    await waitUntil(() => this.ofType(type).some(isWanted), `a ${type} event`);
+    return this.ofType(type).find(isWanted);
+  }
+}
+
+export class Phone {
+  constructor(private readonly rig: PhoneRig, readonly token: string | undefined, readonly phoneId = "") {}
+
+  send(method: string, requestPath: string, content?: string, headerChanges: HeaderChanges = {}): Promise<Answer> {
+    const contentHeaders = content === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(content)) };
+    const headers = this.headers({ ...contentHeaders, ...headerChanges });
+    return new Promise((resolve, reject) => {
+      const request = http.request({ host: "127.0.0.1", port: this.rig.port, method, path: requestPath, agent: false, headers }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("error", reject);
+        response.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          resolve({ status: response.statusCode ?? 0, headers: response.headers, text, body: text.startsWith("{") ? JSON.parse(text) : undefined });
+        });
+      });
+      request.on("error", reject);
+      request.end(content);
+    });
+  }
+
+  get(requestPath: string, headerChanges?: HeaderChanges): Promise<Answer> {
+    return this.send("GET", requestPath, undefined, headerChanges);
+  }
+
+  post(requestPath: string, body: object = {}, headerChanges?: HeaderChanges): Promise<Answer> {
+    return this.send("POST", requestPath, JSON.stringify(body), headerChanges);
+  }
+
+  prompt(sessionId: string, text: string, requestId: string = randomUUID()): Promise<Answer> {
+    return this.post(`/v1/sessions/${sessionId}/prompt`, { text, requestId });
+  }
+
+  startSession(options: Record<string, unknown> = {}): Promise<Answer> {
+    return this.post("/v1/sessions", { requestId: randomUUID(), folder: this.rig.project, cli: "claude", ...options });
+  }
+
+  live(headerChanges: HeaderChanges = {}): Promise<LiveSocket> {
+    const socket = new WebSocket(`ws://127.0.0.1:${this.rig.port}/v1/live`, { headers: this.headers(headerChanges) });
+    return new Promise((resolve, reject) => {
+      const liveSocket = new LiveSocket(socket);
+      this.rig.sockets.push(liveSocket);
+      socket.on("open", () => resolve(liveSocket));
+      socket.on("unexpected-response", (_request, response) => reject(new Error(`refused ${response.statusCode}`)));
+      socket.on("error", reject);
+    });
+  }
+
+  private headers(changes: HeaderChanges): Record<string, string> {
+    const headers = {
+      host: `${HOST_NAME}:${this.rig.port}`,
+      "x-overseer-protocol": String(PHONE_PROTOCOL_VERSION),
+      authorization: this.token === undefined ? undefined : `Bearer ${this.token}`,
+      ...changes,
+    };
+    return Object.fromEntries(Object.entries(headers).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  }
+}

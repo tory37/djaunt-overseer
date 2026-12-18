@@ -1,10 +1,18 @@
 import * as vscode from "vscode";
+import { PairedPhone, PairingOffer } from "../host/src/protocol";
 import { HostLifecycle } from "./hostLifecycle";
 import { ENABLED_SETTING, MOBILE_UNSUPPORTED_REASON, MobileState, mobileStateOf, mobileStateText, sessionCountText } from "./mobileState";
+import { isPairingOver, pairingViewOf, PairingView, phonesViewOf, PhonesView } from "./phonePairing";
 
 const REMOVE_ANSWER = "End Sessions and Remove";
 
-type HostControl = Pick<HostLifecycle, "apply" | "remove" | "status" | "isTurnOffNeeded">;
+type HostControl = Pick<HostLifecycle, "apply" | "remove" | "status" | "isTurnOffNeeded" | "offerPairing" | "withdrawPairing" | "revokePhone">;
+
+export interface MobileOverview {
+  state: MobileState;
+  phones: PhonesView | undefined;
+  pairing: PairingView | undefined;
+}
 
 export class MobileSwitch implements vscode.Disposable {
   private readonly stateChange = new vscode.EventEmitter<void>();
@@ -14,6 +22,7 @@ export class MobileSwitch implements vscode.Disposable {
   private isWorking = false;
   private isReconcileQueued = false;
   private isRemoving = false;
+  private pairing: { offer: PairingOffer; phonesBefore: PairedPhone[]; view: PairingView } | undefined;
 
   constructor(private readonly host: HostControl, private readonly platform: NodeJS.Platform = process.platform) {
     this.disposables = [
@@ -35,8 +44,47 @@ export class MobileSwitch implements vscode.Disposable {
   }
 
   async readState(): Promise<MobileState> {
+    return (await this.readOverview()).state;
+  }
+
+  async readOverview(): Promise<MobileOverview> {
     const hostStatus = this.isSupported ? await this.host.status() : undefined;
-    return mobileStateOf({ isEnabled: this.isEnabled, isWorking: this.isWorking, failure: this.failure, hostStatus });
+    const state = mobileStateOf({ isEnabled: this.isEnabled, isWorking: this.isWorking, failure: this.failure, hostStatus });
+    const phones = phonesViewOf(hostStatus);
+    const isOver = this.pairing !== undefined && isPairingOver(this.pairing.offer, this.pairing.phonesBefore, hostStatus?.phones ?? []);
+    if (phones === undefined || isOver) {
+      this.pairing = undefined;
+    }
+    return { state, phones, pairing: this.pairing?.view };
+  }
+
+  async pairPhone(): Promise<void> {
+    try {
+      const phonesBefore = (await this.host.status())?.phones ?? [];
+      const offer = await this.host.offerPairing();
+      this.pairing = { offer, phonesBefore, view: pairingViewOf(offer) };
+    } catch (error) {
+      void vscode.window.showErrorMessage(`Overseer Mobile: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    this.stateChange.fire();
+  }
+
+  async cancelPairing(): Promise<void> {
+    if (this.pairing === undefined) {
+      return;
+    }
+    this.pairing = undefined;
+    await this.host.withdrawPairing().catch(() => undefined);
+    this.stateChange.fire();
+  }
+
+  async revokePhone(phoneId: string): Promise<void> {
+    try {
+      await this.host.revokePhone(phoneId);
+    } catch (error) {
+      void vscode.window.showErrorMessage(`Overseer Mobile: the phone was not removed. ${error instanceof Error ? error.message : String(error)}`);
+    }
+    this.stateChange.fire();
   }
 
   async setEnabled(isEnabled: boolean): Promise<void> {

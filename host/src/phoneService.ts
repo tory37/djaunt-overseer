@@ -1,0 +1,229 @@
+import * as os from "os";
+import { defaultAgyHome } from "../../src/agySessions";
+import { AGY_BINARY_NAME, CODEX_BINARY_NAME, cachedForMs, CLAUDE_BINARY_NAME } from "../../src/aiChoice";
+import { resolveAgyCommand, resolveCliBinary } from "../../src/cliBinaries";
+import { defaultCodexHome } from "../../src/codexSessions";
+import { defaultClaudeHome } from "../../src/paths";
+import { phonesPath, PublishedSnapshot, readSnapshot, snapshotPath, writePrivateJson } from "./hostFiles";
+import { LiveSessionWatch } from "./liveSessionWatch";
+import { PairedPhones, PairingDesk } from "./pairedPhones";
+import { PhoneAi } from "./phoneProtocol";
+import { PhoneServer } from "./phoneServer";
+import { PhoneSessions } from "./phoneSessions";
+import { HostStatus, PairingOffer, SidebarSnapshot } from "./protocol";
+import { PhoneAccess, SessionHost } from "./sessionHost";
+import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
+import { CliHomes, TranscriptFiles } from "./transcriptFiles";
+
+// Not one of the three ports Tailscale Funnel can open to the internet.
+const PHONE_PORT = 47653;
+const LINK_CHECK_MS = 15_000;
+const SESSION_CHECK_MS = 1_500;
+const CHECKS_SKIPPED_WITHOUT_PHONE = 10;
+const INSTALLED_CLIS_CACHE_MS = 5 * 60_000;
+
+export interface PhoneServiceOptions {
+  directory: string;
+  host: SessionHost;
+  homes: CliHomes;
+  port: number;
+  findTailscale: () => TailscaleCommand | undefined;
+  launchEnvironment: Record<string, string>;
+  installedClis: () => Promise<PhoneAi[]>;
+  agyCommand: () => Promise<string | undefined>;
+  linkCheckMs: number;
+  sessionCheckMs: number;
+  nowMs: () => number;
+  log: (message: string) => void;
+}
+
+async function installedClis(): Promise<PhoneAi[]> {
+  const isInstalled: Record<PhoneAi, () => Promise<boolean>> = {
+    claude: () => resolveCliBinary(CLAUDE_BINARY_NAME).then(() => true, () => false),
+    codex: () => resolveCliBinary(CODEX_BINARY_NAME).then(() => true, () => false),
+    agy: async () => (await resolveAgyCommand()) !== undefined,
+  };
+  const ais = [CLAUDE_BINARY_NAME, CODEX_BINARY_NAME, AGY_BINARY_NAME] as PhoneAi[];
+  const found = await Promise.all(ais.map((ai) => isInstalled[ai]()));
+  return ais.filter((_, index) => found[index]);
+}
+
+export function phoneServiceOptions(): Omit<PhoneServiceOptions, "directory" | "host" | "log"> {
+  return {
+    homes: { claude: defaultClaudeHome(), codex: defaultCodexHome(), agy: defaultAgyHome() },
+    port: PHONE_PORT,
+    findTailscale,
+    launchEnvironment: {},
+    installedClis: cachedForMs(installedClis, INSTALLED_CLIS_CACHE_MS, Date.now),
+    agyCommand: resolveAgyCommand,
+    linkCheckMs: LINK_CHECK_MS,
+    sessionCheckMs: SESSION_CHECK_MS,
+    nowMs: Date.now,
+  };
+}
+
+export class PhoneService implements PhoneAccess {
+  private readonly phones: PairedPhones;
+  private readonly desk: PairingDesk;
+  private readonly watch: LiveSessionWatch;
+  private readonly sessions: PhoneSessions;
+  private snapshot: PublishedSnapshot | undefined;
+  private link: TailnetLink | undefined;
+  private server: PhoneServer | undefined;
+  private serverChange: Promise<void> = Promise.resolve();
+  private sessionTimer: NodeJS.Timeout | undefined;
+  private skippedChecks = 0;
+  private lastPushed = "";
+
+  constructor(private readonly options: PhoneServiceOptions) {
+    const { directory, host, homes, nowMs } = options;
+    this.phones = new PairedPhones(phonesPath(directory), nowMs);
+    this.desk = new PairingDesk(nowMs);
+    this.snapshot = readSnapshot(directory);
+    this.watch = new LiveSessionWatch(homes, () => host.hostedSessions());
+    this.sessions = new PhoneSessions({
+      host,
+      watch: this.watch,
+      transcripts: new TranscriptFiles(homes),
+      snapshot: () => this.snapshot,
+      launchEnvironment: options.launchEnvironment,
+      installedClis: options.installedClis,
+      agyCommand: options.agyCommand,
+    });
+  }
+
+  open(): void {
+    if (this.link !== undefined) {
+      return;
+    }
+    const { port, linkCheckMs, findTailscale: find, log } = this.options;
+    this.link = new TailnetLink({ port, checkMs: linkCheckMs, findTailscale: find, log });
+    this.refresh();
+    this.sessionTimer = setInterval(() => void this.checkSessions().catch((error: unknown) => this.logFailure(error)), this.options.sessionCheckMs);
+  }
+
+  async close(): Promise<void> {
+    clearInterval(this.sessionTimer);
+    this.desk.withdraw();
+    this.server?.cutOff();
+    this.link?.stop();
+    this.link = undefined;
+    await this.applyServer();
+  }
+
+  describe(): Pick<HostStatus, "phoneLink" | "phones"> {
+    const phones = this.phones.list().map((phone) => ({ ...phone, isConnected: this.server?.isConnected(phone.phoneId) ?? false }));
+    return { phoneLink: this.link?.state, phones };
+  }
+
+  publish(snapshot: SidebarSnapshot, publisherPid: number): void {
+    this.snapshot = { ...snapshot, publisherPid };
+    writePrivateJson(snapshotPath(this.options.directory), this.snapshot);
+    this.pushSessions();
+  }
+
+  async offerPairing(): Promise<PairingOffer> {
+    const { secret, expiresAtMs } = this.desk.open();
+    await this.applyServer();
+    await this.link?.check();
+    const state = this.link?.state;
+    const identity = this.link?.identity;
+    if (state?.kind !== "open" || identity === undefined) {
+      this.withdrawPairing();
+      throw new Error(state?.kind === "waiting" ? state.reason : "Tailscale did not open the connection yet.");
+    }
+    return { hostName: identity.hostName, address: identity.addresses[0], port: state.port, secret, expiresAtMs };
+  }
+
+  withdrawPairing(): void {
+    this.desk.withdraw();
+    this.refresh();
+  }
+
+  revokePhone(phoneId: string): void {
+    this.phones.remove(phoneId);
+    this.server?.disconnect(phoneId);
+    this.refresh();
+  }
+
+  private refresh(): void {
+    void this.applyServer()
+      .then(() => this.link?.check())
+      .catch((error: unknown) => this.logFailure(error));
+  }
+
+  // The port is open only while a paired phone could use it, or one could pair.
+  private applyServer(): Promise<void> {
+    this.serverChange = this.serverChange
+      .catch(() => undefined)
+      .then(async () => {
+        const isWanted = this.link !== undefined && (this.phones.count > 0 || this.desk.isOffering);
+        if (isWanted && this.server === undefined) {
+          const server = this.newServer();
+          const target = await server.listen();
+          this.server = server;
+          this.link?.setTarget(target);
+        } else if (!isWanted && this.server !== undefined) {
+          const { server } = this;
+          this.server = undefined;
+          this.link?.setTarget(undefined);
+          await server.close();
+        }
+      });
+    return this.serverChange;
+  }
+
+  private newServer(): PhoneServer {
+    return new PhoneServer({
+      port: this.options.port,
+      computerName: os.hostname(),
+      phones: this.phones,
+      desk: this.desk,
+      sessions: this.sessions,
+      identity: () => this.link?.identity,
+      refreshSessions: async () => {
+        await this.watch.check();
+        this.pushSessions();
+      },
+      markSeen: (sessionId) => this.watch.markSeen(sessionId),
+      onPaired: () => this.refresh(),
+      logFailure: (error) => this.logFailure(error),
+    });
+  }
+
+  private async checkSessions(): Promise<void> {
+    if (this.server === undefined) {
+      return;
+    }
+    if (this.phones.count === 0 && !this.desk.isOffering) {
+      await this.applyServer();
+      return;
+    }
+    if (this.server.liveCount === 0 && this.skippedChecks < CHECKS_SKIPPED_WITHOUT_PHONE) {
+      this.skippedChecks += 1;
+      return;
+    }
+    this.skippedChecks = 0;
+    await this.watch.check();
+    this.pushSessions();
+  }
+
+  private pushSessions(): void {
+    if (this.server === undefined) {
+      return;
+    }
+    const sessions = this.sessions.list();
+    const pushed = JSON.stringify(sessions);
+    if (pushed !== this.lastPushed) {
+      this.lastPushed = pushed;
+      this.server.pushSessions(sessions);
+    }
+  }
+
+  // An error's message can repeat a phone's text, so only where it happened is logged.
+  private logFailure(error: unknown): void {
+    const stack = error instanceof Error ? (error.stack ?? "") : "";
+    const places = stack.split("\n").filter((line) => /^\s+at /.test(line));
+    this.options.log(`a phone request failed: ${error instanceof Error ? error.name : "unknown"}\n${places.join("\n")}`);
+  }
+}

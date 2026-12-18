@@ -3,7 +3,7 @@ import { loginCommandLine, startHostHidden, startScriptText } from "../host/src/
 import { HostConnection } from "../host/src/hostConnection";
 import { readHostEndpoint } from "../host/src/hostEndpoint";
 import { HostBuild, hostLogPath, startScriptPath } from "../host/src/hostFiles";
-import { HostRequest, HostStatus } from "../host/src/protocol";
+import { HostRequest, HostStatus, PairingOffer } from "../host/src/protocol";
 import { ensureNewestHost, findNodeTools, hasUnfinishedInstall, removeOtherBuilds, removeUnfinishedInstall } from "./hostInstall";
 import { addLoginEntry, removeLoginEntry } from "./hostLoginEntry";
 import { SetupOutcome, withSetupLock } from "./hostSetupLock";
@@ -11,6 +11,7 @@ import { Environment } from "./loginShell";
 import { isProcessAlive } from "./processTable";
 
 const HOST_ANSWER_TIMEOUT_MS = 3_000;
+const PAIRING_OFFER_TIMEOUT_MS = 60_000;
 const HOST_START_TIMEOUT_MS = 20_000;
 const HOST_STOP_TIMEOUT_MS = 20_000;
 const POLL_MS = 100;
@@ -66,6 +67,23 @@ export class HostLifecycle {
     } catch {
       return undefined;
     }
+  }
+
+  // Opening the port waits for Tailscale, so the answer can take a while.
+  async offerPairing(): Promise<PairingOffer> {
+    const reply = await this.withHost((connection) => connection.request({ type: "offerPairing" }), PAIRING_OFFER_TIMEOUT_MS);
+    if (reply?.pairing === undefined) {
+      throw new Error("The host is not running.");
+    }
+    return reply.pairing;
+  }
+
+  async withdrawPairing(): Promise<void> {
+    await this.ask({ type: "withdrawPairing" });
+  }
+
+  async revokePhone(phoneId: string): Promise<void> {
+    await this.ask({ type: "revokePhone", phoneId });
   }
 
   private underLock(isWanted: () => boolean, work: (isTurningOn: boolean) => Promise<void>): Promise<SetupOutcome> {
@@ -144,14 +162,17 @@ export class HostLifecycle {
     return this.withHost((connection) => connection.request(request));
   }
 
-  private async withHost<Answer>(use: (connection: HostConnection) => Promise<Answer>): Promise<Answer | undefined> {
+  private async withHost<Answer>(
+    use: (connection: HostConnection) => Promise<Answer>,
+    timeoutMs = HOST_ANSWER_TIMEOUT_MS,
+  ): Promise<Answer | undefined> {
     const endpoint = await readHostEndpoint(this.options.directory);
     if (endpoint === undefined || !isProcessAlive(endpoint.pid)) {
       return undefined;
     }
     let connection: HostConnection;
     try {
-      connection = await HostConnection.open(endpoint, process.pid, HOST_ANSWER_TIMEOUT_MS);
+      connection = await HostConnection.open(endpoint, process.pid, timeoutMs);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         return undefined;

@@ -5,7 +5,8 @@ import { PinnedSession, pinnedSessionTitle } from "./grouping";
 import * as path from "path";
 import { displayTitle, SessionMeta } from "./indexer";
 import { tildePath } from "./paths";
-import { LiveSessionMonitor, resolveCliBinary } from "./liveSessions";
+import { resolveAgyCommand, resolveCliBinary } from "./cliBinaries";
+import { LiveSessionMonitor } from "./liveSessions";
 import { AGY_BINARY_NAME, aiChoice, cachedForMs, detectInstalledClis, InstalledClis, SessionAi, sessionAiName } from "./aiChoice";
 import { paneRunningPid, readPidChain, readTmuxPanes, readTty, TmuxPane } from "./processLocation";
 import { pickSession } from "./quickPick";
@@ -34,11 +35,12 @@ import {
   startNewSession,
 } from "./terminals";
 import { withoutNonClaudeSessions } from "./codexLaunch";
-import { agyWindowsInstallPath, newAgySessionCommand } from "./agyLaunch";
+import { newAgySessionCommand } from "./agyLaunch";
 import { isAgySession } from "./agyTranscript";
 import { isCodexSession } from "./codexRollout";
 import { LiveSession } from "./liveParse";
 import { RepoTreeNode } from "./repoTree";
+import { recentFolders } from "./recentFolders";
 import { fillPrompt, parseSessionCommands, promptParameters } from "./sessionCommands";
 import { AnalyzerMode } from "./analyzerDigest";
 import { analyzerFlagRecordOf, analyzerFlagsFile, flagJsonLine, recentUsageOf } from "./analyzerFlags";
@@ -97,7 +99,6 @@ const installedClis = cachedForMs(
   INSTALLED_CLIS_TTL_MS,
   Date.now,
 );
-const RECENT_DIRECTORY_LIMIT = 12;
 const USAGE_TAIL_BYTES = 64 * 1024;
 
 // Claude resolves each alias to the latest model in that family.
@@ -370,14 +371,8 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
 
   const pickDirectory = async (groupDirectories: string[], pickTitle: string): Promise<string | undefined> => {
     const workspaceDirectories = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
-    const recentDirectories = sessionIndex.currentSessions
-      .map((session) => session.resumeCwd ?? session.startCwd)
-      .filter((directory) => fs.existsSync(directory));
-    const uniqueDirectories = [...new Set([...groupDirectories, ...workspaceDirectories, ...recentDirectories])].slice(
-      0,
-      RECENT_DIRECTORY_LIMIT,
-    );
-    const directoryItems: DirectoryPickItem[] = uniqueDirectories.map((directory) => ({
+    const directories = recentFolders([...groupDirectories, ...workspaceDirectories], sessionIndex.currentSessions);
+    const directoryItems: DirectoryPickItem[] = directories.map((directory) => ({
       label: path.basename(directory),
       description: tildePath(directory),
       directory,
@@ -910,16 +905,6 @@ export async function openRepoInSourceControl(repoRoot: string, log: vscode.Outp
     log.appendLine(`Can't open ${repoRoot} in Source Control: ${String(error)}`);
     void vscode.window.showErrorMessage(`Overseer: can't open ${tildePath(repoRoot)} in Source Control. Is the Git extension on?`);
   }
-}
-
-// Undefined when agy is neither on PATH nor at its Windows install path.
-async function resolveAgyCommand(): Promise<string | undefined> {
-  const isOnPath = await resolveCliBinary(AGY_BINARY_NAME).then(() => true, () => false);
-  if (isOnPath) {
-    return newAgySessionCommand(undefined);
-  }
-  const installPath = agyWindowsInstallPath(process.platform, process.env);
-  return installPath !== undefined && fs.existsSync(installPath) ? newAgySessionCommand(installPath) : undefined;
 }
 
 async function pickSessionAi(installed: InstalledClis, startDirectory: string): Promise<SessionAi | undefined> {
