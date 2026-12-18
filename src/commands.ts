@@ -6,7 +6,7 @@ import * as path from "path";
 import { displayTitle, SessionMeta } from "./indexer";
 import { tildePath } from "./paths";
 import { LiveSessionMonitor, resolveCliBinary } from "./liveSessions";
-import { aiChoice, cachedForMs, detectInstalledClis, InstalledClis, SessionAi, sessionAiName } from "./aiChoice";
+import { AGY_BINARY_NAME, aiChoice, cachedForMs, detectInstalledClis, InstalledClis, SessionAi, sessionAiName } from "./aiChoice";
 import { paneRunningPid, readPidChain, readTmuxPanes, readTty, TmuxPane } from "./processLocation";
 import { pickSession } from "./quickPick";
 import { Registry } from "./registry";
@@ -24,10 +24,12 @@ import {
   resumeCodexSession,
   resumeSession,
   sendSlashCommand,
+  startNewAgySession,
   startNewCodexSession,
   startNewSession,
 } from "./terminals";
-import { CODEX_MODELS, withoutCodexSessions } from "./codexLaunch";
+import { withoutCodexSessions } from "./codexLaunch";
+import { agyWindowsInstallPath, newAgySessionCommand } from "./agyLaunch";
 import { isCodexSession } from "./codexRollout";
 import { LiveSession } from "./liveParse";
 import { RepoTreeNode } from "./repoTree";
@@ -80,8 +82,12 @@ const CODEX_OTHER_CLIENT_RECENT_MS = 5 * 60_000;
 const DOUBLE_CLICK_WINDOW_MS = 400;
 const INSTALLED_CLIS_TTL_MS = 60_000;
 
+const agyCommand = cachedForMs(resolveAgyCommand, INSTALLED_CLIS_TTL_MS, Date.now);
 const installedClis = cachedForMs(
-  () => detectInstalledClis((binaryName) => resolveCliBinary(binaryName).then(() => true, () => false)),
+  () =>
+    detectInstalledClis((binaryName) =>
+      binaryName === AGY_BINARY_NAME ? agyCommand().then(isDefined) : resolveCliBinary(binaryName).then(() => true, () => false),
+    ),
   INSTALLED_CLIS_TTL_MS,
   Date.now,
 );
@@ -695,9 +701,18 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       if (sessionName === undefined) {
         return;
       }
-      if (sessionAi.cli === "codex") {
+      if (sessionAi === "codex") {
         const groupRef = clickedNode?.kind === "group" && clickedNode.group.kind !== "ungrouped" ? clickedNode.group.ref : undefined;
-        startNewCodexSession(sessionAi.model, startDirectory, groupRef, sessionName === "" ? undefined : sessionName, log);
+        startNewCodexSession(startDirectory, groupRef, sessionName === "" ? undefined : sessionName, log);
+        return;
+      }
+      if (sessionAi === "antigravity") {
+        startNewAgySession(
+          (await agyCommand()) ?? newAgySessionCommand(undefined),
+          startDirectory,
+          sessionName === "" ? undefined : sessionName,
+          log,
+        );
         return;
       }
       const sessionId = randomUUID();
@@ -854,8 +869,18 @@ export async function openRepoInSourceControl(repoRoot: string, log: vscode.Outp
   }
 }
 
+// Undefined when agy is neither on PATH nor at its Windows install path.
+async function resolveAgyCommand(): Promise<string | undefined> {
+  const isOnPath = await resolveCliBinary(AGY_BINARY_NAME).then(() => true, () => false);
+  if (isOnPath) {
+    return newAgySessionCommand(undefined);
+  }
+  const installPath = agyWindowsInstallPath(process.platform, process.env);
+  return installPath !== undefined && fs.existsSync(installPath) ? newAgySessionCommand(installPath) : undefined;
+}
+
 async function pickSessionAi(installed: InstalledClis, startDirectory: string): Promise<SessionAi | undefined> {
-  const choice = aiChoice(installed, CODEX_MODELS);
+  const choice = aiChoice(installed);
   if (choice.kind === "auto") {
     return choice.ai;
   }

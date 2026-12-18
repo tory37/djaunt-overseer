@@ -1,58 +1,68 @@
 import { describe, expect, it } from "vitest";
-import { aiChoice, cachedForMs, detectInstalledClis, sessionAiName } from "../../src/aiChoice";
+import { aiChoice, cachedForMs, detectInstalledClis, InstalledClis, sessionAiName } from "../../src/aiChoice";
+import { agyWindowsInstallPath, newAgySessionCommand } from "../../src/agyLaunch";
 
-const MODELS = ["gpt-6-luna", "gpt-6.3-astra"];
+const NONE_INSTALLED: InstalledClis = { isClaudeInstalled: false, isCodexInstalled: false, isAntigravityInstalled: false };
 
 describe("detectInstalledClis", () => {
-  it("reports each CLI found on PATH", async () => {
-    const onPath = new Set(["codex"]);
-    const installed = await detectInstalledClis(async (binaryName) => onPath.has(binaryName));
-    expect(installed).toEqual({ isClaudeInstalled: false, isCodexInstalled: true });
+  it("reports each CLI found", async () => {
+    const found = new Set(["codex", "agy"]);
+    const installed = await detectInstalledClis(async (binaryName) => found.has(binaryName));
+    expect(installed).toEqual({ isClaudeInstalled: false, isCodexInstalled: true, isAntigravityInstalled: true });
   });
 
-  it("reports both when both are found", async () => {
+  it("reports all three when all are found", async () => {
     const installed = await detectInstalledClis(async () => true);
-    expect(installed).toEqual({ isClaudeInstalled: true, isCodexInstalled: true });
+    expect(installed).toEqual({ isClaudeInstalled: true, isCodexInstalled: true, isAntigravityInstalled: true });
   });
 });
 
 describe("aiChoice", () => {
-  it("picks Claude without asking when only Claude is installed", () => {
-    expect(aiChoice({ isClaudeInstalled: true, isCodexInstalled: false }, MODELS)).toEqual({ kind: "auto", ai: { cli: "claude" } });
+  it("picks the one installed AI without asking", () => {
+    expect(aiChoice({ ...NONE_INSTALLED, isClaudeInstalled: true })).toEqual({ kind: "auto", ai: "claude" });
+    expect(aiChoice({ ...NONE_INSTALLED, isCodexInstalled: true })).toEqual({ kind: "auto", ai: "codex" });
+    expect(aiChoice({ ...NONE_INSTALLED, isAntigravityInstalled: true })).toEqual({ kind: "auto", ai: "antigravity" });
   });
 
-  it("falls back to Claude when neither is installed", () => {
-    expect(aiChoice({ isClaudeInstalled: false, isCodexInstalled: false }, MODELS)).toEqual({ kind: "auto", ai: { cli: "claude" } });
+  it("falls back to Claude when none is installed", () => {
+    expect(aiChoice(NONE_INSTALLED)).toEqual({ kind: "auto", ai: "claude" });
   });
 
-  it("offers Claude and each Codex model when both are installed", () => {
-    const choice = aiChoice({ isClaudeInstalled: true, isCodexInstalled: true }, MODELS);
-    expect(choice.kind).toBe("pick");
-    const items = choice.kind === "pick" ? choice.items : [];
-    expect(items.map((item) => item.label)).toEqual(["Claude", "Codex · gpt-6-luna", "Codex · gpt-6.3-astra"]);
-    expect(items[1]).toMatchObject({ description: "OpenAI Codex CLI", ai: { cli: "codex", model: "gpt-6-luna" } });
-  });
-
-  it("offers only the Codex models when only Codex is installed", () => {
-    const choice = aiChoice({ isClaudeInstalled: false, isCodexInstalled: true }, MODELS);
-    expect(choice.kind === "pick" ? choice.items.map((item) => item.ai) : []).toEqual([
-      { cli: "codex", model: "gpt-6-luna" },
-      { cli: "codex", model: "gpt-6.3-astra" },
+  it("offers the two installed AIs by name only", () => {
+    const choice = aiChoice({ ...NONE_INSTALLED, isClaudeInstalled: true, isAntigravityInstalled: true });
+    expect(choice.kind === "pick" ? choice.items.map((item) => [item.label, item.ai]) : []).toEqual([
+      ["Claude", "claude"],
+      ["Antigravity", "antigravity"],
     ]);
   });
 
-  it("picks the one Codex model without asking when only Codex is installed", () => {
-    expect(aiChoice({ isClaudeInstalled: false, isCodexInstalled: true }, ["gpt-6-luna"])).toEqual({
-      kind: "auto",
-      ai: { cli: "codex", model: "gpt-6-luna" },
-    });
+  it("offers Claude, GPT, and Antigravity when all three are installed", () => {
+    const choice = aiChoice({ isClaudeInstalled: true, isCodexInstalled: true, isAntigravityInstalled: true });
+    expect(choice.kind === "pick" ? choice.items.map((item) => item.label) : []).toEqual(["Claude", "GPT", "Antigravity"]);
+    expect(choice.kind === "pick" ? choice.items[1] : undefined).toEqual({ label: "GPT", description: "OpenAI Codex CLI", ai: "codex" });
   });
 });
 
 describe("sessionAiName", () => {
-  it("names the CLI", () => {
-    expect(sessionAiName({ cli: "claude" })).toBe("Claude");
-    expect(sessionAiName({ cli: "codex", model: "gpt-6-luna" })).toBe("Codex");
+  it("names the AI", () => {
+    expect(sessionAiName("claude")).toBe("Claude");
+    expect(sessionAiName("codex")).toBe("GPT");
+    expect(sessionAiName("antigravity")).toBe("Antigravity");
+  });
+});
+
+describe("agy launch", () => {
+  it("knows the Windows install path only on Windows", () => {
+    expect(agyWindowsInstallPath("win32", { LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local" })).toBe(
+      "C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe",
+    );
+    expect(agyWindowsInstallPath("win32", {})).toBeUndefined();
+    expect(agyWindowsInstallPath("darwin", { LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local" })).toBeUndefined();
+  });
+
+  it("runs agy from PATH, or its install path in a form Git Bash runs", () => {
+    expect(newAgySessionCommand(undefined)).toBe("agy");
+    expect(newAgySessionCommand("C:\\Users\\it's me\\agy\\bin\\agy.exe")).toBe("'C:/Users/it'\\''s me/agy/bin/agy.exe'");
   });
 });
 

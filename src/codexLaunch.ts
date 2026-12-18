@@ -8,9 +8,8 @@ export function resumeCodexCommand(sessionId: string): string | undefined {
   return isCodexSessionId(sessionId) ? `codex resume ${sessionId}` : undefined;
 }
 
-export const CODEX_MODELS = ["gpt-6-luna", "gpt-6.3-astra"];
-
-const CODEX_MODEL_PATTERN = /^[A-Za-z0-9._-]+$/;
+// Codex runs on its own default model; the user switches with /model inside the session.
+export const NEW_CODEX_SESSION_COMMAND = "codex";
 
 // Codex shows setup screens in a new folder before it writes the rollout, so a launch can precede its session by minutes.
 const LAUNCH_TO_SESSION_MAX_MS = 10 * 60_000;
@@ -19,19 +18,13 @@ const UUID_V7_TIMESTAMP_HEX_LENGTH = 12;
 
 export interface CodexLaunch {
   cwd: string;
-  model: string;
   launchedAtMs: number;
 }
 
 export interface CodexSessionCandidate {
   sessionId: string;
   cwd: string | undefined;
-  model?: string;
   isExecRun?: boolean;
-}
-
-export function newCodexSessionCommand(model: string): string | undefined {
-  return CODEX_MODEL_PATTERN.test(model) ? `codex -m ${model}` : undefined;
 }
 
 // Codex session ids are UUIDv7, whose first 48 bits are the creation time in ms.
@@ -43,7 +36,7 @@ export function codexSessionStartMs(sessionId: string): number | undefined {
 }
 
 // Codex picks its own session id, so a launched terminal is tied to a session that starts in its folder after it.
-// An exec run in the same folder is never a launch's session, and a known model must be the one launched.
+// An exec run in the same folder is never a launch's session.
 export function launchOfCodexSession<T extends CodexLaunch>(launches: T[], codexSession: CodexSessionCandidate): T | undefined {
   const sessionStartMs = codexSessionStartMs(codexSession.sessionId);
   const sessionCwd = codexSession.cwd;
@@ -53,7 +46,6 @@ export function launchOfCodexSession<T extends CodexLaunch>(launches: T[], codex
   const candidates = launches.filter(
     (launch) =>
       sameFolder(launch.cwd, sessionCwd) &&
-      (codexSession.model === undefined || codexSession.model === launch.model) &&
       launch.launchedAtMs <= sessionStartMs &&
       sessionStartMs - launch.launchedAtMs < LAUNCH_TO_SESSION_MAX_MS,
   );

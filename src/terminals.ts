@@ -2,7 +2,8 @@ import * as fs from "fs";
 import * as vscode from "vscode";
 import { launchShellCommand, newSessionCommand } from "./claudeLaunch";
 import { randomUUID } from "crypto";
-import { CodexLaunch, newCodexSessionCommand, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
+import { AGY_BINARY_NAME } from "./aiChoice";
+import { CodexLaunch, NEW_CODEX_SESSION_COMMAND, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
 import { GroupRef } from "./registry";
 import { isCodexSession } from "./codexRollout";
 import { displayTitle, SessionMeta } from "./indexer";
@@ -47,6 +48,7 @@ export function sessionIdOfTerminal(terminal: vscode.Terminal): string | undefin
 }
 
 const CODEX_LAUNCH_ID_PREFIX = "codex-launch-";
+const AGY_LAUNCH_ID_PREFIX = "agy-launch-";
 const CLI_ENV_VAR = "OVERSEER_CLI";
 const CODEX_CLI_NAME = "codex";
 const CODEX_ADOPTIONS_KEY = "overseer.codexLaunchAdoptions";
@@ -102,24 +104,31 @@ export function isCodexRow(sessionId: string, liveSession: LiveSession | undefin
 }
 
 export function startNewCodexSession(
-  model: string,
   cwd: string,
   groupRef: GroupRef | undefined,
   sessionName: string | undefined,
   log: vscode.OutputChannel,
-): vscode.Terminal | undefined {
-  const codexCommand = newCodexSessionCommand(model);
-  if (codexCommand === undefined) {
-    void vscode.window.showErrorMessage(`Overseer: "${model}" is not a model name Codex accepts.`);
-    return undefined;
-  }
-  log.appendLine(`Starting new Codex session with ${model} in ${cwd}`);
-  const terminalName = sessionName ?? `Codex · ${model}`;
-  const terminal = launchCliTerminal(terminalName, cwd, `${CODEX_LAUNCH_ID_PREFIX}${randomUUID()}`, codexCommand, {
+): vscode.Terminal {
+  log.appendLine(`Starting new Codex session in ${cwd}`);
+  const terminalName = sessionName ?? "GPT";
+  const terminal = launchCliTerminal(terminalName, cwd, `${CODEX_LAUNCH_ID_PREFIX}${randomUUID()}`, NEW_CODEX_SESSION_COMMAND, {
     [CLI_ENV_VAR]: CODEX_CLI_NAME,
   });
-  pendingCodexLaunches.set(terminal, { cwd, model, launchedAtMs: Date.now(), groupRef, sessionName });
+  pendingCodexLaunches.set(terminal, { cwd, launchedAtMs: Date.now(), groupRef, sessionName });
   return terminal;
+}
+
+// Antigravity sessions are not tracked yet, so the terminal is a plain launch with no session to adopt.
+export function startNewAgySession(
+  agyCommand: string,
+  cwd: string,
+  sessionName: string | undefined,
+  log: vscode.OutputChannel,
+): vscode.Terminal {
+  log.appendLine(`Starting new Antigravity session in ${cwd}`);
+  return launchCliTerminal(sessionName ?? "Antigravity", cwd, `${AGY_LAUNCH_ID_PREFIX}${randomUUID()}`, agyCommand, {
+    [CLI_ENV_VAR]: AGY_BINARY_NAME,
+  });
 }
 
 export function adoptCodexTerminals(liveSessions: LiveSession[]): AdoptedCodexLaunch[] {
