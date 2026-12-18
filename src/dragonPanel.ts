@@ -141,7 +141,7 @@ const DRAGON_SCRIPT = `
     lastSeconds = seconds;
     talk += ((isWorking ? 1 : 0) - talk) * (1 - Math.exp(-elapsed / MOTION.talkEaseSeconds));
     if (talk < 0.01) {
-      if (talkClock > 0) talkMove = { ...talkMove, start: -1, next: moveGap(talkMove.index) };
+      if (talkClock > 0) talkMove = { ...talkMove, next: moveGap(talkMove.index) };
       talkClock = 0;
     } else {
       talkClock += elapsed * talk;
@@ -171,19 +171,21 @@ const DRAGON_SCRIPT = `
     return "eye";
   }
 
-  let talkMove = { index: 0, kind: "eye", side: 1, start: -1, next: moveGap(0) };
-  function advanceTalkMove() {
-    if (talkClock < talkMove.next) return;
+  // A move is scheduled on talking time but plays on the view's clock, so once started it always finishes, even
+  // when the agent stops partway.
+  let talkMove = { index: 0, kind: "eye", side: 1, startSeconds: null, next: moveGap(0) };
+  function advanceTalkMove(seconds) {
+    if (talkClock === 0 || talkClock < talkMove.next) return;
     const index = talkMove.index + 1;
     const kind = pickMove(index);
-    const start = talkMove.next;
-    talkMove = { index, kind, side: seeded(index * 3.1) < 0.5 ? -1 : 1, start, next: start + MOTION.moves[kind].seconds + moveGap(index) };
+    const side = seeded(index * 3.1) < 0.5 ? -1 : 1;
+    talkMove = { index, kind, side, startSeconds: seconds, next: talkClock + MOTION.moves[kind].seconds + moveGap(index) };
   }
 
   // How far through the current move, and how strongly it holds: 0 outside it, easing up to 1 and back down.
-  function talkMoveProgress() {
-    if (talkMove.start < 0) return null;
-    const progress = (talkClock - talkMove.start) / MOTION.moves[talkMove.kind].seconds;
+  function talkMoveProgress(seconds) {
+    if (talkMove.startSeconds === null) return null;
+    const progress = (seconds - talkMove.startSeconds) / MOTION.moves[talkMove.kind].seconds;
     if (progress <= 0 || progress >= 1) return null;
     return { progress, strength: smoothstep(0, 0.3, progress) * (1 - smoothstep(0.7, 1, progress)) };
   }
@@ -208,11 +210,11 @@ const DRAGON_SCRIPT = `
   }
 
   // Where the current move wants the helmet, or null when there is no move. Each move fades in and out through
-  // its strength, so the roaming pose takes over again without a jump. A loop or a spin is a separate turn that
-  // the strength scales, never a target angle, so a half-done turn can't flip to the other way round.
+  // its strength, so the roaming pose takes over again without a jump. A loop or a spin is a separate full turn
+  // added as is: it ends at a whole turn, which looks the same as none, so it never has to unwind.
   const NO_SPIN = [0, 0, 0];
-  function talkMovePose(roaming, layout) {
-    const current = talkMoveProgress();
+  function talkMovePose(roaming, layout, seconds) {
+    const current = talkMoveProgress(seconds);
     if (current === null) return null;
     const { progress, strength } = current;
     const side = talkMove.side;
@@ -241,8 +243,8 @@ const DRAGON_SCRIPT = `
     };
   }
 
-  // Now and then a dart ends in a trick: a full spin, a loop, or a barrel roll. Only while quiet: a trick is a full
-  // turn added as is, and blending one into a talking move would spin the helmet the wrong way.
+  // Now and then a dart ends in a trick: a full spin, a loop, or a barrel roll. Only while quiet, with no move
+  // running, so a trick never stacks on a move's own turn.
   function trickTurn(seconds) {
     if (!dart.hasTrick) return [0, 0, 0];
     const progress = (seconds - dart.start) / MOTION.trickSeconds;
@@ -270,7 +272,8 @@ const DRAGON_SCRIPT = `
     if (seconds - dart.next > MOTION.dartEverySeconds[1]) dart.next = seconds;
     while (seconds >= dart.next) {
       const index = dart.index + 1;
-      const hasTrick = talk < QUIET_TALK && seeded(index * 5.9) < MOTION.trickChance;
+      const isQuiet = talkClock === 0 && talk < QUIET_TALK && talkMoveProgress(seconds) === null;
+      const hasTrick = isQuiet && seeded(index * 5.9) < MOTION.trickChance;
       dart = { index, start: dart.next, next: dart.next + dartInterval(index), hasTrick };
     }
   }
@@ -338,11 +341,11 @@ const DRAGON_SCRIPT = `
       ],
       rotation: [pitch, yaw, 0],
     };
-    const move = talkMovePose(roaming, layout) ?? { strength: 0, spin: NO_SPIN, ...roaming };
+    const move = talkMovePose(roaming, layout, seconds) ?? { strength: 0, spin: NO_SPIN, ...roaming };
     const moveShare = talk * move.strength;
     return {
       position: roaming.position.map((value, axis) => blend(value, move.position[axis], moveShare) + (axis < 2 ? shake() : 0)),
-      rotation: roaming.rotation.map((value, axis) => blend(value, move.rotation[axis], moveShare) + move.spin[axis] * moveShare + trick[axis] + (axis === 2 ? shake() : 0)),
+      rotation: roaming.rotation.map((value, axis) => blend(value, move.rotation[axis], moveShare) + move.spin[axis] + trick[axis] + (axis === 2 ? shake() : 0)),
       scale: layout.scale,
       distance: MOTION.distance,
       jaw: MOTION.idleJaw + (jawFlap - MOTION.idleJaw) * talk,
@@ -377,7 +380,7 @@ const DRAGON_SCRIPT = `
   function draw(seconds, event) {
     easeTalk(seconds);
     advanceDart(seconds);
-    advanceTalkMove();
+    advanceTalkMove(seconds);
     const pose = helmet === null ? null : drawHelmet(seconds, event);
     stageLabel.textContent = motionStage(seconds, pose);
     clockLabel.textContent = "t+" + (seconds % 1000).toFixed(2).padStart(6, "0");
