@@ -1,34 +1,53 @@
 import * as vscode from "vscode";
+import { isAgentWorking } from "./agentWorking";
 import { resolveDecorativeScene } from "./decorativeScene";
 import { HACKER_TICKER_SCRIPT } from "./hackerTicker";
+import type { LiveSessionMonitor } from "./liveSessions";
 import { MASK_MARK_PATHS, MASK_MARK_VIEW_BOX } from "./maskMark";
 import type { SceneEventDirector } from "./sceneEvents";
+import type { SessionFocusTracker } from "./sessionFocus";
 
 export const DRAGON_PANEL_VIEW_ID = "overseer.dragon";
 
 const TICKER_SETTING = "overseer.views.ticker";
 
 // Decorative only: the dragon mask logo as a 3D point cloud on a loop, its half of the ERROR, HACK, and DEFENSE bits, and
-// the hacker ticker strip along the bottom. It reads nothing and does nothing.
+// the hacker ticker strip along the bottom. It reads only whether an agent is working, and does nothing.
+export interface DragonPanelDependencies {
+  extensionUri: vscode.Uri;
+  sceneEvents: SceneEventDirector;
+  liveMonitor: Pick<LiveSessionMonitor, "turnStatuses" | "onDidChange">;
+  sessionFocus: Pick<SessionFocusTracker, "focusedSessionId" | "onDidChange">;
+}
+
 export class DragonPanelProvider implements vscode.WebviewViewProvider {
-  constructor(
-    private readonly extensionUri: vscode.Uri,
-    private readonly sceneEvents: SceneEventDirector,
-  ) {}
+  constructor(private readonly dependencies: DragonPanelDependencies) {}
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
-    const helmetFolder = vscode.Uri.joinPath(this.extensionUri, "media", "helmet");
+    const { extensionUri, sceneEvents, liveMonitor, sessionFocus } = this.dependencies;
+    const helmetFolder = vscode.Uri.joinPath(extensionUri, "media", "helmet");
     const helmetMedia = { folder: helmetFolder, scripts: [vscode.Uri.joinPath(helmetFolder, "viewer.js")] };
     const render = () => {
       const strip = vscode.workspace.getConfiguration().get<boolean>(TICKER_SETTING, true);
       resolveDecorativeScene(webviewView, "Djaunt", readouts(strip), dragonScript(strip), helmetMedia);
     };
+    const postWorking = () => {
+      const isWorking = isAgentWorking(liveMonitor.turnStatuses(), sessionFocus.focusedSessionId());
+      void webviewView.webview.postMessage({ type: "working", isWorking });
+    };
     render();
-    const configListener = vscode.workspace.onDidChangeConfiguration((change) => {
-      if (change.affectsConfiguration(TICKER_SETTING)) render();
-    });
-    webviewView.onDidDispose(() => configListener.dispose());
-    this.sceneEvents.attach(webviewView);
+    const listeners = [
+      vscode.workspace.onDidChangeConfiguration((change) => {
+        if (change.affectsConfiguration(TICKER_SETTING)) render();
+      }),
+      liveMonitor.onDidChange(postWorking),
+      sessionFocus.onDidChange(postWorking),
+      webviewView.webview.onDidReceiveMessage((message: { type?: unknown } | undefined) => {
+        if (message?.type === "ready") postWorking();
+      }),
+    ];
+    webviewView.onDidDispose(() => listeners.forEach((listener) => listener.dispose()));
+    sceneEvents.attach(webviewView);
   }
 }
 

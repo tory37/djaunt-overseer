@@ -5,11 +5,14 @@ import { DragonPanelProvider } from "../../src/dragonPanel";
 import type { SceneEventDirector } from "../../src/sceneEvents";
 import { EVENT_SECONDS } from "../../src/sceneEventSchedule";
 import { FakeBattery, SceneHost, SceneHostOptions } from "../fakes/sceneHost";
-import { FakeWebviewView, Uri } from "../fakes/vscode";
+import { Disposable, FakeWebviewView, Uri } from "../fakes/vscode";
 
 const noEvents = { attach: () => undefined } as unknown as SceneEventDirector;
 const EXTENSION_URI = Uri.file("/extension") as unknown as vscode.Uri;
-const djauntProvider = () => new DragonPanelProvider(EXTENSION_URI, noEvents);
+const noSessions = { turnStatuses: () => new Map(), onDidChange: () => new Disposable() };
+const noFocus = { focusedSessionId: () => undefined, onDidChange: () => new Disposable() };
+const djauntProvider = () =>
+  new DragonPanelProvider({ extensionUri: EXTENSION_URI, sceneEvents: noEvents, liveMonitor: noSessions, sessionFocus: noFocus });
 const djauntScene = (options?: SceneHostOptions) => new SceneHost((view) => djauntProvider().resolveWebviewView(view), options);
 const coreScene = (options?: SceneHostOptions) => new SceneHost((view) => new CorePanelProvider(noEvents).resolveWebviewView(view), options);
 
