@@ -8,6 +8,13 @@ Open the HTML file with its sibling repo fonts available. Use the layers button 
 - **Chat** uses a pinned title bar, message history, markdown table, horizontally scrolling code and diff, tool disclosures, jump control and composer. The command card repeats the folder and command in a confirmation sheet. A second tap grants one run. Question cards use radio buttons, checkboxes or text.
 - **Other views** share the top bar, full-width list items, form fields, bottom sheets and action bar. Pairing adds a camera viewport. The terminal adds a key strip. Usage and updates share progress bars. Lock screen alerts omit session details.
 
+## Helmet
+
+- **Placement.** Reserve 80 × 64 dp at the right of each top bar, before the menu. The head is about 54 dp tall. Home uses 136 × 100 dp over the Comic skyline or a plain header. Pair, pairing, empty and update views use one centered 228 × 200 dp slot in the 220 dp illustration. The lock screen belongs to Android.
+- **State.** Follow the displayed session in chat. Elsewhere, talk while any session works. When none works, a pending answer takes precedence over idle. Face forward and hold for an answer. Drop 0.25 model units, close the jaw and dim to 48% when unreachable. Keep the labels and exclude the decoration from touch and accessibility.
+- **Motion.** At distance 10 and scale 1.8, sway around yaw −0.7 and pitch 0.1 rad by ±0.16 and ±0.06 at 0.5 and 0.8 rad/s. Bob ±0.05 at 2.6 rad/s. Dart ±0.18 horizontally and ±0.06 vertically every 2.2–4 s with stiffness 26 and damping 8. Give idle darts a 40% chance of a 1.6 s glance. Ease speech over 0.6 s from 0.04 jaw opening, peaking at 0.9 with 11 and 3.7 rad/s beats.
+- **Android.** Keep one transparent OpenGL ES 3.0 surface above the backdrop. Reuse `helmet.glb`, the jaw hinge and both shader passes from `viewer.js`. Scale between slots and settle into held poses in 180 ms. Cap drawing at 30 fps and pause when hidden. Reduced motion uses still three-quarter poses per state. Fall back to the flat head without WebGL 2.
+
 ## Session states
 
 | State | Visual and action |

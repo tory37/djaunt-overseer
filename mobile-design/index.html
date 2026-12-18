@@ -68,9 +68,9 @@ svg{width:22px;height:22px;flex:none;display:block;stroke:currentColor;stroke-li
 .bar{min-height:72px;padding:8px;gap:4px;background:var(--surface);border-bottom:1px solid var(--line)}
 [data-theme=Comic] .bar{background:linear-gradient(110deg,var(--surface) 56%,transparent 56%),radial-gradient(var(--surface) 1px,transparent 1px) 0 0/5px 5px,var(--raised);border-bottom:4px solid var(--ink)}
 #app .bar h1{font-size:1.5rem;line-height:1.32}
-.bar .small{margin-top:4px}
+.bar .small{margin-top:4px;overflow-wrap:anywhere}
 .brand{position:relative;background:var(--surface);padding:12px 16px 4px;overflow:hidden}
-.brand h1{position:relative}
+.brand h1{position:relative;max-width:54%}
 #app .brand h1{font-size:2rem}
 #app .machine{gap:8px;position:relative}
 .machine svg{width:18px}
@@ -79,12 +79,19 @@ svg{width:22px;height:22px;flex:none;display:block;stroke:currentColor;stroke-li
 [data-theme=Comic] .brand:after{content:"";position:absolute;inset:0 42% 0 0;background:linear-gradient(110deg,var(--surface) 65%,transparent 65% 68%,var(--surface) 68% 72%,transparent 72%),radial-gradient(var(--surface) 1px,transparent 1px) 0 0/5px 5px,var(--raised);clip-path:polygon(0 0,100% 0,82% 100%,0 100%)}
 .brand h1,.brand button{z-index:1}
 #app[data-theme=Comic] .brand h1{text-shadow:2px 2px var(--ink),3px 3px var(--accent);letter-spacing:.05em}
-.art{position:relative;height:220px;background:var(--sky) center/cover;overflow:hidden}
-.art:after{content:"";position:absolute;inset:0;background:var(--mask) center 16%/auto 58% no-repeat,var(--cape) center/auto 100% no-repeat}
+.art{position:relative;height:220px;flex:none;background:var(--sky) center/cover;overflow:hidden;display:grid;place-items:center}
+.art:after{content:"";position:absolute;inset:0;background:var(--cape) center/auto 100% no-repeat}
 .brand .art{position:absolute;inset:0 0 0 44%;height:auto}
 .brand .art:after{inset:-4px -20px -12px 0}
 #app:not([data-theme=Comic]) .art{background:var(--surface)}
-#app:not([data-theme=Comic]) .art:after{background:var(--mask) center/auto 60% no-repeat}
+#app:not([data-theme=Comic]) .art:after{display:none}
+.helmet{position:relative;z-index:1;pointer-events:none;background:var(--mask) center/contain no-repeat}
+.helmet.live{background:none}
+.helmet.dim{opacity:.48}
+.helmet canvas{display:block;width:100%;height:100%}
+.art .helmet{width:min(100%,228px);height:200px;background-size:auto 64%}
+.brand .helmet{width:min(74%,136px);height:100px;margin-left:8%;background-size:auto 68%}
+.smallHead{flex:0 0 80px;height:64px;margin-block:-4px;overflow:hidden}
 #app .compact{width:100%;padding:12px 16px;gap:16px;background:var(--surface);border-bottom:1px solid var(--line)}
 .compact svg{width:16px}
 .compact .spread{gap:4px;margin-bottom:6px;flex-wrap:wrap;overflow-wrap:anywhere}
@@ -269,6 +276,9 @@ nav summary svg:last-child{margin:0;width:16px}
 <nav></nav>
 </aside>
 <div class="frame"><main id="app" data-theme="Comic"></main></div>
+<script src="../media/helmet/viewer.js"></script>
+<script src="helmet-data.js"></script>
+<script src="helmet.js"></script>
 <script>
 'use strict';
 const $ = selector => document.querySelector(selector);
@@ -339,7 +349,9 @@ const btn = (action,label,symbol='',cls='') => `<button type="button" class="${c
 const ib = (action,symbol,title,cls='') => `<button type="button" class="${cls}" data-act="${action}" aria-label="${title}" title="${title}">${icon(symbol)}</button>`;
 const primary = (action,label,symbol='') => btn(action,label,symbol,'primary');
 const foot = content => '<div class="footer row">'+content+'</div>';
-const bar = (title,back='home',sub='',end='') => `<header class="bar row">${ib(back,'back','Back')}<div class="grow"><h1>${esc(title)}</h1>${sub?'<div class="small muted">'+sub+'</div>':''}</div>${end}</header>`;
+const helmetArt = '<div class="art" aria-hidden="true"><div class="helmet"></div></div>';
+const smallHelmet = '<div class="helmet smallHead" aria-hidden="true"></div>';
+const bar = (title,back='home',{sub='',end='',largeArt=false}={}) => `<header class="bar row">${ib(back,'back','Back')}<div class="grow"><h1>${esc(title)}</h1>${sub?'<div class="small muted">'+sub+'</div>':''}</div>${largeArt?'':smallHelmet}${end}</header>`;
 const meter = (n,c='accent') => `<progress aria-label="${n}% used" class="meter ${c}" value="${n}" max="100"></progress>`;
 function item(action,label,symbol,note='',end=icon('right')){
  return `<button class="item" data-act="${action}">${symbol?icon(symbol):''}<span class="grow">${label}${note?'<span class="small muted">'+note+'</span>':''}</span>${end}</button>`;
@@ -353,7 +365,7 @@ function previewNav(){
  $('#dismiss').innerHTML=icon('x');
 }
 function mast(){
- return `<header class="brand"><div class="art"></div><h1>Overseer</h1>${btn('machines','<span class="online '+(['offline','revoked'].includes(route)?'disconnected':'')+'"></span>'+machine+icon('down'),'monitor','machine')}</header>`;
+ return `<header class="brand">${route==='empty'?'':helmetArt}<h1>Overseer</h1>${btn('machines','<span class="online '+(['offline','revoked'].includes(route)?'disconnected':'')+'"></span>'+machine+icon('down'),'monitor','machine')}</header>`;
 }
 function compact(){
  return '<button class="compact row" data-act="usage" aria-label="Short window usage">'+providers.map((ai,i)=>`<span class="grow"><span class="spread small">${ai}<b>${quotas[i][0]}%</b></span>${meter(quotas[i][0],['accent','info','good'][i])}</span>`).join('')+icon('right')+'</button>';
@@ -380,7 +392,7 @@ function home(){
  if(route==='revoked')return mast()+'<div class="scroll stack">'+blank('lock','Phone access revoked','Studio PC removed this phone. Pair again to see sessions.')+'</div>'+foot(primary('pair','Pair again','qr'));
  if(route==='offline')return mast()+'<div class="pad stack"><h2 class="warn row">'+icon('alert')+'PC unreachable</h2><p>Wake your PC or check Tailscale.</p><span class="muted small">Last synced 24 minutes ago</span></div><div class="scroll"><div class="offline" inert>'+groups()+'</div></div>'+foot(primary('reconnect','Retry','retry'));
  if(route==='loading')return mast()+'<div class="scroll"><div class="pad muted">Loading sessions…</div>'+'<div class="skeleton"></div>'.repeat(6)+'</div>'+foot(btn('home','Cancel'));
- if(route==='empty')return mast()+compact()+'<div class="scroll stack"><div class="pad center"><p class="bubble">No sessions yet. Start one below.</p></div></div>'+dock;
+ if(route==='empty')return mast()+compact()+'<div class="scroll stack">'+helmetArt+'<div class="pad center"><p class="bubble">No sessions yet. Start one below.</p></div></div>'+dock;
  return mast()+compact()+'<div class="scroll" id="list">'+groups()+'</div>'+dock;
 }
 
@@ -454,16 +466,21 @@ function question(){
  ${options.map(([label,desc])=>`<label class="item row"><input type="${multi?'checkbox':'radio'}" name="choice" value="${label}"><span class="label">${label}<span class="small muted">${desc}</span></span></label>`).join('')}
  <label class="field">${multi?'Add a note':'Or write an answer'}<textarea id="answer" rows="2" placeholder="Your answer…">${route==='free'?'Keep five tries for timeouts only.':''}</textarea></label></div>`;
 }
+function chatStatus(){
+ if(['single','multiple','free','approval'].includes(route))return 'answer';
+ if(['stream','answered'].includes(route))return 'working';
+ if(route==='expired')return 'idle';
+ return sessions[current][3];
+}
 function chat(){
- const [title,ai,repo,status]=sessions[current];
+ const [title,ai,repo]=sessions[current];
  const approval=['approval','answered','expired'].includes(route);
  const ask=['single','multiple','free'].includes(route);
- let state=states[status];
- if(ask||route==='approval')state=states.answer;
- if(route==='stream')state=states.working;
- if(route==='answered')state=states.working;
- if(route==='expired')state=states.idle;
- const header=bar(title,'home',`<span class="${state[2]}">${state[1]}</span> · ${ai} · ${esc(repo)}`,ib('menu','more','Session menu'));
+ const state=states[chatStatus()];
+ const header=bar(title,'home',{
+  sub:`<span class="${state[2]}">${state[1]}</span> · ${ai} · ${esc(repo)}`,
+  end:ib('menu','more','Session menu')
+ });
  let content=historyBody();
  if(ask&&route!=='multiple'){
   content='<div class="user">Check how often we retry failed refunds.</div><div class="row eyebrow info">'+icon('terminal')+'Claude</div><p>The worker has no retry limit. The webhook sender stops after five tries.</p>';
@@ -496,7 +513,7 @@ function create(){
 let termLines=[],ctrl=false;
 function terminal(){
  const keys=[['Esc'],['Tab'],['Ctrl'],['Left','back'],['Up','up'],['Down','latest'],['Right','forward'],['Space'],['Enter']];
- return bar('Terminal','returnChat',esc(sessions[current][2])+' · PowerShell')+`<div class="scroll terminal mono"><span class="muted">PowerShell 7.5</span>
+ return bar('Terminal','returnChat',{sub:esc(sessions[current][2])+' · PowerShell'})+`<div class="scroll terminal mono"><span class="muted">PowerShell 7.5</span>
 <p>PS payments-api&gt; npm test -- refunds</p><br><span class="good">PASS</span> src/refunds/refundRetry.test.ts
 <p>  ✓ stops after five tries<br>  ✓ skips declined refunds<br>  ✓ preserves the retry interval</p>
 <p>Test Suites  <span class="good">1 passed</span><br>Tests        <span class="good">12 passed</span><br>Time         1.4 s</p><br><div id="output">${esc(termLines.join('\n'))}</div><div class="row"><span class="accent">PS ${esc(sessions[current][2])}&gt;</span><input aria-label="Terminal command" id="command" class="grow" autocomplete="off" spellcheck="false"></div></div>
@@ -521,8 +538,8 @@ function settings(){
 }
 function update(){
  const loading=route==='downloading',failed=route==='updateFailed';
- return bar('App update','settings')+`<div class="scroll stack">
- <div class="art"></div><div class="pad stack">
+ return bar('App update','settings',{largeArt:true})+`<div class="scroll stack">
+ ${helmetArt}<div class="pad stack">
  <div class="eyebrow accent">Version 1.5.0 · 18 MB</div>
  <h2 class="large">${loading?'Downloading update…':failed?'Download failed':'New version! Install it now?'}</h2>
  ${loading?meter(62)+'<span>62% · 11.2 MB of 18 MB</span>':''}
@@ -531,11 +548,11 @@ function update(){
  foot(loading?btn('settings','Cancel download'):btn('settings','Not now','','outline')+primary('downloading',failed?'Retry':'Install','download'));
 }
 function pair(){
- if(route==='pair')return '<div class="scroll stack"><div class="art"></div><div class="pad stack"><h1>Pair your PC</h1><p>Open Overseer in VS Code. Choose <strong>Pair phone</strong> to show a QR code.</p><p class="muted">Keep Tailscale on and signed in to the same account on both devices.</p></div></div><div class="footer stack">'+primary('scan','Scan QR code','qr')+btn('manual','Enter address manually','','outline')+'</div>';
+ if(route==='pair')return '<div class="scroll stack">'+helmetArt+'<div class="pad stack"><h1>Pair your PC</h1><p>Open Overseer in VS Code. Choose <strong>Pair phone</strong> to show a QR code.</p><p class="muted">Keep Tailscale on and signed in to the same account on both devices.</p></div></div><div class="footer stack">'+primary('scan','Scan QR code','qr')+btn('manual','Enter address manually','','outline')+'</div>';
  if(route==='scan')return bar('Scan QR code','pair')+'<div class="scroll stack pad"><p>Point your camera at the code on your PC.</p><div class="scan">'+icon('qr')+'</div><span class="small muted">Camera preview · Simulation</span></div>'+foot(primary('pairing','Use scanned code','check'));
  if(route==='manual')return bar('Enter address','pair')+'<div class="scroll pad stack"><p>Use the address and pairing code shown in Overseer.</p><label class="field">PC address<input id="address" value="studio-pc.example:8420"></label><label class="field">Pairing code<input id="pin" inputmode="numeric" value="482619" maxlength="6"></label></div>'+foot(primary('connect','Pair phone'));
  if(route==='codeExpired')return bar('Pair phone','pair')+'<div class="scroll stack">'+blank('alert','Code expired','Generate a new code in Overseer on your PC.')+'</div>'+foot(primary('scan','Scan again','qr'));
- return '<div class="scroll stack">'+blank('monitor','Pairing with Studio PC…','Confirm this phone in Overseer on your PC.')+'</div>'+foot(btn('pair','Cancel','','outline')+primary('connected','Simulate PC approval'));
+ return '<div class="scroll stack">'+helmetArt+blank('monitor','Pairing with Studio PC…','Confirm this phone in Overseer on your PC.')+'</div>'+foot(btn('pair','Cancel','','outline')+primary('connected','Simulate PC approval'));
 }
 function notification(){
  return '<div class="lock"><div class="clock"><time>13:42</time><p>Tuesday, June 9</p></div><button class="paper" data-act="home"><span class="row small muted">'+icon('ready')+'Overseer · now</span><strong>Action needed</strong><br>Open Overseer to respond.</button></div>';
@@ -582,10 +599,35 @@ function updateJump(){
  const box=$('#conversation'),jump=$('.jump');
  if(box&&jump)jump.hidden=box.scrollHeight-box.scrollTop-box.clientHeight<60;
 }
+function helmetState(){
+ if(route==='offline')return 'offline';
+ if($('#conversation')){
+  const status=chatStatus();
+  return ['working','answer'].includes(status)?status:'idle';
+ }
+ if(['empty','loading','revoked','pair','scan','manual','pairing','codeExpired'].includes(route))return 'idle';
+ if(sessions.some(session=>session[3]==='working'))return 'working';
+ return sessions.some(session=>session[3]==='answer')?'answer':'idle';
+}
+function placeHelmet(previousHeight){
+ const slot=$('.helmet');
+ const state=helmetState();
+ slot?.classList.toggle('dim',state==='offline');
+ mobileHelmet.mount(slot,state);
+ const canvas=slot?.querySelector('canvas');
+ if(!canvas||!previousHeight||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ for(const animation of canvas.getAnimations())animation.cancel();
+ const height=slot.offsetHeight;
+ if(previousHeight===height)return;
+ const scale=Math.max(.64,Math.min(1.18,previousHeight/height));
+ canvas.animate([{transform:'scale('+scale+')'},{transform:'scale(1)'}],{duration:180,easing:'ease-out'});
+}
 function go(destination,position='start'){
+ const previousHeight=$('.helmet')?.offsetHeight;
  closeSheet();
  route=destination;
  app.innerHTML=`<div class="system spread"><div class="row">13:42${ib('picker','layers','Screen and theme previews','preview')}</div><div class="row">${icon('wifi')}${icon('signal')}${icon('battery')}</div></div>${render()}<div class="gesture center"></div>`;
+ placeHelmet(previousHeight);
  previewNav();
  const book=$('#conversation');
  if(book){
