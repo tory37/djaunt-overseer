@@ -208,7 +208,7 @@ window.OVERSEER_THEMES = {
       "accentHi": "#FFDF77",
       "onAccent": "#090F1C",
       "red": "#FF8985",
-      "orange": "#FFA076",
+      "orange": "#FFAD5C",
       "yellow": "#FFCE51",
       "green": "#69E1BA",
       "blue": "#90C8FF",
@@ -221,7 +221,7 @@ window.OVERSEER_THEMES = {
       "prOpen": "#69E1BA",
       "prReviewRequired": "#FFCE51",
       "prApproved": "#70E0EA",
-      "prChangesRequested": "#FFA076",
+      "prChangesRequested": "#FFAD5C",
       "prMerged": "#C2AEFF",
       "prClosed": "#FF8985",
       "ticketBlocked": "#FF8985",
@@ -230,7 +230,7 @@ window.OVERSEER_THEMES = {
       "ticketReady": "#70E0EA",
       "ticketReview": "#C2AEFF",
       "ticketQa": "#90C8FF",
-      "ticketProgress": "#FFA076",
+      "ticketProgress": "#FFAD5C",
       "ticketTodo": "#BBCBE1",
       "ticketOther": "#C2AEFF"
     }

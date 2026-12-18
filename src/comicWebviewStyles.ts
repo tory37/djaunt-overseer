@@ -64,13 +64,13 @@ function comicThemeCss(mediaUri: string, viewCss: string): string {
       outline-offset: -3px;
     }
     input::placeholder { color: var(--vscode-input-placeholderForeground); opacity: 1; }
-    button:disabled { opacity: .86; }
 ${viewCss}  }
 `;
 }
 
 // State labels use the same solid inks on both sides of a conversation.
 const CONNECT_PARTS_CSS = `
+    .chip.stale { outline: 2px dashed currentColor; outline-offset: -4px; }
     .chip {
       border: 0;
       border-radius: 0;
@@ -185,6 +185,7 @@ export function comicConversationCss(mediaUri: string): string {
     .cable .wire { width: clamp(20px, 5vw, 56px); background: var(--c); }
     .wire i { background: var(--comic-paper); }
     .btn { height: 28px; font-size: 14px; background: var(--comic-ink); }
+    .btn:hover { filter: brightness(1.6); }
     .brief {
       margin: 16px;
       padding: 12px 16px;
@@ -270,7 +271,7 @@ export function comicJiraCss(mediaUri: string): string {
     --filter-input-height: 28px;
     --filter-bar-height: calc(var(--filter-input-height) + 16px);
     .filter-input { border-radius: 0; }
-    .section.quiet, .rows.stale { opacity: 1; }
+    .section.quiet { opacity: 1; }
     .section.quiet .section-name { color: var(--muted); }
     .section-header:hover .section-name { color: var(--comic-paper); }
     .row { padding-block: 12px; gap: 4px; border-bottom-width: 2px; }
@@ -404,7 +405,7 @@ export function comicSettingsCss(mediaUri: string): string {
     .session-grid .name { font: 600 15px/1.2 var(--comic-font); }
     .session-grid > :has(.name) { flex-wrap: wrap; }
     .session-grid .hex { font-size: 12px; }
-    .section-body.off, .grid.off { opacity: 1; color: var(--vscode-descriptionForeground); }
+    .section-body.off, .grid.off { color: var(--vscode-descriptionForeground); }
     @media (max-width: 619px) {
       padding: 8px;
       section { padding: 12px; }

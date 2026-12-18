@@ -6,7 +6,7 @@
 .monaco-workbench[class*="overseer-comic-color-theme-json"] {
   --comic-font: "Overseer Condensed", "Segoe UI", sans-serif;
   --comic-display-font: "Overseer Display", Impact, sans-serif;
-  --comic-gutter: var(--vscode-modernUI-shellBackground);
+  --comic-gutter: var(--vscode-modernUI-shellBackground, #04070e);
   --comic-gutter-width: 4px;
   --comic-gold: var(--vscode-button-background);
   --comic-dots: radial-gradient(#050a1570 1px, transparent 1.2px) 0 0 / 5px 5px;
