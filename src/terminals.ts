@@ -8,6 +8,8 @@ import { isAgySession } from "./agyTranscript";
 import { isNonClaudeSession } from "./cliSessions";
 import { NEW_CODEX_SESSION_COMMAND, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
 import { CliLaunch } from "./launchPairing";
+import { readHostedSessions } from "./hostedSessions";
+import { matchHostedTerminals } from "./hostedTerminalMatching";
 import { GroupRef } from "./registry";
 import { isCodexSession } from "./codexRollout";
 import { displayTitle, SessionMeta } from "./indexer";
@@ -73,6 +75,7 @@ export interface AdoptedCliLaunch {
 const pendingCliLaunches = new Map<vscode.Terminal, PendingCliLaunch>();
 const adoptedCliSessionIds = new WeakMap<vscode.Terminal, string>();
 let cliAdoptionStore: vscode.Memento | undefined;
+let hostedSessionIds: string[] = [];
 
 // A window reload drops in-memory adoptions, so each one is saved by the launch id in its terminal's env.
 export function useCliAdoptionStore(workspaceState: vscode.Memento): void {
@@ -86,11 +89,16 @@ function persistedCliAdoptionOf(envSessionId: string | undefined): string | unde
   return cliAdoptionStore?.get<Record<string, string>>(CLI_ADOPTIONS_KEY, {})[envSessionId];
 }
 
+function otherCliSessionIdOf(hostedSessionId: string): string | undefined {
+  const isLaunchId = CLI_LAUNCH_ID_PREFIXES.some((prefix) => hostedSessionId.startsWith(prefix));
+  return isLaunchId ? persistedCliAdoptionOf(hostedSessionId) : hostedSessionId;
+}
+
 async function persistCliAdoptions(adoptedSessionIdsByLaunchId: Record<string, string>): Promise<void> {
   if (cliAdoptionStore === undefined) {
     return;
   }
-  const openLaunchIds = new Set(vscode.window.terminals.map(envSessionIdOf));
+  const openLaunchIds = new Set([...vscode.window.terminals.map(envSessionIdOf), ...hostedSessionIds]);
   const savedAdoptions = cliAdoptionStore.get<Record<string, string>>(CLI_ADOPTIONS_KEY, {});
   const openAdoptions = Object.entries({ ...savedAdoptions, ...adoptedSessionIdsByLaunchId }).filter(([launchId]) =>
     openLaunchIds.has(launchId),
@@ -193,25 +201,43 @@ export async function matchTerminalsToSessions(
   const claudeSessions = [...liveSessions.values()].filter(
     (liveSession): liveSession is LiveSession & { pid: number } => liveSession.pid !== undefined,
   );
-  const ancestorPidsByClaudePid = await claudeAncestry.ancestorsOf(claudeSessions.map((liveSession) => liveSession.pid));
+  const hostedSessions = await readHostedSessions();
+  hostedSessionIds = hostedSessions.map((hostedSession) => hostedSession.sessionId);
+  const ancestorPidsByPid = await claudeAncestry.ancestorsOf([
+    ...claudeSessions.map((liveSession) => liveSession.pid),
+    ...hostedSessions.flatMap((hostedSession) => hostedSession.clientPids),
+  ]);
+  const claudeSessionIdByPid = sessionIdsByTerminalPid(
+    claudeSessions.map((liveSession) => ({
+      sessionId: liveSession.sessionId,
+      pid: liveSession.pid,
+      ancestorPids: ancestorPidsByPid.get(liveSession.pid) ?? [],
+    })),
+  );
+  const { claudeSessionIdByTerminalPid, otherCliSessionIdByTerminalPid } = matchHostedTerminals(
+    hostedSessions,
+    ancestorPidsByPid,
+    claudeSessionIdByPid,
+    otherCliSessionIdOf,
+  );
   const matchInput = {
     liveClaudePidBySessionId: new Map(claudeSessions.map((liveSession) => [liveSession.sessionId, liveSession.pid])),
-    sessionIdByTerminalPid: sessionIdsByTerminalPid(
-      claudeSessions.map((liveSession) => ({
-        sessionId: liveSession.sessionId,
-        pid: liveSession.pid,
-        ancestorPids: ancestorPidsByClaudePid.get(liveSession.pid) ?? [],
-      })),
-    ),
+    sessionIdByTerminalPid: new Map([...claudeSessionIdByTerminalPid, ...claudeSessionIdByPid]),
     shellPidsBySessionId,
     isPidAlive: isProcessAlive,
+  };
+  // A launched Codex or Antigravity tab is paired by its env, so only a tab that lost its env asks the host.
+  const revivedMatchInput = {
+    ...matchInput,
+    sessionIdByTerminalPid: new Map([...otherCliSessionIdByTerminalPid, ...matchInput.sessionIdByTerminalPid]),
   };
   const summary: TerminalMatchSummary = { adoptedAny: false, releasedAny: false, sessionSwitches: [] };
   for (const terminal of vscode.window.terminals) {
     const tracking = terminalTrackings.get(terminal) ?? { adoptedSessionId: undefined, claudePid: undefined, isReleasable: false };
+    const envSessionId = envSessionIdOf(terminal);
     const result = matchTerminal(
-      { ...tracking, terminalPid: await terminal.processId, envSessionId: envSessionIdOf(terminal) },
-      matchInput,
+      { ...tracking, terminalPid: await terminal.processId, envSessionId },
+      envSessionId === undefined ? revivedMatchInput : matchInput,
     );
     terminalTrackings.set(terminal, result.tracking);
     summary.adoptedAny ||= result.isAdopted;

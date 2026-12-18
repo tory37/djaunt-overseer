@@ -1,0 +1,73 @@
+import { parseArgs } from "util";
+import { attachTerminal } from "./attachClient";
+import { HostConnection } from "./hostConnection";
+import { hostDir, readHostEndpoint } from "./hostEndpoint";
+import { serve } from "./serve";
+
+const DEFAULT_SIZE = { cols: 120, rows: 30 };
+const USAGE = `Usage:
+  cli.js serve
+  cli.js start <session-id> [--cwd <folder>] [--cli <name>] -- <program> [arguments]
+  cli.js attach <session-id>
+  cli.js list
+  cli.js end <session-id>
+  cli.js stop`;
+
+async function connectToHost(): Promise<HostConnection> {
+  const endpoint = await readHostEndpoint(hostDir());
+  if (endpoint === undefined) {
+    throw new Error("The host is not running");
+  }
+  return HostConnection.open(endpoint).catch(() => {
+    throw new Error("The host is not answering");
+  });
+}
+
+async function withHost(use: (connection: HostConnection) => Promise<unknown>): Promise<void> {
+  const connection = await connectToHost();
+  try {
+    await use(connection);
+  } finally {
+    connection.close();
+  }
+}
+
+async function startSession(args: string[]): Promise<void> {
+  const programStart = args.indexOf("--");
+  const { values, positionals } = parseArgs({
+    args: args.slice(0, Math.max(0, programStart)),
+    options: { cwd: { type: "string" }, cli: { type: "string" } },
+    allowPositionals: true,
+  });
+  const [sessionId] = positionals;
+  const [file, ...programArgs] = args.slice(programStart + 1);
+  if (sessionId === undefined || file === undefined) {
+    throw new Error(USAGE);
+  }
+  const launch = { sessionId, cli: values.cli, file, args: programArgs, cwd: values.cwd ?? process.cwd(), env: {}, ...DEFAULT_SIZE };
+  await withHost((connection) => connection.request({ type: "start", launch }));
+}
+
+async function run([command, ...args]: string[]): Promise<void> {
+  const [sessionId] = args;
+  if (command === "serve") {
+    await serve(hostDir());
+  } else if (command === "start") {
+    await startSession(args);
+  } else if (command === "attach" && sessionId !== undefined) {
+    process.exit(await attachTerminal(await connectToHost(), sessionId));
+  } else if (command === "list") {
+    await withHost(async (connection) => console.log(JSON.stringify(await connection.listSessions(), null, 2)));
+  } else if (command === "end" && sessionId !== undefined) {
+    await withHost((connection) => connection.request({ type: "end", sessionId }));
+  } else if (command === "stop") {
+    await withHost((connection) => connection.request({ type: "shutdown" }));
+  } else {
+    throw new Error(USAGE);
+  }
+}
+
+run(process.argv.slice(2)).catch((error: Error) => {
+  console.error(error.message);
+  process.exit(1);
+});

@@ -1,5 +1,6 @@
 src/**
 test/**
+host/**
 node_modules/**
 .vscode/**
 *.mjs

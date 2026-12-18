@@ -1,0 +1,109 @@
+import * as fs from "fs";
+import * as net from "net";
+import * as os from "os";
+import * as path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHostDir, HOST_DIR_ENV_VAR, HostEndpoint, newHostEndpoint, writeHostEndpoint } from "../../host/src/hostEndpoint";
+import { HostedSession, HostMessage } from "../../host/src/protocol";
+import { readHostedSessions } from "../../src/hostedSessions";
+import { matchTerminalsToSessions, sessionIdOfTerminal } from "../../src/terminals";
+import * as fakeVscode from "../fakes/vscode";
+
+const HOSTED: HostedSession = { sessionId: "a", cli: "codex", pid: 10, cwd: "/work", clientPids: [process.pid], cols: 80, rows: 24 };
+
+let directory: string;
+let endpoint: HostEndpoint;
+let server: net.Server | undefined;
+
+function serveFakeHost(answer: (request: { type: string; requestId: number }) => HostMessage | undefined): Promise<void> {
+  server = net.createServer((socket) => {
+    socket.on("error", () => undefined);
+    socket.on("data", (chunk) => {
+      for (const line of chunk.toString().trim().split("\n")) {
+        const reply = answer(JSON.parse(line));
+        if (reply !== undefined) {
+          socket.write(`${JSON.stringify(reply)}\n`);
+        }
+      }
+    });
+  });
+  return new Promise((resolve) => server?.listen(endpoint.pipePath, resolve));
+}
+
+function answerAsHost(request: { type: string; requestId: number }): HostMessage {
+  return request.type === "hello" ? { type: "welcome" } : { type: "reply", requestId: request.requestId, sessions: [HOSTED] };
+}
+
+beforeEach(() => {
+  directory = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "overseer-hosted-")), "host");
+  endpoint = newHostEndpoint(directory);
+});
+
+afterEach(() => {
+  server?.close();
+  server = undefined;
+  fakeVscode.window.terminals = [];
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  fs.rmSync(path.dirname(directory), { recursive: true, force: true });
+});
+
+describe("readHostedSessions", () => {
+  it("returns nothing, and opens no connection, when no host was ever installed", async () => {
+    const connect = vi.spyOn(net.Socket.prototype, "connect");
+    expect(await readHostedSessions(directory)).toEqual([]);
+    expect(connect).not.toHaveBeenCalled();
+    expect(fs.existsSync(directory)).toBe(false);
+  });
+
+  it("returns nothing for a damaged endpoint file", async () => {
+    createHostDir(directory);
+    fs.writeFileSync(path.join(directory, "endpoint.json"), "{");
+    expect(await readHostedSessions(directory)).toEqual([]);
+  });
+
+  it("returns nothing when the host is gone, or its pid belongs to another process", async () => {
+    createHostDir(directory);
+    writeHostEndpoint(directory, endpoint);
+    expect(await readHostedSessions(directory)).toEqual([]);
+  });
+
+  it("gives up on a host that never answers", async () => {
+    createHostDir(directory);
+    writeHostEndpoint(directory, endpoint);
+    await serveFakeHost(() => undefined);
+    expect(await readHostedSessions(directory)).toEqual([]);
+  });
+
+  it("returns the sessions a running host reports", async () => {
+    createHostDir(directory);
+    writeHostEndpoint(directory, endpoint);
+    await serveFakeHost(answerAsHost);
+    expect(await readHostedSessions(directory)).toEqual([HOSTED]);
+  });
+});
+
+describe("matchTerminalsToSessions", () => {
+  const tab = { processId: Promise.resolve(process.pid), creationOptions: {} };
+
+  it("changes nothing for a tab when there is no host", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    const tabWithoutHost = { ...tab };
+    fakeVscode.window.terminals = [tabWithoutHost];
+    expect(await matchTerminalsToSessions(new Map(), {})).toEqual({ adoptedAny: false, releasedAny: false, sessionSwitches: [] });
+    expect(sessionIdOfTerminal(tabWithoutHost as never)).toBeUndefined();
+  });
+
+  it("gives a revived Codex tab its session back, and never switches a tab that still has its env", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    createHostDir(directory);
+    writeHostEndpoint(directory, endpoint);
+    await serveFakeHost(answerAsHost);
+    const revivedTab = { ...tab };
+    const launchedTab = { ...tab, creationOptions: { env: { OVERSEER_SESSION_ID: "codex-launch-1" } } };
+    fakeVscode.window.terminals = [revivedTab, launchedTab];
+    expect(await matchTerminalsToSessions(new Map(), {})).toEqual({ adoptedAny: true, releasedAny: false, sessionSwitches: [] });
+    expect(sessionIdOfTerminal(revivedTab as never)).toBe("a");
+    expect(sessionIdOfTerminal(launchedTab as never)).toBe("codex-launch-1");
+  });
+});

@@ -139,6 +139,7 @@ export const env = {
 };
 
 export const window = {
+  terminals: [] as unknown[],
   showInformationMessage: async (message: string) => {
     fake.shown.push(message);
     return undefined;
