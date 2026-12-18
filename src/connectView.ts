@@ -1,4 +1,5 @@
 import { CommsConversation, CommsFeedItem, CommsModel, CommsParticipant, CommsThread, ConversationState, sessionNameSlug } from "./commsModel";
+import { AgentKind } from "./inboxThreads";
 import { relativeAge } from "./jiraTicketsView";
 import { LiveSession } from "./liveParse";
 
@@ -18,6 +19,8 @@ export type StateTone = "working" | "input" | "blocked" | "done" | "message";
 export interface SwitchboardNode {
   key: string;
   name: string;
+  agentKind: AgentKind;
+  model?: string;
   isBusy: boolean;
   isLinked: boolean;
 }
@@ -141,9 +144,16 @@ export function switchboardNodes(conversations: readonly CommsConversation[], li
   const addCandidate = (participant: CommsParticipant): void => {
     if (!candidates.has(participant.key)) {
       const liveSession = participant.sessionId === undefined ? undefined : liveById.get(participant.sessionId);
+      let agentKind = participant.agentKind ?? "claude";
+      if (liveSession !== undefined) {
+        agentKind = liveSession.kind === "codex" ? "codex" : "claude";
+      }
+      const headerModel = participant.agentKind === agentKind ? participant.model : undefined;
       candidates.set(participant.key, {
         key: participant.key,
         name: participant.name,
+        agentKind,
+        model: agentKind === "claude" ? undefined : liveSession?.model ?? headerModel,
         isBusy: liveSession !== undefined && isWorking(liveSession),
         isLinked: linkedKeys.has(participant.key),
       });

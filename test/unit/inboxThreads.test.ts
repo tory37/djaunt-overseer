@@ -21,6 +21,25 @@ function localMs(hours: number, minutes: number, seconds: number, day = 17): num
 }
 
 describe("parseThreadLog", () => {
+  it("reads the peer kind and optional model from the header", () => {
+    const header = "# t1 requester=release peer=connect-peer mode=consult";
+    expect(parseThreadLog("t1", header + " peer_kind=codex peer_model=gpt-6-luna")).toMatchObject({
+      peerName: "connect-peer",
+      peerKind: "codex",
+      peerModel: "gpt-6-luna",
+    });
+    const gemini = parseThreadLog("t1", header + " peer_kind=gemini");
+    expect(gemini.peerKind).toBe("gemini");
+    expect(gemini.peerModel).toBeUndefined();
+    expect(parseThreadLog("t1", header + " peer_kind=codex-other").peerKind).toBeUndefined();
+  });
+
+  it("leaves old logs untagged even when progress mentions peer metadata", () => {
+    const log = parseThreadLog("t1", "a -> b WORKING: parsing peer_kind=codex peer_model=gpt-6-luna");
+    expect(log.peerKind).toBeUndefined();
+    expect(log.peerModel).toBeUndefined();
+  });
+
   it("reads messages with spaced names, colons in progress, and the summary", () => {
     const { messages, summary } = parseThreadLog("20261217-test-toy-answer", TOY_LOG);
     expect(messages).toHaveLength(3);
@@ -127,13 +146,15 @@ describe("readInboxThreads", () => {
     fs.mkdirSync(path.join(inboxDir, "empty"));
     fs.writeFileSync(path.join(toyDir, "log.md"), TOY_LOG);
     fs.writeFileSync(path.join(toyDir, "state"), "DONE\n");
-    fs.writeFileSync(path.join(openDir, "log.md"), "- 09:00:00 msg=1 a -> b WORKING: started\n");
+    const openHeader = "# open requester=a peer=b mode=pair peer_kind=codex peer_model=gpt-6-luna";
+    fs.writeFileSync(path.join(openDir, "log.md"), `${openHeader}\n- 09:00:00 msg=1 a -> b WORKING: started\n`);
 
     const threads = readInboxThreads(inboxDir).sort((first, second) => first.id.localeCompare(second.id));
     expect(threads.map((thread) => [thread.id, thread.state, thread.messages.length])).toEqual([
       ["20261217-0900-open", "WORKING", 1],
       ["20261217-test-toy-answer", "DONE", 3],
     ]);
+    expect(threads[0]).toMatchObject({ peerName: "b", peerKind: "codex", peerModel: "gpt-6-luna" });
     expect(threads[1].lastActivityMs).toBeGreaterThan(0);
     expect(readInboxThreads(path.join(inboxDir, "missing"))).toEqual([]);
   });

@@ -171,6 +171,7 @@ ${CONNECT_SHARED_CSS}
     background: var(--vscode-sideBar-background);
   }
   .board { position: relative; height: 184px; }
+  .board:has(.node .tag) { margin-bottom: var(--s3); }
   .board[hidden] { display: none; }
   .board svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .edge { fill: none; stroke-width: 1.5; stroke: var(--c); opacity: .5; animation: breathe 2.4s ease-in-out infinite; }
@@ -182,11 +183,23 @@ ${CONNECT_SHARED_CSS}
   .node { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 3px; width: 84px; }
   .jack { width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--muted); background: var(--vscode-sideBar-background); display: grid; place-items: center; }
   .jack i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .node.codex .jack { border-radius: 3px; }
+  .node.codex .jack i { border-radius: 1px; }
   .node.busy .jack { border-color: var(--vscode-charts-blue); }
   .node.busy .jack i { background: var(--vscode-charts-blue); }
   .node.linked .jack { box-shadow: 0 0 0 3px color-mix(in srgb, var(--vscode-charts-blue) 22%, transparent); }
   .node .nm { font: 500 10.5px var(--mono); max-width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
   .node.idle .nm { color: var(--muted); }
+  .node .tag {
+    --c: var(--muted);
+    position: absolute; top: 100%; margin-top: 2px;
+    height: 14px; box-sizing: border-box; padding: 0 4px; border-radius: 2px;
+    font: 9.5px/12px var(--mono); max-width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    color: var(--c);
+    border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+    background: color-mix(in srgb, var(--c) 14%, transparent);
+  }
+  .node.codex .tag { --c: var(--vscode-charts-purple); }
   .warn { position: absolute; transform: translate(-50%, -50%); font: 700 10px var(--mono); color: var(--vscode-charts-yellow); background: var(--vscode-sideBar-background); border: 1px solid color-mix(in srgb, var(--vscode-charts-yellow) 45%, transparent); border-radius: 8px; padding: 0 5px; line-height: 14px; }
   .section-header { display: flex; align-items: center; gap: var(--s1); height: 26px; padding: 0 var(--s2) 0 var(--s4); border-top: 1px solid var(--hairline); font: 700 11px var(--vscode-font-family); text-transform: uppercase; letter-spacing: .06em; }
   .section-header .name { flex: 1; }
@@ -301,9 +314,19 @@ ${CONNECT_SHARED_SCRIPT}
 
   function updateNode(node) {
     const nodeElement = nodeElements[node.key];
-    nodeElement.className = "node " + (node.isBusy ? "busy" : "idle") + (node.isLinked ? " linked" : "");
-    nodeElement.title = node.name + (node.isBusy ? " · busy" : " · idle");
+    const status = node.isBusy ? "busy" : "idle";
+    const tagText = node.agentKind === "claude" ? "" : node.model || node.agentKind;
+    nodeElement.className = "node " + node.agentKind + " " + status + (node.isLinked ? " linked" : "");
+    nodeElement.title = [node.name, tagText, status].filter(Boolean).join(" · ");
     nodeElement.querySelector(".nm").textContent = node.name;
+    const tag = nodeElement.querySelector(".tag");
+    if (!tagText) {
+      tag?.remove();
+    } else if (tag) {
+      tag.textContent = tagText;
+    } else {
+      nodeElement.append(element("span", "tag", tagText));
+    }
   }
 
   // New wires go under any packet in flight.

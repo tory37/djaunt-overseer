@@ -12,6 +12,7 @@ import {
   switchboardNodes,
   threadRequester,
 } from "../../src/connectView";
+import { parseThreadLog } from "../../src/inboxThreads";
 import { LiveSession } from "../../src/liveParse";
 import { commsModel, liveSession, message, MINUTE_MS, NOW_MS, PEER, RELEASE, send, thread } from "./commsFixtures";
 
@@ -108,6 +109,60 @@ describe("connectViewState", () => {
 });
 
 describe("switchboardNodes", () => {
+  it("shows live Codex sessions even without a conversation and defaults other sessions to Claude", () => {
+    const codex = liveSession("sid-codex", "codex", { kind: "codex", model: "gpt-6-luna", status: "busy" });
+    expect(switchboardNodes([], [RELEASE, codex]).map((node) => [node.name, node.agentKind, node.model, node.isBusy])).toEqual([
+      ["codex", "codex", "gpt-6-luna", true],
+      ["release", "claude", undefined, false],
+    ]);
+  });
+
+  it("keeps the header model on the offline peer when its reply is the latest message", () => {
+    const log = parseThreadLog("t1", [
+      "# t1 requester=release peer=connect-peer mode=consult peer_kind=codex peer_model=gpt-6-luna",
+      "release -> connect-peer WORKING: brief sent",
+      "connect-peer -> release WORKING: checking",
+    ].join("\n"));
+    const model = commsModel({
+      liveSessions: [],
+      rememberedSessionNames: new Map([["sid-peer", "Connect Peer"]]),
+      threads: [{ ...thread("t1", "WORKING", NOW_MS - MINUTE_MS, []), ...log }],
+      sends: [send("sid-peer", "release", NOW_MS)],
+    });
+    expect(switchboardNodes(model.conversations, []).map((node) => [node.name, node.agentKind, node.model])).toEqual([
+      ["Connect Peer", "codex", "gpt-6-luna"],
+      ["release", "claude", undefined],
+    ]);
+  });
+
+  it("matches a peer by slug when only its reply was logged and neither session is known", () => {
+    const pair = thread("t1", "WORKING", NOW_MS, [message(2, "Connect Peer", "release", "WORKING", NOW_MS)]);
+    const { conversations } = commsModel({
+      liveSessions: [],
+      threads: [{ ...pair, peerName: "connect-peer", peerKind: "codex" }],
+    });
+    expect(switchboardNodes(conversations, []).map((node) => [node.name, node.agentKind, node.model])).toEqual([
+      ["Connect Peer", "codex", undefined],
+      ["release", "claude", undefined],
+    ]);
+  });
+
+  it("uses the live kind and model over the header, including when the live model is unknown", () => {
+    const pair = thread("t1", "WORKING", NOW_MS, [message(1, "release", "p1", "WORKING", NOW_MS)]);
+    const { conversations } = commsModel({ threads: [{ ...pair, peerKind: "gemini", peerModel: "gemini-pro" }] });
+    const codex = { ...PEER, kind: "codex" };
+    expect(switchboardNodes(conversations, [])[0]).toMatchObject({ agentKind: "gemini", model: "gemini-pro" });
+    expect(switchboardNodes(conversations, [{ ...codex, model: "gpt-6-luna" }])[0]).toMatchObject({ agentKind: "codex", model: "gpt-6-luna" });
+    expect(switchboardNodes(conversations, [codex])[0]).toMatchObject({ agentKind: "codex", model: undefined });
+    expect(switchboardNodes(conversations, [PEER])[0]).toMatchObject({ agentKind: "claude", model: undefined });
+  });
+
+  it("falls back to the header model when the live session of the same kind has none yet", () => {
+    const pair = thread("t1", "WORKING", NOW_MS, [message(1, "release", "p1", "WORKING", NOW_MS)]);
+    const { conversations } = commsModel({ threads: [{ ...pair, peerKind: "codex", peerModel: "gpt-6-luna" }] });
+    expect(switchboardNodes(conversations, [{ ...PEER, kind: "codex" }])[0]).toMatchObject({ agentKind: "codex", model: "gpt-6-luna" });
+  });
+
   it("marks busy sessions, but not one waiting for input on a background shell", () => {
     const busy = liveSession("sid-busy", "busy", { status: "busy" });
     const waiting = liveSession("sid-wait", "waiting", { status: "busy", isWaitingWithBackgroundShell: true });
