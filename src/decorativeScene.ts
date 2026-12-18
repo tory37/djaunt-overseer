@@ -22,22 +22,54 @@ const FRAME_LEAD_MS = 5;
 // SceneEventDirector) recolors the palette while it plays, and the scene's optional drawEvent(seconds, event) draws its
 // part of the bit on top.
 // Every canvas call crosses to the GPU process on its own, so a scene draws its many small shapes in a few calls.
-export function resolveDecorativeScene(webviewView: vscode.WebviewView, title: string, readoutsHtml: string, sceneScript: string): void {
-  webviewView.webview.options = { enableScripts: true, localResourceRoots: [] };
-  webviewView.webview.html = sceneHtml(crypto.randomBytes(16).toString("base64"), title, readoutsHtml, sceneScript);
+export function resolveDecorativeScene(
+  webviewView: vscode.WebviewView,
+  title: string,
+  readoutsHtml: string,
+  sceneScript: string,
+  media?: SceneMedia,
+): void {
+  const webview = webviewView.webview;
+  webview.options = { enableScripts: true, localResourceRoots: media === undefined ? [] : [media.folder] };
+  const mediaPage = media === undefined
+    ? undefined
+    : { cspSource: webview.cspSource, scriptUrls: media.scripts.map((script) => webview.asWebviewUri(script).toString()) };
+  webview.html = sceneHtml(crypto.randomBytes(16).toString("base64"), title, readoutsHtml, sceneScript, mediaPage);
 }
 
-function sceneHtml(nonce: string, title: string, readoutsHtml: string, sceneScript: string): string {
+// A media folder the view may read: its scripts load before the scene script, and they may fetch files from the folder.
+export interface SceneMedia {
+  folder: vscode.Uri;
+  scripts: vscode.Uri[];
+}
+
+interface SceneMediaPage {
+  cspSource: string;
+  scriptUrls: string[];
+}
+
+function contentSecurityPolicy(nonce: string, media: SceneMediaPage | undefined): string {
+  if (media === undefined) {
+    return `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';`;
+  }
+  return `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}' ${media.cspSource}; connect-src ${media.cspSource};`;
+}
+
+// With media, a second canvas sits under the scene's 2D one, for a script that draws with WebGL: one canvas can't hold both.
+function sceneHtml(nonce: string, title: string, readoutsHtml: string, sceneScript: string, media: SceneMediaPage | undefined): string {
+  const mediaStyles = media === undefined ? "" : "\n  #backdrop { position: absolute; inset: 0; }\n  #scene { position: relative; }";
+  const backdropCanvas = media === undefined ? "" : `<canvas id="backdrop"></canvas>\n`;
+  const mediaScripts = (media?.scriptUrls ?? []).map((url) => `<script src="${url}" nonce="${nonce}"></script>\n`).join("");
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy(nonce, media)}">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>${title}</title>
 <style nonce="${nonce}">
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: var(--vscode-sideBar-background); }
-  canvas { display: block; width: 100%; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; }${mediaStyles}
   .readout {
     position: absolute;
     font-family: var(--vscode-editor-font-family, monospace);
@@ -55,9 +87,9 @@ function sceneHtml(nonce: string, title: string, readoutsHtml: string, sceneScri
 </style>
 </head>
 <body>
-<canvas id="scene"></canvas>
+${backdropCanvas}<canvas id="scene"></canvas>
 ${readoutsHtml}
-<script nonce="${nonce}">
+${mediaScripts}<script nonce="${nonce}">
 (() => {
   const canvas = document.getElementById("scene");
   const context = canvas.getContext("2d");

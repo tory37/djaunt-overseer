@@ -11,12 +11,17 @@ const TICKER_SETTING = "overseer.views.ticker";
 // Decorative only: the dragon mask logo as a 3D point cloud on a loop, its half of the ERROR, HACK, and DEFENSE bits, and
 // the hacker ticker strip along the bottom. It reads nothing and does nothing.
 export class DragonPanelProvider implements vscode.WebviewViewProvider {
-  constructor(private readonly sceneEvents: SceneEventDirector) {}
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly sceneEvents: SceneEventDirector,
+  ) {}
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
+    const helmetFolder = vscode.Uri.joinPath(this.extensionUri, "media", "helmet");
+    const helmetMedia = { folder: helmetFolder, scripts: [vscode.Uri.joinPath(helmetFolder, "viewer.js")] };
     const render = () => {
       const strip = vscode.workspace.getConfiguration().get<boolean>(TICKER_SETTING, true);
-      resolveDecorativeScene(webviewView, "Djaunt", readouts(strip), dragonScript(strip));
+      resolveDecorativeScene(webviewView, "Djaunt", readouts(strip), dragonScript(strip), helmetMedia);
     };
     render();
     const configListener = vscode.workspace.onDidChangeConfiguration((change) => {
