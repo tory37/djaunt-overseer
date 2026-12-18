@@ -91,6 +91,7 @@ const DRAGON_SCRIPT = `
   // viewer.js sets its focal length to 4.4 times the canvas's short side.
   const VIEWER_FOCAL_PER_SHORT_SIDE = 4.4;
   const DART_SETTLED_SECONDS = 0.8;
+  const SPEED_SAMPLE_SECONDS = 0.02;
   const TRICK_AXES = [0, 1, 2];
   const FULL_TURN = Math.PI * 2;
 
@@ -185,6 +186,13 @@ const DRAGON_SCRIPT = `
     return Math.exp(-dampingRatio * natural * age) * (Math.cos(damped * age) + (dampingRatio * natural / damped) * Math.sin(damped * age));
   }
 
+  // How fast the dart is moving, about 1 at its fastest: 0 at the start and as it settles, so the head turns
+  // toward where it heads without snapping when a new dart begins.
+  function dartSpeed(age) {
+    const travelled = dartLeft(age) - dartLeft(age + SPEED_SAMPLE_SECONDS);
+    return travelled / SPEED_SAMPLE_SECONDS / Math.sqrt(MOTION.dartStiffness) * Math.E;
+  }
+
   // The scene lives above the ticker strip. Big text centers there too.
   const sceneHeight = () => Math.max(0, height - STRIP_HEIGHT);
   const aboveStrip = (options) => {
@@ -212,7 +220,7 @@ const DRAGON_SCRIPT = `
     const from = dartTarget(dart.index - 1), to = dartTarget(dart.index);
     const left = dartLeft(seconds - dart.start);
     const [shareX, shareY, depth] = to.map((value, axis) => value + (from[axis] - value) * left);
-    const heading = (to[0] - from[0]) * left;
+    const heading = (to[0] - from[0]) * dartSpeed(seconds - dart.start);
     const yaw = MOTION.yaw + MOTION.yawSway * Math.sin(seconds * MOTION.yawSwaySpeed) + MOTION.facingFollow * heading;
     const pitch = MOTION.pitch + MOTION.pitchSway * Math.sin(seconds * MOTION.pitchSwaySpeed);
     const trick = trickTurn(seconds);
