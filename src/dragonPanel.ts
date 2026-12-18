@@ -74,20 +74,25 @@ const DRAGON_SCRIPT = `
     distance: 10, yaw: 0.55, pitch: 0.1,
     bobHeight: 0.08, bobSpeed: 2.6,
     dartEverySeconds: [2.2, 4.0], dartReach: { side: 0.8, up: 0.7, depth: 0.6 }, dartStiffness: 26, dartDamping: 8,
-    facingFollow: 0.9, idleYawSway: 0.35, idleYawSwaySpeed: 0.7,
+    facingFollow: 1.6, yawSway: 0.9, yawSwaySpeed: 0.5, pitchSway: 0.25, pitchSwaySpeed: 0.8,
+    trickChance: 0.4, trickSeconds: 1.6,
     idleJaw: 0.04, jawSpeed: 11, jawOpen: 0.9, jawBeatSpeed: 3.7,
-    lungeEverySeconds: 0.85, lungeDistance: 3.2, lungeSharpness: 6, talkingSwayShare: 0.4,
-    talkEaseSeconds: 0.35, errorShake: 0.1,
+    idleDriftBack: 1.5, idleDriftSpeed: 0.23,
+    dollySeconds: 7, dollyFarthest: -5, dollyNearest: 1, closeUpFrom: 0.55,
+    eyeDistance: 0.8, closeUpRotation: [0.05, 0.3, 0],
+    talkEaseSeconds: 0.6, errorShake: 0.1,
   };
   const HELMET_HALF_WIDTH = 0.95;
   const HELMET_HALF_HEIGHT = 1.05;
   const HELMET_HEIGHT_SHARE = 0.55;
   const HELMET_WIDTH_SHARE = 0.6;
+  // The amber lens on the helmet's right side, in model units, measured from helmet.glb.
+  const EYE_CENTER = [-0.427, -0.03, 0.572];
   // viewer.js sets its focal length to 4.4 times the canvas's short side.
   const VIEWER_FOCAL_PER_SHORT_SIDE = 4.4;
   const DART_SETTLED_SECONDS = 0.8;
-  const TINT_BURST_SECONDS = 0.8;
-  const GLOW_REACH = 1.6;
+  const TRICK_AXES = [0, 1, 2];
+  const FULL_TURN = Math.PI * 2;
 
   // Without WebGL 2 (an old GPU, or a test page) there is no helmet, and the rest of the view runs as usual.
   let helmet = null;
@@ -103,18 +108,51 @@ const DRAGON_SCRIPT = `
     agentLabel.textContent = isWorking ? "agent working" : "agent idle";
   });
 
-  // Talking eases in and out, so the jaw and the lunges never snap.
+  // Talking eases in and out, so the jaw and the camera glide never snap.
   function easeTalk(seconds) {
     const elapsed = lastSeconds === null ? 0 : Math.min(0.25, Math.max(0, seconds - lastSeconds));
     lastSeconds = seconds;
     talk += ((isWorking ? 1 : 0) - talk) * (1 - Math.exp(-elapsed / MOTION.talkEaseSeconds));
+    dollyClock = talk < 0.01 ? 0 : dollyClock + elapsed * talk;
   }
 
-  let tintIndex = 0, tintBurstStart = -1;
-  onTint((index, isBurst) => {
-    tintIndex = index;
-    tintBurstStart = isBurst ? null : -1;
-  });
+  // While talking it drifts out far, then glides in until one eye fills the view, and back out again.
+  let dollyClock = 0;
+  const smoothstep = (from, to, value) => { const t = Math.min(1, Math.max(0, (value - from) / (to - from))); return t * t * (3 - 2 * t); };
+  const blend = (from, to, share) => from + (to - from) * share;
+  function dollyWave() {
+    return 0.5 - 0.5 * Math.cos(FULL_TURN * dollyClock / MOTION.dollySeconds);
+  }
+
+  // The viewer's own rotation math, column-major, so the close-up can find where the eye lands.
+  const rotatePoint = (m, v) => [0, 1, 2].map((i) => m[i] * v[0] + m[i + 3] * v[1] + m[i + 6] * v[2]);
+  const multiply = (a, b) => [0, 3, 6].flatMap((i) => rotatePoint(a, b.slice(i, i + 3)));
+  function orientation([x, y, z]) {
+    const pitchMatrix = [1, 0, 0, 0, Math.cos(x), Math.sin(x), 0, -Math.sin(x), Math.cos(x)];
+    const yawMatrix = [Math.cos(y), 0, -Math.sin(y), 0, 1, 0, Math.sin(y), 0, Math.cos(y)];
+    const rollMatrix = [Math.cos(z), Math.sin(z), 0, -Math.sin(z), Math.cos(z), 0, 0, 0, 1];
+    return multiply(rollMatrix, multiply(pitchMatrix, yawMatrix));
+  }
+
+  // The pose that puts the eye dead center, close enough to fill the view.
+  function closeUpPose(scale) {
+    const eye = rotatePoint(orientation(MOTION.closeUpRotation), EYE_CENTER).map((value) => value * scale);
+    return {
+      position: [-eye[0], -eye[1], MOTION.distance - MOTION.eyeDistance - eye[2]],
+      rotation: MOTION.closeUpRotation,
+    };
+  }
+
+  // Now and then a dart ends in a trick: a full spin, a loop, or a barrel roll.
+  function trickTurn(seconds) {
+    if (seeded(dart.index * 5.9) > MOTION.trickChance) return [0, 0, 0];
+    const progress = (seconds - dart.start) / MOTION.trickSeconds;
+    if (progress <= 0 || progress >= 1) return [0, 0, 0];
+    const axis = TRICK_AXES[Math.floor(seeded(dart.index * 2.3) * TRICK_AXES.length)];
+    const direction = seeded(dart.index * 4.1) < 0.5 ? -1 : 1;
+    return TRICK_AXES.map((index) => index === axis ? direction * FULL_TURN * easeInOut(progress) : 0);
+  }
+  const isTricking = (seconds) => trickTurn(seconds).some((turn) => turn !== 0);
 
   const seeded = (seed) => { const wave = Math.sin(seed * 127.1 + 311.7) * 43758.5453; return wave - Math.floor(wave); };
 
@@ -175,48 +213,41 @@ const DRAGON_SCRIPT = `
     const left = dartLeft(seconds - dart.start);
     const [shareX, shareY, depth] = to.map((value, axis) => value + (from[axis] - value) * left);
     const heading = (to[0] - from[0]) * left;
-    const sway = MOTION.idleYawSway * Math.sin(seconds * MOTION.idleYawSwaySpeed) + MOTION.facingFollow * heading;
-    const swayShare = 1 - (1 - MOTION.talkingSwayShare) * talk;
+    const yaw = MOTION.yaw + MOTION.yawSway * Math.sin(seconds * MOTION.yawSwaySpeed) + MOTION.facingFollow * heading;
+    const pitch = MOTION.pitch + MOTION.pitchSway * Math.sin(seconds * MOTION.pitchSwaySpeed);
+    const trick = trickTurn(seconds);
     const jawFlap = MOTION.jawOpen * Math.max(0, Math.sin(seconds * MOTION.jawSpeed)) * (0.55 + 0.45 * Math.sin(seconds * MOTION.jawBeatSpeed));
-    const lunge = talk * Math.pow(Math.max(0, Math.sin(seconds * Math.PI / MOTION.lungeEverySeconds)), MOTION.lungeSharpness);
-    const towardCamera = depth + lunge * MOTION.lungeDistance;
+    const wave = dollyWave();
+    const idleDrift = -MOTION.idleDriftBack * (0.5 + 0.5 * Math.sin(seconds * MOTION.idleDriftSpeed));
+    const towardCamera = depth + blend(idleDrift, blend(MOTION.dollyFarthest, MOTION.dollyNearest, wave), talk);
     // Scaled by depth, so coming closer grows the helmet without sliding it across the view.
     const perspective = (MOTION.distance - towardCamera) / MOTION.distance;
     const isShaking = event !== null && event.kind === "error" && event.age < ERROR_FLASH_SECONDS;
     const shake = () => isShaking ? (Math.random() - 0.5) * 2 * MOTION.errorShake : 0;
     const bob = MOTION.bobHeight * Math.sin(seconds * MOTION.bobSpeed);
-    return {
+    const roaming = {
       position: [
-        (shareX * layout.roomX + shake()) * perspective,
-        (shareY * layout.roomY + layout.centerY + bob + shake()) * perspective,
+        (shareX * layout.roomX) * perspective,
+        (shareY * layout.roomY + layout.centerY + bob) * perspective,
         towardCamera,
       ],
-      rotation: [MOTION.pitch, MOTION.yaw + sway * swayShare, shake()],
+      rotation: [pitch + trick[0], yaw + trick[1], trick[2]],
+    };
+    const closeUp = closeUpPose(layout.scale);
+    const closeness = talk * smoothstep(MOTION.closeUpFrom, 1, wave);
+    return {
+      position: roaming.position.map((value, axis) => blend(value, closeUp.position[axis], closeness) + (axis < 2 ? shake() : 0)),
+      rotation: roaming.rotation.map((value, axis) => blend(value, closeUp.rotation[axis], closeness) + (axis === 2 ? shake() : 0)),
       scale: layout.scale,
       distance: MOTION.distance,
       jaw: MOTION.idleJaw + (jawFlap - MOTION.idleJaw) * talk,
+      closeness,
     };
   }
 
-  // Core's tint lights the backdrop behind the helmet, brighter for a moment when its globe bursts.
-  let shownGlow = "";
-  function lightBackdrop(seconds, pose, layout, event) {
-    if (tintBurstStart === null) tintBurstStart = seconds;
-    const burstAge = tintBurstStart < 0 ? 1 : (seconds - tintBurstStart) / TINT_BURST_SECONDS;
-    if (burstAge >= 1) tintBurstStart = -1;
-    const color = event === null ? tints()[tintIndex].ring : palette.accent;
-    const strength = Math.round(22 + 10 * talk + 40 * Math.max(0, 1 - burstAge));
-    const pixelsPerUnit = MOTION.distance / (MOTION.distance - pose.position[2]) / layout.unitsPerPixel;
-    const centerX = Math.round(width / 2 + pose.position[0] * pixelsPerUnit);
-    const centerY = Math.round(height / 2 - pose.position[1] * pixelsPerUnit);
-    const radius = Math.round(GLOW_REACH * HELMET_HALF_HEIGHT * layout.scale * pixelsPerUnit);
-    const glow = "radial-gradient(circle at " + centerX + "px " + centerY + "px, color-mix(in srgb, " + color + " " + strength + "%, transparent), transparent " + radius + "px)";
-    if (glow === shownGlow) return;
-    shownGlow = glow;
-    helmetCanvas.style.background = glow;
-  }
-
-  function motionStage(seconds) {
+  function motionStage(seconds, pose) {
+    if (pose !== null && pose.closeness > 0.5) return "close";
+    if (isTricking(seconds)) return "trick";
     if (talk > 0.5) return "talk";
     return seconds - dart.start < DART_SETTLED_SECONDS ? "dart" : "hover";
   }
@@ -233,16 +264,16 @@ const DRAGON_SCRIPT = `
     } catch {
       helmet = null;
       helmetCanvas.style.display = "none";
-      return;
+      return null;
     }
-    lightBackdrop(seconds, pose, layout, event);
+    return pose;
   }
 
   function draw(seconds, event) {
     easeTalk(seconds);
     advanceDart(seconds);
-    if (helmet !== null) drawHelmet(seconds, event);
-    stageLabel.textContent = motionStage(seconds);
+    const pose = helmet === null ? null : drawHelmet(seconds, event);
+    stageLabel.textContent = motionStage(seconds, pose);
     clockLabel.textContent = "t+" + (seconds % 1000).toFixed(2).padStart(6, "0");
   }
 
