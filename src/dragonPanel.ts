@@ -87,7 +87,7 @@ const DRAGON_SCRIPT = `
       retreat: { weight: 0.2, seconds: 4 },
     },
     eyeDistance: 0.8, eyeYaw: 0.3, eyePitch: 0.05,
-    loopZoomDistance: 3, flyByReach: 3.2, flyByClosest: 6, retreatDepth: 7,
+    loopZoomDistance: 3, flyByReach: 3.2, flyByClosest: 6, flyByYaw: 0.8, flyByBank: 0.35, retreatDepth: 7,
     talkEaseSeconds: 0.6, errorShake: 0.1,
   };
   const HELMET_HALF_WIDTH = 0.95;
@@ -207,14 +207,14 @@ const DRAGON_SCRIPT = `
       return { strength, ...closeUpPose(layout.scale, eye, [MOTION.eyePitch, -side * MOTION.eyeYaw, 0], MOTION.eyeDistance) };
     }
     if (talkMove.kind === "loopZoom") {
-      return { strength, ...closeUpPose(layout.scale, [0, 0, 0], [MOTION.pitch + side * turn, MOTION.yaw, 0], MOTION.loopZoomDistance) };
+      return { strength, ...closeUpPose(layout.scale, [0, 0, 0], [MOTION.pitch + side * turn, side * MOTION.yaw, 0], MOTION.loopZoomDistance) };
     }
     if (talkMove.kind === "flyBy") {
       const across = side * (1 - 2 * progress) * MOTION.flyByReach;
       return {
         strength,
         position: [across, roaming.position[1], MOTION.flyByClosest],
-        rotation: [MOTION.pitch, MOTION.yaw - side * 0.8, side * 0.35 * Math.sin(Math.PI * progress)],
+        rotation: [MOTION.pitch, -side * MOTION.flyByYaw, side * MOTION.flyByBank * Math.sin(Math.PI * progress)],
       };
     }
     return {
@@ -238,7 +238,7 @@ const DRAGON_SCRIPT = `
   // x and y are shares of the room the view leaves around the helmet; z is model units toward the camera.
   function dartTarget(index) {
     const { side, up, depth } = MOTION.dartReach;
-    return [(seeded(index) * 2 - 1) * side, (seeded(index + 0.37) * 2 - 1) * up, (seeded(index + 0.71) * 2 - 1) * depth];
+    return [(seeded(index) * 2 - 1) * side, (seeded(index + 0.37) * 2 - 1) * up, (seeded(index + 0.71) * 2 - 1) * depth, seeded(index + 0.53) * 2 - 1];
   }
 
   function dartInterval(index) {
@@ -297,9 +297,9 @@ const DRAGON_SCRIPT = `
   function helmetPose(seconds, layout, event) {
     const from = dartTarget(dart.index - 1), to = dartTarget(dart.index);
     const left = dartLeft(seconds - dart.start);
-    const [shareX, shareY, depth] = to.map((value, axis) => value + (from[axis] - value) * left);
+    const [shareX, shareY, depth, facing] = to.map((value, axis) => value + (from[axis] - value) * left);
     const heading = (to[0] - from[0]) * dartSpeed(seconds - dart.start);
-    const yaw = MOTION.yaw + MOTION.yawSway * Math.sin(seconds * MOTION.yawSwaySpeed) + MOTION.facingFollow * heading;
+    const yaw = MOTION.yaw * facing + MOTION.yawSway * Math.sin(seconds * MOTION.yawSwaySpeed) + MOTION.facingFollow * heading;
     const pitch = MOTION.pitch + MOTION.pitchSway * Math.sin(seconds * MOTION.pitchSwaySpeed);
     const trick = trickTurn(seconds);
     const jawFlap = MOTION.jawOpen * Math.max(0, Math.sin(seconds * MOTION.jawSpeed)) * (0.55 + 0.45 * Math.sin(seconds * MOTION.jawBeatSpeed));
