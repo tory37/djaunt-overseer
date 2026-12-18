@@ -14,7 +14,7 @@ import {
   parseDaemonPidFile,
   rolloutDayDirs,
 } from "../../src/codexRollout";
-import { cliRowTitles, withCliRows } from "../../src/cliSessions";
+import { cliRowTitles, sessionRowText, withCliRows } from "../../src/cliSessions";
 import { CodexSessionScanner } from "../../src/codexSessions";
 
 const SESSION_ID = "01a286cb-7454-7061-a506-da49d62d2de1";
@@ -181,7 +181,29 @@ describe("codex rows", () => {
   });
 
   it("titles a codex row with its folder and model", () => {
-    expect(cliRowTitles([{ ...codexSession, cwd: "/home/me/repo" }])).toEqual({ [SESSION_ID]: "Codex · repo · gpt-6-luna" });
+    expect(cliRowTitles([{ ...codexSession, cwd: "/home/me/repo" }])).toEqual({ [SESSION_ID]: "repo · gpt-6-luna" });
+  });
+
+  it("titles a codex row with its AI name when folder and model are unknown", () => {
+    expect(cliRowTitles([{ ...codexSession, cwd: undefined, model: undefined }])).toEqual({ [SESSION_ID]: "GPT" });
+  });
+
+  it("puts the AI before all row details and includes a known model in the hover", () => {
+    expect(sessionRowText(codexSession, ["READY", "watching", "2 copies running", ""])).toEqual({
+      description: "GPT · READY · watching · 2 copies running",
+      aiTooltip: "AI: GPT · gpt-6-luna",
+    });
+    expect(sessionRowText({ ...codexSession, kind: "antigravity", model: undefined }, [])).toEqual({
+      description: "Antigravity",
+      aiTooltip: "AI: Antigravity",
+    });
+  });
+
+  it("names Claude on interactive and suspended rows without a model", () => {
+    const interactive = { ...codexSession, kind: "interactive", model: undefined };
+    for (const session of [interactive, undefined]) {
+      expect(sessionRowText(session, ["", "ABC-123"])).toEqual({ description: "Claude · ABC-123", aiTooltip: "AI: Claude" });
+    }
   });
 });
 

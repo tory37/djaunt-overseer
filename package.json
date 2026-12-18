@@ -60,12 +60,6 @@
         },
         {
           "type": "webview",
-          "id": "overseer.connect",
-          "name": "Connect",
-          "when": "config.overseer.views.connect"
-        },
-        {
-          "type": "webview",
           "id": "overseer.office",
           "name": "Office",
           "when": "config.overseer.views.office"
@@ -86,6 +80,12 @@
           "id": "overseer.repos",
           "name": "Repos",
           "when": "config.overseer.views.repos"
+        },
+        {
+          "type": "webview",
+          "id": "overseer.connect",
+          "name": "Connect",
+          "when": "config.overseer.views.connect"
         },
         {
           "type": "webview",
@@ -1375,7 +1375,7 @@
         "overseer.views.connect": {
           "type": "boolean",
           "default": true,
-          "description": "Show the Connect view below Session: which sessions message each other, their /djt-connect threads, and a live feed. Needs the Connect hook (Overseer: Install Connect Hook)."
+          "description": "Show Connect below Repos in the Overseer sidebar. See which sessions message each other, their /djt-connect threads, and a live feed. Needs the Connect hook (Overseer: Install Connect Hook)."
         },
         "overseer.views.jira": {
           "type": "boolean",

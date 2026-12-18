@@ -1,11 +1,27 @@
 import * as path from "path";
 import { AGY_SESSION_KIND, isAgySession } from "./agyTranscript";
+import { SessionAi, sessionAiName } from "./aiChoice";
 import { CODEX_SESSION_KIND, isCodexSession } from "./codexRollout";
 import { LiveSession } from "./liveParse";
 
-const ROW_TITLE_PREFIXES: Record<string, string> = { [CODEX_SESSION_KIND]: "Codex", [AGY_SESSION_KIND]: "Antigravity" };
 const CONTEXT_VALUE_PREFIXES: Record<string, string> = { [CODEX_SESSION_KIND]: "codexSession", [AGY_SESSION_KIND]: "agySession" };
 const CLAUDE_CONTEXT_VALUE_PREFIX = "session";
+
+// Claude reports process kinds such as "interactive". Suspended and pending rows also belong to Claude.
+export function liveSessionAi(liveSession: LiveSession | undefined): SessionAi {
+  if (isCodexSession(liveSession)) {
+    return CODEX_SESSION_KIND;
+  }
+  return isAgySession(liveSession) ? AGY_SESSION_KIND : "claude";
+}
+
+export function sessionRowText(liveSession: LiveSession | undefined, details: string[]) {
+  const aiName = sessionAiName(liveSessionAi(liveSession));
+  return {
+    description: [aiName, ...details].filter(Boolean).join(" · "),
+    aiTooltip: [`AI: ${aiName}`, liveSession?.model].filter(Boolean).join(" · "),
+  };
+}
 
 // Codex and Antigravity sessions take no slash commands, `claude --resume`, forks, or transcript reads.
 export function isNonClaudeSession(liveSession: LiveSession | undefined): boolean {
@@ -25,7 +41,8 @@ export function cliRowTitles(cliSessions: LiveSession[]): Record<string, string>
 
 function cliRowTitle(cliSession: LiveSession): string {
   const folderName = cliSession.cwd === undefined ? undefined : path.basename(cliSession.cwd);
-  return [ROW_TITLE_PREFIXES[cliSession.kind], folderName, cliSession.model].filter(Boolean).join(" · ");
+  // The row description already leads with the AI name, so the title names it only when nothing else is known.
+  return [folderName, cliSession.model].filter(Boolean).join(" · ") || sessionAiName(liveSessionAi(cliSession));
 }
 
 // Every Claude row menu matches `session.`, so another AI's row takes its own prefix to keep Claude-only actions off it.

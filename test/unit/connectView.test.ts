@@ -111,10 +111,19 @@ describe("connectViewState", () => {
 describe("switchboardNodes", () => {
   it("shows live Codex sessions even without a conversation and defaults other sessions to Claude", () => {
     const codex = liveSession("sid-codex", "codex", { kind: "codex", model: "gpt-6-luna", status: "busy" });
-    expect(switchboardNodes([], [RELEASE, codex]).map((node) => [node.name, node.agentKind, node.model, node.isBusy])).toEqual([
-      ["codex", "codex", "gpt-6-luna", true],
-      ["release", "claude", undefined, false],
+    const claude = { ...RELEASE, model: "sonnet" };
+    expect(switchboardNodes([], [claude, codex]).map((node) => [node.name, node.agentKind, node.aiName, node.model, node.isBusy])).toEqual([
+      ["codex", "codex", "GPT", "gpt-6-luna", true],
+      ["release", "claude", "Claude", "sonnet", false],
     ]);
+  });
+
+  it("gives legacy Gemini peers the Antigravity shape and tag even without a model", () => {
+    const log = parseThreadLog("t1", "# t1 requester=release peer=helper peer_kind=gemini\nrelease -> helper WORKING: brief sent");
+    const { conversations } = commsModel({ threads: [{ ...thread("t1", "WORKING", NOW_MS, []), ...log }] });
+    expect(switchboardNodes(conversations, [])).toContainEqual(
+      expect.objectContaining({ name: "helper", agentKind: "antigravity", aiName: "Antigravity", model: undefined }),
+    );
   });
 
   it("keeps the header model on the offline peer when its reply is the latest message", () => {

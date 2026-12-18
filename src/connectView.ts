@@ -1,6 +1,6 @@
 import { CommsConversation, CommsFeedItem, CommsModel, CommsParticipant, CommsThread, ConversationState, sessionNameSlug } from "./commsModel";
-import { isAgySession } from "./agyTranscript";
-import { isCodexSession } from "./codexRollout";
+import { sessionAiName } from "./aiChoice";
+import { liveSessionAi } from "./cliSessions";
 import { AgentKind } from "./inboxThreads";
 import { relativeAge } from "./jiraTicketsView";
 import { LiveSession } from "./liveParse";
@@ -22,6 +22,7 @@ export interface SwitchboardNode {
   key: string;
   name: string;
   agentKind: AgentKind;
+  aiName: string;
   model?: string;
   isBusy: boolean;
   isLinked: boolean;
@@ -87,7 +88,6 @@ const NO_SESSION_LOOKUPS: SessionLookups = { hasTerminalHere: () => false, overs
 const BACKGROUND_SESSION_KIND = "background";
 // SendMessage to a subagent names it by its agent id, an "a" and 16 hex digits.
 const SUBAGENT_ID_PATTERN = /^a[0-9a-f]{16}$/;
-const AGENT_KIND_LABELS: Record<AgentKind, string> = { claude: "Claude", codex: "GPT", antigravity: "Antigravity" };
 
 export type StopCheck = { canStop: true } | { canStop: false; reason: string };
 
@@ -166,20 +166,19 @@ export function switchboardNodes(
       return;
     }
     const liveSession = participant.sessionId === undefined ? undefined : liveById.get(participant.sessionId);
-    let agentKind = participant.agentKind ?? "claude";
-    if (liveSession !== undefined) {
-      agentKind = liveAgentKind(liveSession);
-    }
+    const agentKind = liveSession === undefined ? participant.agentKind ?? "claude" : liveSessionAi(liveSession);
     const isLinked = linkedKeys.has(participant.key);
     if (!isShownSession(participant, liveSession, agentKind, isLinked, lookups)) {
       return;
     }
     const headerModel = participant.agentKind === agentKind ? participant.model : undefined;
+    const aiName = sessionAiName(agentKind);
     candidates.set(participant.key, {
       key: participant.key,
-      name: nodeLabel(participant, liveSession, agentKind, lookups),
+      name: nodeLabel(participant, liveSession, aiName, lookups),
       agentKind,
-      model: agentKind === "claude" ? undefined : liveSession?.model ?? headerModel,
+      aiName,
+      model: liveSession?.model ?? headerModel,
       isBusy: liveSession !== undefined && isWorking(liveSession),
       isLinked,
     });
@@ -229,12 +228,12 @@ function isShownSession(
 }
 
 // The Sessions tree's title, then the agent's own name, then its AI and a short id.
-function nodeLabel(participant: CommsParticipant, liveSession: LiveSession | undefined, agentKind: AgentKind, lookups: SessionLookups): string {
+function nodeLabel(participant: CommsParticipant, liveSession: LiveSession | undefined, aiName: string, lookups: SessionLookups): string {
   const { sessionId } = participant;
   const overseerTitle = sessionId === undefined ? undefined : lookups.overseerTitle(sessionId);
   const ownNames = [overseerTitle, liveSession?.name, participant.displayName, participant.name];
   const ownName = ownNames.find((name) => name !== undefined && name.trim() !== "" && !isSessionIdText(name, sessionId));
-  return ownName ?? `${AGENT_KIND_LABELS[agentKind]} ${(sessionId ?? participant.name).slice(0, SHORT_SESSION_ID_LENGTH)}`;
+  return ownName ?? `${aiName} ${(sessionId ?? participant.name).slice(0, SHORT_SESSION_ID_LENGTH)}`;
 }
 
 function isSessionIdText(name: string, sessionId: string | undefined): boolean {
@@ -246,13 +245,6 @@ function isSessionIdText(name: string, sessionId: string | undefined): boolean {
 
 function participantKeys(conversation: CommsConversation): string[] {
   return conversation.participants.map((participant) => participant.key);
-}
-
-function liveAgentKind(liveSession: LiveSession): AgentKind {
-  if (isCodexSession(liveSession)) {
-    return "codex";
-  }
-  return isAgySession(liveSession) ? "antigravity" : "claude";
 }
 
 // A session waiting for input with a background shell reads as busy, but it takes typed input.

@@ -5,7 +5,7 @@ import { BackgroundTask } from "./backgroundWork";
 import { backgroundWorkDescription, backgroundWorkTooltipLines, isRunningInBackground } from "./backgroundWorkText";
 import { buildSectionGroups, PinnedSession, pinnedSessionTitle, SessionGroup, SessionSection } from "./grouping";
 import { SessionMeta } from "./indexer";
-import { cliRowTitles, isNonClaudeSession, sessionContextValue, withCliRows } from "./cliSessions";
+import { cliRowTitles, isNonClaudeSession, sessionContextValue, sessionRowText, withCliRows } from "./cliSessions";
 import { LiveSession, turnStatus } from "./liveParse";
 import { LiveSessionMonitor } from "./liveSessions";
 import { groupIconColorId } from "./groupIcons";
@@ -315,18 +315,15 @@ function sessionTreeItem(
   treeItem.resourceUri = sessionStatusUri(pinned.sessionId);
   const nowMs = Date.now();
   const backgroundLines = backgroundWorkTooltipLines(backgroundTasks, hasBackgroundShell, nowMs);
-  treeItem.description = sessionDescription(pinned);
-  treeItem.tooltip = sessionTooltip(pinned, sessionIconSpec(iconState).label, status, backgroundLines);
-  treeItem.iconPath = stateIcon(iconState);
-  treeItem.contextValue = sessionContextValue(state, pinned.isTitleLocked === true, liveSession?.kind);
   const copyCount = liveSession?.processCount ?? 0;
-  if (copyCount > 1) {
-    treeItem.iconPath = stateIcon("duplicate");
-    treeItem.description = [`${copyCount} copies running`, treeItem.description].filter(Boolean).join(" · ");
-  }
+  const copiesText = copyCount > 1 ? `${copyCount} copies running` : "";
   const backgroundText = backgroundWorkDescription(backgroundTasks, hasBackgroundShell, nowMs);
   const readyText = isShownReady ? READY_DESCRIPTION : "";
-  treeItem.description = [readyText, backgroundText, treeItem.description].filter(Boolean).join(" · ");
+  const { description, aiTooltip } = sessionRowText(liveSession, [readyText, backgroundText, copiesText, sessionDescription(pinned)]);
+  treeItem.description = description;
+  treeItem.tooltip = sessionTooltip(pinned, sessionIconSpec(iconState).label, status, backgroundLines, aiTooltip);
+  treeItem.iconPath = stateIcon(copyCount > 1 ? "duplicate" : iconState);
+  treeItem.contextValue = sessionContextValue(state, pinned.isTitleLocked === true, liveSession?.kind);
   treeItem.command = { command: "overseer.clickSession", title: "Open", arguments: [pinned.sessionId] };
   return treeItem;
 }
@@ -373,13 +370,15 @@ function sessionTooltip(
   stateLabel: string,
   status: MarkedStatus | undefined,
   backgroundLines: string[],
+  aiTooltip?: string,
 ): vscode.MarkdownString {
   const statusSuffix = status === undefined ? "" : ` · $(${status.icon}) ${escapeMarkdown(status.name)}`;
+  const aiLine = aiTooltip === undefined ? "" : `\n\n${escapeMarkdown(aiTooltip)}`;
   const place = sessionPlace(pinned);
   const placeLine = place === "" ? "" : `\n\n${escapeMarkdown(place)}`;
   const backgroundText = backgroundLines.map((line) => `\n\n${line}`).join("");
   const tooltip = new vscode.MarkdownString(
-    `**${escapeMarkdown(pinnedSessionTitle(pinned))}** · ${stateLabel}${statusSuffix}${placeLine}${backgroundText}`,
+    `**${escapeMarkdown(pinnedSessionTitle(pinned))}** · ${stateLabel}${statusSuffix}${aiLine}${placeLine}${backgroundText}`,
   );
   tooltip.supportThemeIcons = true;
   return tooltip;

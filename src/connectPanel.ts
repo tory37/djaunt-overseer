@@ -174,8 +174,7 @@ ${CONNECT_SHARED_CSS}
     color: var(--vscode-foreground);
     background: var(--vscode-sideBar-background);
   }
-  .board { position: relative; height: 184px; }
-  .board:has(.node .tag) { margin-bottom: var(--s3); }
+  .board { position: relative; height: 184px; margin-bottom: var(--s3); }
   .board[hidden] { display: none; }
   .board svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .edge { fill: none; stroke-width: 1.5; stroke: var(--c); opacity: .5; animation: breathe 2.4s ease-in-out infinite; }
@@ -184,26 +183,30 @@ ${CONNECT_SHARED_CSS}
   .edge.s-message { stroke-dasharray: 1 3; }
   .packet { fill: var(--c); }
   .trail { stroke: var(--c); stroke-width: 3; stroke-linecap: round; fill: none; opacity: .35; }
-  .node { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 3px; width: 84px; }
-  .jack { width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--muted); background: var(--vscode-sideBar-background); display: grid; place-items: center; }
+  .node { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: var(--s1); width: 84px; }
+  .node.claude { --k: var(--vscode-charts-orange); }
+  .node.codex { --k: var(--vscode-charts-purple); }
+  .node.antigravity { --k: var(--vscode-charts-green); }
+  .jack { width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--k); background: var(--vscode-sideBar-background); display: grid; place-items: center; }
   .jack i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
   .node.codex .jack { border-radius: 3px; }
   .node.codex .jack i { border-radius: 1px; }
+  /* Scale the rotated square and its dot together so the diagonal still spans 14px. */
+  .node.antigravity .jack { border-radius: 0; transform: rotate(45deg) scale(cos(45deg)); }
+  .node.antigravity .jack i { border-radius: 0; }
   .node.busy .jack { border-color: var(--vscode-charts-blue); }
   .node.busy .jack i { background: var(--vscode-charts-blue); }
   .node.linked .jack { box-shadow: 0 0 0 3px color-mix(in srgb, var(--vscode-charts-blue) 22%, transparent); }
   .node .nm { font: 500 10.5px var(--mono); max-width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
   .node.idle .nm { color: var(--muted); }
   .node .tag {
-    --c: var(--muted);
-    position: absolute; top: 100%; margin-top: 2px;
-    height: 14px; box-sizing: border-box; padding: 0 4px; border-radius: 2px;
+    position: absolute; top: 100%; margin-top: var(--s1);
+    height: 14px; box-sizing: border-box; padding: 0 var(--s1); border-radius: 2px;
     font: 9.5px/12px var(--mono); max-width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    color: var(--c);
-    border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
-    background: color-mix(in srgb, var(--c) 14%, transparent);
+    color: var(--vscode-foreground);
+    border: 1px solid color-mix(in srgb, var(--k) 45%, transparent);
+    background: color-mix(in srgb, var(--k) 14%, transparent);
   }
-  .node.codex .tag { --c: var(--vscode-charts-purple); }
   .warn { position: absolute; transform: translate(-50%, -50%); font: 700 10px var(--mono); color: var(--vscode-charts-yellow); background: var(--vscode-sideBar-background); border: 1px solid color-mix(in srgb, var(--vscode-charts-yellow) 45%, transparent); border-radius: 8px; padding: 0 5px; line-height: 14px; }
   .section-header { display: flex; align-items: center; gap: var(--s1); height: 26px; padding: 0 var(--s2) 0 var(--s4); border-top: 1px solid var(--hairline); font: 700 11px var(--vscode-font-family); text-transform: uppercase; letter-spacing: .06em; }
   .section-header .name { flex: 1; }
@@ -226,6 +229,7 @@ ${CONNECT_SHARED_CSS}
   .row.stale { opacity: .55; }
   .chip.stale { border-style: dashed; }
   .empty { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3) var(--s4) var(--s4); border-top: 1px solid var(--hairline); }
+  .empty.no-sessions { color: var(--muted); padding-block: var(--s2); border-top: none; }
   .empty .headline { display: flex; align-items: center; gap: var(--s2); font: 500 12px var(--mono); }
   .empty .headline .codicon { color: var(--muted); }
   .empty p { margin: 0; font-size: 12px; color: var(--muted); }
@@ -288,8 +292,8 @@ ${CONNECT_SHARED_SCRIPT}
     nodeElements = {};
     edgePaths = {};
     const nodes = viewState ? viewState.nodes : [];
-    boardLayoutKey = layoutKeyOf(nodes);
     board.hidden = nodes.length === 0;
+    boardLayoutKey = layoutKeyOf(nodes);
     if (nodes.length === 0) {
       return;
     }
@@ -309,7 +313,7 @@ ${CONNECT_SHARED_SCRIPT}
       nodeElement.style.top = nodePositions[node.key].y + "px";
       const jack = element("span", "jack");
       jack.append(element("i"));
-      nodeElement.append(jack, element("span", "nm"));
+      nodeElement.append(jack, element("span", "nm"), element("span", "tag"));
       board.append(nodeElement);
       nodeElements[node.key] = nodeElement;
       updateNode(node);
@@ -319,18 +323,10 @@ ${CONNECT_SHARED_SCRIPT}
   function updateNode(node) {
     const nodeElement = nodeElements[node.key];
     const status = node.isBusy ? "busy" : "idle";
-    const tagText = node.agentKind === "claude" ? "" : node.model || node.agentKind;
     nodeElement.className = "node " + node.agentKind + " " + status + (node.isLinked ? " linked" : "");
-    nodeElement.title = [node.name, tagText, status].filter(Boolean).join(" · ");
+    nodeElement.title = [node.name, node.aiName, node.model, status].filter(Boolean).join(" · ");
     nodeElement.querySelector(".nm").textContent = node.name;
-    const tag = nodeElement.querySelector(".tag");
-    if (!tagText) {
-      tag?.remove();
-    } else if (tag) {
-      tag.textContent = tagText;
-    } else {
-      nodeElement.append(element("span", "tag", tagText));
-    }
+    nodeElement.querySelector(".tag").textContent = node.aiName;
   }
 
   // New wires go under any packet in flight.
@@ -479,8 +475,14 @@ ${CONNECT_SHARED_SCRIPT}
   function emptyBlock() {
     const block = element("div", "empty");
     const headline = element("div", "headline");
-    headline.append(element("span", "codicon codicon-plug"), element("span", undefined, "No conversations yet"));
-    block.append(headline, element("p", undefined, "Conversations appear here when sessions message each other."));
+    block.append(headline);
+    if (viewState.nodes.length === 0) {
+      block.classList.add("no-sessions");
+      headline.append(element("span", "codicon codicon-circle-slash"), element("span", undefined, "No live sessions"));
+    } else {
+      headline.append(element("span", "codicon codicon-plug"), element("span", undefined, "No conversations yet"));
+      block.append(element("p", undefined, "Conversations appear here when sessions message each other."));
+    }
     if (viewState.showsInstallHook) {
       block.append(actionButton("Install Connect Hook", "link", () => vscode.postMessage({ type: "installHook" })));
     }
@@ -491,8 +493,10 @@ ${CONNECT_SHARED_SCRIPT}
     const sections = document.getElementById("sections");
     sections.replaceChildren();
     syncBoard();
-    if (viewState.isEmpty) {
+    if (viewState.nodes.length === 0 || viewState.isEmpty) {
       sections.append(emptyBlock());
+    }
+    if (viewState.isEmpty) {
       return;
     }
     sections.append(sectionHeader("Threads", viewState.threads.length));
