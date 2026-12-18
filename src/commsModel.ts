@@ -1,5 +1,5 @@
 import { CommsSendEvent } from "./commsEvents";
-import { InboxThread, isOpenThreadState, ThreadState } from "./inboxThreads";
+import { AgentKind, InboxThread, isOpenThreadState, ThreadState } from "./inboxThreads";
 import { LiveSession } from "./liveParse";
 
 export const ACTIVE_WINDOW_MS = 10 * 60_000;
@@ -25,6 +25,8 @@ export interface CommsParticipant {
   key: string;
   sessionId: string | undefined;
   name: string;
+  agentKind?: AgentKind;
+  model?: string;
 }
 
 export interface CommsFeedItem {
@@ -105,6 +107,7 @@ export const EMPTY_COMMS_MODEL: CommsModel = {
 export function buildCommsModel(input: CommsModelInput): CommsModel {
   const resolver = new ParticipantResolver(input.liveSessions, input.rememberedSessionNames ?? new Map());
   const threads = visibleThreads(input.threads, input.nowMs, resolver);
+  resolver.addThreadPeers(threads);
   const sendEntries = input.sends
     .filter((send) => input.nowMs - send.atMs <= SEND_RETENTION_MS)
     .map((send) => ({ send, from: resolver.forSession(send.fromSessionId), to: resolver.forName(send.to) }));
@@ -137,6 +140,7 @@ class ParticipantResolver {
   private readonly byId = new Map<string, NamedSession>();
   private readonly byExactName = new Map<string, NamedSession>();
   private readonly bySlug = new Map<string, NamedSession>();
+  private readonly peersByKey = new Map<string, Pick<CommsParticipant, "agentKind" | "model">>();
 
   constructor(liveSessions: Iterable<LiveSession>, rememberedSessionNames: ReadonlyMap<string, string>) {
     for (const [sessionId, name] of rememberedSessionNames) {
@@ -155,18 +159,33 @@ class ParticipantResolver {
     }
   }
 
+  addThreadPeers(threads: CommsThread[]): void {
+    for (const thread of threads) {
+      const peerName = thread.peerName ?? thread.messages[0]?.to;
+      if (peerName === undefined || thread.peerKind === undefined) {
+        continue;
+      }
+      const { key } = this.forName(peerName);
+      if (!this.peersByKey.has(key)) {
+        this.peersByKey.set(key, { agentKind: thread.peerKind, model: thread.peerModel });
+      }
+    }
+  }
+
   forSession(sessionId: string): CommsParticipant {
-    const knownName = this.byId.get(sessionId)?.name;
-    return { key: sessionId, sessionId, name: knownName || sessionId.slice(0, SHORT_SESSION_ID_LENGTH) };
+    const name = this.byId.get(sessionId)?.name || sessionId.slice(0, SHORT_SESSION_ID_LENGTH);
+    return { key: sessionId, sessionId, name, ...this.peersByKey.get(sessionId) };
   }
 
   forName(name: string): CommsParticipant {
     const knownSession = this.byId.get(name) ?? this.byExactName.get(name) ?? this.bySlug.get(sessionNameSlug(name));
     if (knownSession !== undefined) {
-      return { key: knownSession.sessionId, sessionId: knownSession.sessionId, name: knownSession.name || name };
+      const { sessionId } = knownSession;
+      return { key: sessionId, sessionId, name: knownSession.name || name, ...this.peersByKey.get(sessionId) };
     }
     const nameSlug = sessionNameSlug(name);
-    return { key: `${UNRESOLVED_NAME_KEY_PREFIX}${nameSlug === "" ? name : nameSlug}`, sessionId: undefined, name };
+    const key = `${UNRESOLVED_NAME_KEY_PREFIX}${nameSlug === "" ? name : nameSlug}`;
+    return { key, sessionId: undefined, name, ...this.peersByKey.get(key) };
   }
 }
 

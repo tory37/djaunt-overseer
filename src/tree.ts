@@ -5,6 +5,7 @@ import { BackgroundTask } from "./backgroundWork";
 import { backgroundWorkDescription, backgroundWorkTooltipLines, isRunningInBackground } from "./backgroundWorkText";
 import { buildSectionGroups, PinnedSession, pinnedSessionTitle, SessionGroup, SessionSection } from "./grouping";
 import { SessionMeta } from "./indexer";
+import { codexRowTitles, isCodexSession, sessionContextValue, withCodexRows } from "./codexRollout";
 import { LiveSession, turnStatus } from "./liveParse";
 import { LiveSessionMonitor } from "./liveSessions";
 import { groupIconColorId } from "./groupIcons";
@@ -215,14 +216,15 @@ export class SessionTreeProvider
     const sessionsById = new Map<string, SessionMeta>(
       this.sessionIndex.currentSessions.map((meta) => [meta.sessionId, meta]),
     );
-    const pinnedSessionIds = this.registry.pinnedSessionIdsInActiveWorkspace();
+    const codexSessions = this.liveMonitor.all().filter(isCodexSession);
+    const pinnedSessionIds = withCodexRows(this.registry.pinnedSessionIdsInActiveWorkspace(), codexSessions);
     return buildSectionGroups(
       {
         pinnedSessionIds,
         sessionsById,
         userGroups: this.registry.userGroupsInActiveWorkspace(),
         assignments: this.registry.assignments(),
-        labels: this.registry.labels(),
+        labels: { ...codexRowTitles(codexSessions), ...this.registry.labels() },
         analyzerTitles: this.analyzerTitles(),
         titleLocks: this.registry.titleLocks(),
         pendingSessions: this.registry.pendingSessions(),
@@ -316,7 +318,7 @@ function sessionTreeItem(
   treeItem.description = sessionDescription(pinned);
   treeItem.tooltip = sessionTooltip(pinned, sessionIconSpec(iconState).label, status, backgroundLines);
   treeItem.iconPath = stateIcon(iconState);
-  treeItem.contextValue = pinned.isTitleLocked === true ? `session.${state}.titleLocked` : `session.${state}`;
+  treeItem.contextValue = sessionContextValue(state, pinned.isTitleLocked === true, isCodexSession(liveSession));
   const copyCount = liveSession?.processCount ?? 0;
   if (copyCount > 1) {
     treeItem.iconPath = stateIcon("duplicate");

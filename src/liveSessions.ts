@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { LiveSession, LiveStatus, parseAgentsJson, sessionFileShowsBackgroundShell, turnStatus } from "./liveParse";
+import { CodexSessionScanner, codexSessionsDir } from "./codexSessions";
 import { executableNames, loginShellLookupCommand, resolveLoginShell } from "./loginShell";
 
 const POLL_INTERVAL_MS = 15_000;
@@ -12,21 +13,40 @@ const COMMAND_TIMEOUT_MS = 10_000;
 export class LiveSessionMonitor implements vscode.Disposable {
   private liveSessions = new Map<string, LiveSession>();
   private claudeBinary: string | undefined;
+  private claudeSessions = new Map<string, LiveSession>();
+  private codexSessions: LiveSession[] = [];
   private refreshInFlight: Promise<Map<string, LiveSession>> | undefined;
-  private sessionsDirWatcher: fs.FSWatcher | undefined;
+  private codexScanInFlight: Promise<LiveSession[]> | undefined;
+  private isCodexRescanNeeded = false;
+  private hasCompletedCodexScan = false;
+  private readonly sessionsDirWatcher: fs.FSWatcher | undefined;
+  private codexSessionsDirWatcher: fs.FSWatcher | undefined;
+  private hasLoggedCodexWatchFailure = false;
+  private isDisposed = false;
   private watchDebounceTimer: NodeJS.Timeout | undefined;
+  private codexWatchDebounceTimer: NodeJS.Timeout | undefined;
   private readonly pollTimer: NodeJS.Timeout;
   private readonly sessionsDir: string;
+  private readonly codexSessionsDir: string;
+  private readonly codexScanner: CodexSessionScanner;
+  private readonly runClaudeAgents: () => Promise<string>;
   private readonly changeEmitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changeEmitter.event;
 
   constructor(
     claudeHome: string,
+    codexHome: string,
     private readonly log: vscode.OutputChannel,
+    runClaudeAgents?: () => Promise<string>,
+    codexScanner: CodexSessionScanner = new CodexSessionScanner(codexHome),
   ) {
+    this.runClaudeAgents = runClaudeAgents ?? (() => this.runClaude(["agents", "--json"]));
     this.sessionsDir = path.join(claudeHome, "sessions");
+    this.codexSessionsDir = codexSessionsDir(codexHome);
+    this.codexScanner = codexScanner;
     this.pollTimer = setInterval(() => void this.refresh(), POLL_INTERVAL_MS);
-    this.watchSessionsDir(this.sessionsDir);
+    this.sessionsDirWatcher = this.watchSessionsDir();
+    this.watchCodexSessionsDir();
   }
 
   get(sessionId: string): LiveSession | undefined {
@@ -52,19 +72,78 @@ export class LiveSessionMonitor implements vscode.Disposable {
     return this.refreshInFlight;
   }
 
+  // A Codex rollout change says nothing about Claude, so it rescans Codex only and keeps the last Claude sessions.
+  async refreshCodex(): Promise<Map<string, LiveSession>> {
+    await this.updateCodexSessions();
+    return this.publish();
+  }
+
+  hasScannedCodex(): boolean {
+    return this.hasCompletedCodexScan;
+  }
+
+  // A missing or failing claude CLI keeps the last Claude sessions, so Codex rows still update.
   private async runRefresh(): Promise<Map<string, LiveSession>> {
-    try {
-      const agentsJson = await this.runClaude(["agents", "--json"]);
-      const refreshedSessions = parseAgentsJson(agentsJson);
-      await this.markBackgroundShells(refreshedSessions);
-      if (!sameLiveSessions(this.liveSessions, refreshedSessions)) {
-        this.liveSessions = refreshedSessions;
-        this.changeEmitter.fire();
-      }
-    } catch (error) {
-      this.log.appendLine(`Live session refresh failed: ${String(error)}`);
+    if (this.codexSessionsDirWatcher === undefined && !this.isDisposed) {
+      this.watchCodexSessionsDir();
+    }
+    const [claudeResult] = await Promise.allSettled([this.readClaudeSessions(), this.updateCodexSessions()]);
+    if (claudeResult.status === "fulfilled") {
+      this.claudeSessions = claudeResult.value;
+    } else {
+      this.log.appendLine(`Live session refresh failed: ${String(claudeResult.reason)}`);
+    }
+    return this.publish();
+  }
+
+  // Scans finish in the order they start, so storing each result as it lands never puts an older list over a newer one.
+  private async updateCodexSessions(): Promise<void> {
+    this.codexSessions = await this.scanCodexSessions();
+  }
+
+  private async readClaudeSessions(): Promise<Map<string, LiveSession>> {
+    const claudeSessions = parseAgentsJson(await this.runClaudeAgents());
+    await this.markBackgroundShells(claudeSessions);
+    return claudeSessions;
+  }
+
+  // A rollout grows on every Codex event, so fresh activity times are kept without firing a change for each one.
+  private publish(): Map<string, LiveSession> {
+    const refreshedSessions = new Map(this.claudeSessions);
+    for (const codexSession of this.codexSessions) {
+      refreshedSessions.set(codexSession.sessionId, codexSession);
+    }
+    const hasChanged = !sameLiveSessions(this.liveSessions, refreshedSessions);
+    this.liveSessions = refreshedSessions;
+    if (hasChanged) {
+      this.changeEmitter.fire();
     }
     return this.liveSessions;
+  }
+
+  // A scan already running may have read the rollouts before the write that asked for this one, so it runs once more after.
+  // A failed scan keeps the last Codex sessions, so one bad read doesn't drop every Codex row.
+  private scanCodexSessions(): Promise<LiveSession[]> {
+    if (this.codexScanInFlight !== undefined) {
+      this.isCodexRescanNeeded = true;
+      return this.codexScanInFlight;
+    }
+    this.codexScanInFlight = (async () => {
+      let codexSessions = this.codexSessions;
+      do {
+        this.isCodexRescanNeeded = false;
+        try {
+          codexSessions = await this.codexScanner.scan();
+          this.hasCompletedCodexScan = true;
+        } catch (error) {
+          this.log.appendLine(`Codex session scan failed: ${String(error)}`);
+        }
+      } while (this.isCodexRescanNeeded && !this.isDisposed);
+      return codexSessions;
+    })().finally(() => {
+      this.codexScanInFlight = undefined;
+    });
+    return this.codexScanInFlight;
   }
 
   // An idle session can hold a background shell too, so every session's file is read; only a busy one counts as waiting.
@@ -82,14 +161,40 @@ export class LiveSessionMonitor implements vscode.Disposable {
   }
 
   // Claude rewrites sessions/<pid>.json on every busy/idle flip, so the directory is a cheap change signal.
-  private watchSessionsDir(sessionsDir: string): void {
+  private watchSessionsDir(): fs.FSWatcher | undefined {
     try {
-      this.sessionsDirWatcher = fs.watch(sessionsDir, () => {
+      return fs.watch(this.sessionsDir, { recursive: false }, () => {
         clearTimeout(this.watchDebounceTimer);
         this.watchDebounceTimer = setTimeout(() => void this.refresh(), WATCH_DEBOUNCE_MS);
       });
     } catch (error) {
-      this.log.appendLine(`Can't watch ${sessionsDir}, polling only: ${String(error)}`);
+      this.log.appendLine(`Can't watch ${this.sessionsDir}, polling only: ${String(error)}`);
+      return undefined;
+    }
+  }
+
+  // Codex appends to rollouts in dated subfolders as it works, so the whole tree is the change signal.
+  // The folder may not exist until Codex first runs, so each poll tries again while there is no watcher.
+  private watchCodexSessionsDir(): void {
+    try {
+      const watcher = fs.watch(this.codexSessionsDir, { recursive: true }, () => {
+        clearTimeout(this.codexWatchDebounceTimer);
+        this.codexWatchDebounceTimer = setTimeout(() => void this.refreshCodex(), WATCH_DEBOUNCE_MS);
+      });
+      watcher.on("error", (error) => {
+        this.log.appendLine(`Watch on ${this.codexSessionsDir} failed, polling until it can watch again: ${String(error)}`);
+        watcher.close();
+        if (this.codexSessionsDirWatcher === watcher) {
+          this.codexSessionsDirWatcher = undefined;
+        }
+      });
+      this.codexSessionsDirWatcher = watcher;
+      this.hasLoggedCodexWatchFailure = false;
+    } catch (error) {
+      if (!this.hasLoggedCodexWatchFailure) {
+        this.log.appendLine(`Can't watch ${this.codexSessionsDir} yet, polling only: ${String(error)}`);
+        this.hasLoggedCodexWatchFailure = true;
+      }
     }
   }
 
@@ -101,7 +206,10 @@ export class LiveSessionMonitor implements vscode.Disposable {
   dispose(): void {
     clearInterval(this.pollTimer);
     clearTimeout(this.watchDebounceTimer);
+    clearTimeout(this.codexWatchDebounceTimer);
+    this.isDisposed = true;
     this.sessionsDirWatcher?.close();
+    this.codexSessionsDirWatcher?.close();
     this.changeEmitter.dispose();
   }
 }
@@ -171,6 +279,7 @@ function sameLiveSessions(left: Map<string, LiveSession>, right: Map<string, Liv
       rightSession.isWaitingWithBackgroundShell !== leftSession.isWaitingWithBackgroundShell ||
       rightSession.hasBackgroundShell !== leftSession.hasBackgroundShell ||
       rightSession.pid !== leftSession.pid ||
+      rightSession.model !== leftSession.model ||
       rightSession.processCount !== leftSession.processCount) {
       return false;
     }

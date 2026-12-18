@@ -14,6 +14,7 @@ import { LiveSessionMonitor } from "./liveSessions";
 import { liveTransitions } from "./liveTransitions";
 import { nextReadyIds, readyIdsAfterFocus } from "./readyState";
 import { defaultClaudeHome } from "./paths";
+import { defaultCodexHome } from "./codexSessions";
 import { isProcessAlive } from "./processTable";
 import { Registry } from "./registry";
 import { withUnorderedIdsFirst } from "./reorder";
@@ -29,7 +30,15 @@ import { registerSettingsCommands } from "./settingsCommands";
 import { SettingsPanel } from "./settingsPanel";
 import { jiraProjectRefresher, registerStatusCommands } from "./statusCommands";
 import { StatusConfig } from "./statusConfig";
-import { matchTerminalsToSessions, sessionIdOfTerminal } from "./terminals";
+import {
+  AdoptedCodexLaunch,
+  adoptCodexTerminals,
+  findSessionTerminal,
+  matchTerminalsToSessions,
+  sessionIdOfTerminal,
+  useCodexAdoptionStore,
+} from "./terminals";
+import { isCodexSession } from "./codexRollout";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
 import { RepoService } from "./repoService";
@@ -62,7 +71,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const configuredClaudeHome = vscode.workspace.getConfiguration("overseer").get<string>("claudeHome");
   const claudeHome = configuredClaudeHome || defaultClaudeHome();
   const sessionIndex = new SessionIndex(claudeHome, context.globalStorageUri.fsPath, log);
-  const liveMonitor = new LiveSessionMonitor(claudeHome, log);
+  useCodexAdoptionStore(context.workspaceState);
+  const liveMonitor = new LiveSessionMonitor(claudeHome, defaultCodexHome(), log);
   const registry = new Registry(context.globalState);
   const findIndexedSession = (sessionId: string) =>
     sessionIndex.currentSessions.find((session) => session.sessionId === sessionId);
@@ -171,11 +181,40 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   // Unsaved sessions sort by recency, so each one gets a saved place once; otherwise a finished turn moves it to the top.
   const saveUnorderedSessions = async (): Promise<void> => {
-    const shownSessionIds = pinnedSessions().map((pinned) => pinned.sessionId);
+    // Codex rows come and go with their rollouts, so they never take a saved place.
+    const shownSessionIds = pinnedSessions()
+      .filter((pinned) => !isCodexSession(liveMonitor.get(pinned.sessionId)))
+      .map((pinned) => pinned.sessionId);
     const savedOrder = registry.sessionOrder();
     const completedOrder = withUnorderedIdsFirst(savedOrder, shownSessionIds);
     if (completedOrder !== savedOrder) {
       await registry.setSessionOrder(completedOrder);
+    }
+  };
+  // Codex picks its own session id, so the group and name chosen at launch are applied once the session is adopted.
+  const recordAdoptedCodexSessions = async (adoptedLaunches: AdoptedCodexLaunch[]): Promise<void> => {
+    for (const { sessionId, groupRef, sessionName } of adoptedLaunches) {
+      if (groupRef !== undefined) {
+        await registry.assign([sessionId], groupRef);
+      }
+      if (sessionName !== undefined) {
+        await registry.setLabel(sessionId, sessionName);
+        await registry.setTitleLocked(sessionId, true);
+      }
+    }
+    if (adoptedLaunches.length > 0) {
+      refreshTree();
+    }
+  };
+  // Before the first Codex scan no Codex session looks live, so pruning then would drop every Codex group place.
+  const pruneGoneCodexAssignments = async (): Promise<void> => {
+    if (!liveMonitor.hasScannedCodex()) {
+      return;
+    }
+    const liveCodexIds = liveMonitor.all().filter(isCodexSession).map((codexSession) => codexSession.sessionId);
+    const isShownByTerminal = (sessionId: string): boolean => findSessionTerminal(sessionId) !== undefined;
+    if (await registry.pruneCodexAssignments(liveCodexIds, isShownByTerminal)) {
+      refreshTree();
     }
   };
   const refreshTree = (): void => {
@@ -409,6 +448,7 @@ export function activate(context: vscode.ExtensionContext): void {
     new ConversationPanels(context.extensionUri, commsMonitor, liveMonitor),
     ...registerConnectNotifications(commsMonitor, liveMonitor),
     liveMonitor.onDidChange(() => {
+      void recordAdoptedCodexSessions(adoptCodexTerminals(liveMonitor.all())).then(pruneGoneCodexAssignments);
       updateReadySessions();
       refreshTree();
       void adoptRevivedTerminals();

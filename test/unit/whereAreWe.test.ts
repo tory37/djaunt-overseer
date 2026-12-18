@@ -6,6 +6,7 @@ import {
   REPLY_END_SENTINEL,
   DEFAULT_TIMEOUT_MINUTES,
   SKIP_REASON_BACKGROUND,
+  SKIP_REASON_CODEX,
   SKIP_REASON_NOT_LIVE,
   SKIP_REASON_TERMINAL_CLOSED,
   buildBrief,
@@ -309,6 +310,16 @@ describe("checkTarget", () => {
     expect(checkTarget(undefined, true)).toEqual({ action: "skip", reason: SKIP_REASON_NOT_LIVE });
     expect(checkTarget(liveSession("sid-1", "background"), true)).toEqual({ action: "skip", reason: SKIP_REASON_BACKGROUND });
     expect(checkTarget(liveSession("sid-1", "idle"), false)).toEqual({ action: "skip", reason: SKIP_REASON_TERMINAL_CLOSED });
+  });
+
+  it("never types a Claude prompt into a Codex session", () => {
+    const codexSession: LiveSession = { ...liveSession("codex-1", "idle"), kind: "codex" };
+    expect(checkTarget(codexSession, true)).toEqual({ action: "skip", reason: SKIP_REASON_CODEX });
+    expect(pickTargets([codexSession], () => true)).toEqual({
+      sendNow: [],
+      sendWhenIdle: [],
+      skipped: [{ sessionId: "codex-1", reason: SKIP_REASON_CODEX }],
+    });
   });
 });
 

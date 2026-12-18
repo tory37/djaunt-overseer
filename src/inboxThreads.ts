@@ -3,6 +3,7 @@ import * as path from "path";
 
 export const THREAD_STATES = ["WORKING", "INPUT_REQUIRED", "DONE", "BLOCKED", "DECLINED", "STOPPED"] as const;
 export type ThreadState = (typeof THREAD_STATES)[number];
+export type AgentKind = "claude" | "codex" | "gemini";
 const CLOSED_THREAD_STATES: ReadonlySet<ThreadState> = new Set(["DONE", "DECLINED", "STOPPED"]);
 // /djt-connect writes "stop" to the state file when the user stops a thread.
 const STATE_ALIASES: Record<string, ThreadState> = { STOP: "STOPPED" };
@@ -21,6 +22,9 @@ const LINE_TIME_PATTERN = /^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s+|$)/;
 const LEADING_NUMBER_PATTERN = /^(\d+)\s+/;
 const MESSAGE_NUMBER_PATTERN = /(?:^|\s)msg=(\d+)(?=\s|$)/;
 const REQUESTER_PATTERN = /(?:^|\s)requester=(.+?)(?=\s+\w+=|$)/;
+const PEER_PATTERN = /(?:^|\s)peer=(.+?)(?=\s+\w+=|$)/;
+const PEER_KIND_PATTERN = /(?:^|\s)peer_kind=(\S+)/;
+const PEER_MODEL_PATTERN = /(?:^|\s)peer_model=(\S+)/;
 const SUMMARY_LINE_PATTERN = /^Summary:\s*(.*)$/;
 const UNKNOWN_PARTICIPANT = "unknown";
 const THREAD_DATE_PATTERN = /^(\d{4})(\d{2})(\d{2})/;
@@ -35,12 +39,18 @@ export interface ThreadMessage {
   progress: string;
 }
 
-export interface InboxThread {
+interface ThreadLog {
+  messages: ThreadMessage[];
+  summary?: string;
+  peerName?: string;
+  peerKind?: AgentKind;
+  peerModel?: string;
+}
+
+export interface InboxThread extends ThreadLog {
   id: string;
   dir: string;
   state: ThreadState;
-  messages: ThreadMessage[];
-  summary?: string;
   lastActivityMs: number;
 }
 
@@ -72,11 +82,15 @@ export function parseThreadState(stateText: string): ThreadState | undefined {
 // Agents drift from the /djt-connect format, so a line counts when it has an arrow and a state word after it.
 // Time, a leading number or msg=<n>, and the sender are optional; a missing sender is the thread's requester.
 // "A ← B" and "← B" are B's replies.
-export function parseThreadLog(threadId: string, logText: string): { messages: ThreadMessage[]; summary: string | undefined } {
+export function parseThreadLog(threadId: string, logText: string): ThreadLog {
   const loggedMessages: LoggedMessage[] = [];
+  const lines = logText.split("\n");
+  const firstLine = lines.find((line) => line.trim() !== "")?.trim() ?? "";
+  const header = firstLine.startsWith("# ") ? firstLine : "";
+  const peerKind = PEER_KIND_PATTERN.exec(header)?.[1]?.toLowerCase();
   let headerRequester: string | undefined;
   let firstSender: string | undefined;
-  for (const rawLine of logText.split("\n")) {
+  for (const rawLine of lines) {
     const line = rawLine.trim().replace(LIST_MARKER_PATTERN, "");
     headerRequester ??= REQUESTER_PATTERN.exec(line)?.[1]?.trim();
     firstSender ??= firstArrowLineSender(line);
@@ -86,7 +100,13 @@ export function parseThreadLog(threadId: string, logText: string): { messages: T
     }
   }
   const requester = headerRequester ?? firstSender ?? UNKNOWN_PARTICIPANT;
-  return { messages: timedMessages(threadId, loggedMessages, requester), summary: summarySection(logText) };
+  return {
+    messages: timedMessages(threadId, loggedMessages, requester),
+    summary: summarySection(logText),
+    peerName: PEER_PATTERN.exec(header)?.[1],
+    peerKind: peerKind === "claude" || peerKind === "codex" || peerKind === "gemini" ? peerKind : undefined,
+    peerModel: PEER_MODEL_PATTERN.exec(header)?.[1],
+  };
 }
 
 function parseMessageLine(line: string): LoggedMessage | undefined {
@@ -208,9 +228,9 @@ function readInboxThread(threadDir: string): InboxThread | undefined {
   } catch {
     fileState = undefined;
   }
-  const { messages, summary } = parseThreadLog(threadId, logText);
-  const state = fileState ?? messages.at(-1)?.state ?? "WORKING";
-  return { id: threadId, dir: threadDir, state, messages, summary, lastActivityMs };
+  const log = parseThreadLog(threadId, logText);
+  const state = fileState ?? log.messages.at(-1)?.state ?? "WORKING";
+  return { id: threadId, dir: threadDir, state, ...log, lastActivityMs };
 }
 
 function threadDayStart(threadId: string): number | undefined {

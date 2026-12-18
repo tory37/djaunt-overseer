@@ -1,6 +1,10 @@
 import * as fs from "fs";
 import * as vscode from "vscode";
 import { launchShellCommand, newSessionCommand } from "./claudeLaunch";
+import { randomUUID } from "crypto";
+import { CodexLaunch, newCodexSessionCommand, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
+import { GroupRef } from "./registry";
+import { isCodexSession } from "./codexRollout";
 import { displayTitle, SessionMeta } from "./indexer";
 import { LiveSession } from "./liveParse";
 import { GIT_BASH_MISSING_MESSAGE, resolveLoginShell } from "./loginShell";
@@ -33,7 +37,115 @@ export function activeEditorColumn(): vscode.ViewColumn {
 }
 
 export function sessionIdOfTerminal(terminal: vscode.Terminal): string | undefined {
-  return terminalTrackings.get(terminal)?.adoptedSessionId ?? envSessionIdOf(terminal);
+  const envSessionId = envSessionIdOf(terminal);
+  return (
+    adoptedCodexSessionIds.get(terminal) ??
+    terminalTrackings.get(terminal)?.adoptedSessionId ??
+    persistedCodexAdoptionOf(envSessionId) ??
+    envSessionId
+  );
+}
+
+const CODEX_LAUNCH_ID_PREFIX = "codex-launch-";
+const CLI_ENV_VAR = "OVERSEER_CLI";
+const CODEX_CLI_NAME = "codex";
+const CODEX_ADOPTIONS_KEY = "overseer.codexLaunchAdoptions";
+
+interface PendingCodexLaunch extends CodexLaunch {
+  groupRef: GroupRef | undefined;
+  sessionName: string | undefined;
+}
+
+export interface AdoptedCodexLaunch {
+  sessionId: string;
+  groupRef: GroupRef | undefined;
+  sessionName: string | undefined;
+}
+
+const pendingCodexLaunches = new Map<vscode.Terminal, PendingCodexLaunch>();
+const adoptedCodexSessionIds = new WeakMap<vscode.Terminal, string>();
+let codexAdoptionStore: vscode.Memento | undefined;
+
+// A window reload drops in-memory adoptions, so each one is saved by the launch id in its terminal's env.
+export function useCodexAdoptionStore(workspaceState: vscode.Memento): void {
+  codexAdoptionStore = workspaceState;
+}
+
+function persistedCodexAdoptionOf(envSessionId: string | undefined): string | undefined {
+  if (envSessionId === undefined || !envSessionId.startsWith(CODEX_LAUNCH_ID_PREFIX)) {
+    return undefined;
+  }
+  return codexAdoptionStore?.get<Record<string, string>>(CODEX_ADOPTIONS_KEY, {})[envSessionId];
+}
+
+async function persistCodexAdoptions(adoptedSessionIdsByLaunchId: Record<string, string>): Promise<void> {
+  if (codexAdoptionStore === undefined) {
+    return;
+  }
+  const openLaunchIds = new Set(vscode.window.terminals.map(envSessionIdOf));
+  const savedAdoptions = codexAdoptionStore.get<Record<string, string>>(CODEX_ADOPTIONS_KEY, {});
+  const openAdoptions = Object.entries({ ...savedAdoptions, ...adoptedSessionIdsByLaunchId }).filter(([launchId]) =>
+    openLaunchIds.has(launchId),
+  );
+  await codexAdoptionStore.update(CODEX_ADOPTIONS_KEY, Object.fromEntries(openAdoptions));
+}
+
+// The Claude-only guards check the terminal too, since a Codex terminal can be unknown to the live monitor.
+export function isCodexTerminal(terminal: vscode.Terminal): boolean {
+  const creationOptions = terminal.creationOptions as vscode.TerminalOptions;
+  return creationOptions.env?.[CLI_ENV_VAR] === CODEX_CLI_NAME;
+}
+
+export function isCodexRow(sessionId: string, liveSession: LiveSession | undefined): boolean {
+  const terminal = findSessionTerminal(sessionId);
+  return isCodexSession(liveSession) || (terminal !== undefined && isCodexTerminal(terminal));
+}
+
+export function startNewCodexSession(
+  model: string,
+  cwd: string,
+  groupRef: GroupRef | undefined,
+  sessionName: string | undefined,
+  log: vscode.OutputChannel,
+): vscode.Terminal | undefined {
+  const codexCommand = newCodexSessionCommand(model);
+  if (codexCommand === undefined) {
+    void vscode.window.showErrorMessage(`Overseer: "${model}" is not a model name Codex accepts.`);
+    return undefined;
+  }
+  log.appendLine(`Starting new Codex session with ${model} in ${cwd}`);
+  const terminalName = sessionName ?? `Codex · ${model}`;
+  const terminal = launchCliTerminal(terminalName, cwd, `${CODEX_LAUNCH_ID_PREFIX}${randomUUID()}`, codexCommand, {
+    [CLI_ENV_VAR]: CODEX_CLI_NAME,
+  });
+  pendingCodexLaunches.set(terminal, { cwd, model, launchedAtMs: Date.now(), groupRef, sessionName });
+  return terminal;
+}
+
+export function adoptCodexTerminals(liveSessions: LiveSession[]): AdoptedCodexLaunch[] {
+  const openTerminals = new Set(vscode.window.terminals);
+  for (const launchedTerminal of [...pendingCodexLaunches.keys()].filter((terminal) => !openTerminals.has(terminal))) {
+    pendingCodexLaunches.delete(launchedTerminal);
+  }
+  const unclaimedCodexSessions = liveSessions.filter(
+    (liveSession) => isCodexSession(liveSession) && findSessionTerminal(liveSession.sessionId) === undefined,
+  );
+  const launches = [...pendingCodexLaunches].map(([terminal, launch]) => ({ ...launch, terminal }));
+  const adoptedSessionIdsByLaunchId: Record<string, string> = {};
+  const adoptedLaunches: AdoptedCodexLaunch[] = [];
+  for (const { launch, codexSession } of pairCodexLaunches(launches, unclaimedCodexSessions)) {
+    adoptedCodexSessionIds.set(launch.terminal, codexSession.sessionId);
+    pendingCodexLaunches.delete(launch.terminal);
+    const launchId = envSessionIdOf(launch.terminal);
+    if (launchId !== undefined) {
+      adoptedSessionIdsByLaunchId[launchId] = codexSession.sessionId;
+    }
+    adoptedLaunches.push({ sessionId: codexSession.sessionId, groupRef: launch.groupRef, sessionName: launch.sessionName });
+  }
+  if (adoptedLaunches.length > 0) {
+    void persistCodexAdoptions(adoptedSessionIdsByLaunchId);
+  }
+  return adoptedLaunches;
 }
 
 export function findSessionTerminal(sessionId: string): vscode.Terminal | undefined {
@@ -109,7 +221,7 @@ export function resumeSession(
 
   if (forkSessionId !== undefined) {
     log.appendLine(`Forking ${meta.sessionId} as ${forkSessionId} in ${meta.resumeCwd}`);
-    return launchClaudeTerminal(
+    return launchCliTerminal(
       `${displayTitle(meta)} (fork)`,
       meta.resumeCwd,
       forkSessionId,
@@ -124,7 +236,26 @@ export function resumeSession(
   }
 
   log.appendLine(`Resuming ${meta.sessionId} in ${meta.resumeCwd}`);
-  return launchClaudeTerminal(displayTitle(meta), meta.resumeCwd, meta.sessionId, `claude --resume ${meta.sessionId}`);
+  return launchCliTerminal(displayTitle(meta), meta.resumeCwd, meta.sessionId, `claude --resume ${meta.sessionId}`);
+}
+
+export function resumeCodexSession(codexSession: LiveSession, title: string, log: vscode.OutputChannel): vscode.Terminal | undefined {
+  const openTerminal = findSessionTerminal(codexSession.sessionId);
+  if (openTerminal) {
+    openTerminal.show();
+    return openTerminal;
+  }
+  const resumeCommand = resumeCodexCommand(codexSession.sessionId);
+  if (resumeCommand === undefined) {
+    void vscode.window.showErrorMessage(`Overseer: "${codexSession.sessionId}" is not a session ID Codex can resume.`);
+    return undefined;
+  }
+  if (codexSession.cwd === undefined || !fs.existsSync(codexSession.cwd)) {
+    void vscode.window.showErrorMessage(`Overseer: can't find the folder Codex session ${codexSession.sessionId} ran in.`);
+    return undefined;
+  }
+  log.appendLine(`Resuming Codex session ${codexSession.sessionId} in ${codexSession.cwd}`);
+  return launchCliTerminal(title, codexSession.cwd, codexSession.sessionId, resumeCommand, { [CLI_ENV_VAR]: CODEX_CLI_NAME });
 }
 
 export function startNewSession(
@@ -137,7 +268,7 @@ export function startNewSession(
 ): vscode.Terminal {
   log.appendLine(`Starting new session ${sessionId} in ${cwd}`);
   const claudeCommand = newSessionCommand(sessionId, sessionName, initialPrompt, appendedSystemPrompt);
-  return launchClaudeTerminal(sessionName ?? "New session", cwd, sessionId, claudeCommand);
+  return launchCliTerminal(sessionName ?? "New session", cwd, sessionId, claudeCommand);
 }
 
 // Uses the user's default terminal profile, so it is the same shell as any other VS Code terminal.
@@ -174,7 +305,7 @@ export function attachBackgroundSession(
     return undefined;
   }
   log.appendLine(`Attaching background agent ${agentId} (${meta.sessionId})`);
-  return launchClaudeTerminal(displayTitle(meta), attachCwdOf(meta), meta.sessionId, `claude attach ${agentId}`);
+  return launchCliTerminal(displayTitle(meta), attachCwdOf(meta), meta.sessionId, `claude attach ${agentId}`);
 }
 
 export function attachTmuxPane(meta: SessionMeta, pane: TmuxPane, log: vscode.OutputChannel): vscode.Terminal | undefined {
@@ -184,7 +315,7 @@ export function attachTmuxPane(meta: SessionMeta, pane: TmuxPane, log: vscode.Ou
     return undefined;
   }
   log.appendLine(`Attaching tmux pane ${pane.paneId} (${meta.sessionId})`);
-  return launchClaudeTerminal(displayTitle(meta), attachCwdOf(meta), meta.sessionId, attachCommand);
+  return launchCliTerminal(displayTitle(meta), attachCwdOf(meta), meta.sessionId, attachCommand);
 }
 
 export async function findTerminalByPid(pids: number[]): Promise<vscode.Terminal | undefined> {
@@ -235,12 +366,13 @@ export async function suspendTerminal(terminal: vscode.Terminal): Promise<void> 
   }
 }
 
-// Claude runs as the shell's own command, so /exit ends the process and VS Code closes the tab.
-function launchClaudeTerminal(
+// The CLI runs as the shell's own command, so exiting it ends the process and VS Code closes the tab.
+function launchCliTerminal(
   title: string,
   cwd: string,
   sessionId: string,
-  claudeCommand: string,
+  cliCommand: string,
+  extraEnv: Record<string, string> = {},
 ): vscode.Terminal {
   const loginShell = resolveLoginShell(process.platform, process.env, fs.existsSync);
   if (loginShell === undefined) {
@@ -251,8 +383,8 @@ function launchClaudeTerminal(
     name: title,
     cwd,
     shellPath: loginShell,
-    shellArgs: ["-l", "-i", "-c", launchShellCommand(claudeCommand)],
-    env: { [SESSION_ID_ENV_VAR]: sessionId },
+    shellArgs: ["-l", "-i", "-c", launchShellCommand(cliCommand)],
+    env: { ...extraEnv, [SESSION_ID_ENV_VAR]: sessionId },
     location: { viewColumn: activeEditorColumn() },
     iconPath: new vscode.ThemeIcon("terminal"),
     color: new vscode.ThemeColor(TERMINAL_ICON_COLOR_ID),

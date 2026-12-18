@@ -5,7 +5,8 @@ import { PinnedSession, pinnedSessionTitle } from "./grouping";
 import * as path from "path";
 import { displayTitle, SessionMeta } from "./indexer";
 import { tildePath } from "./paths";
-import { LiveSessionMonitor } from "./liveSessions";
+import { LiveSessionMonitor, resolveCliBinary } from "./liveSessions";
+import { aiChoice, cachedForMs, detectInstalledClis, InstalledClis, SessionAi, sessionAiName } from "./aiChoice";
 import { paneRunningPid, readPidChain, readTmuxPanes, readTty, TmuxPane } from "./processLocation";
 import { pickSession } from "./quickPick";
 import { Registry } from "./registry";
@@ -18,11 +19,17 @@ import {
   attachTmuxPane,
   findSessionTerminal,
   findTerminalByPid,
+  isCodexRow,
   openShellTerminal,
+  resumeCodexSession,
   resumeSession,
   sendSlashCommand,
+  startNewCodexSession,
   startNewSession,
 } from "./terminals";
+import { CODEX_MODELS, withoutCodexSessions } from "./codexLaunch";
+import { isCodexSession } from "./codexRollout";
+import { LiveSession } from "./liveParse";
 import { RepoTreeNode } from "./repoTree";
 import { fillPrompt, parseSessionCommands, promptParameters } from "./sessionCommands";
 import { AnalyzerMode } from "./analyzerDigest";
@@ -67,7 +74,17 @@ const OPEN_PANE_OR_FORK_DETAIL =
 const OTHER_WINDOW_DETAIL =
   "VS Code can't focus a terminal in another window or app, so switch to it there. Resuming it here would run two copies of the same conversation, so fork a copy with its own session ID instead.";
 const SUSPEND_ANYWAY_CHOICE = "Suspend Anyway";
+const RESUME_ANYWAY_CHOICE = "Resume Anyway";
+// Codex has no per-session process to ask, so a session written to this recently may still be open in another client.
+const CODEX_OTHER_CLIENT_RECENT_MS = 5 * 60_000;
 const DOUBLE_CLICK_WINDOW_MS = 400;
+const INSTALLED_CLIS_TTL_MS = 60_000;
+
+const installedClis = cachedForMs(
+  () => detectInstalledClis((binaryName) => resolveCliBinary(binaryName).then(() => true, () => false)),
+  INSTALLED_CLIS_TTL_MS,
+  Date.now,
+);
 const RECENT_DIRECTORY_LIMIT = 12;
 const USAGE_TAIL_BYTES = 64 * 1024;
 
@@ -295,6 +312,31 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }
   };
 
+  // A busy Codex session is running in another client, and a second client on one thread could interleave its turns.
+  const openCodexSession = async (codexSession: LiveSession, pinned: PinnedSession | undefined): Promise<void> => {
+    const title = pinned === undefined ? "Codex" : pinnedSessionTitle(pinned);
+    if (codexSession.status === "busy") {
+      void vscode.window.showInformationMessage(`Overseer: "${title}" is mid-turn in another Codex window. Open it once it finishes.`);
+      return;
+    }
+    const wasRecentlyUsed =
+      codexSession.lastActivityMs !== undefined && Date.now() - codexSession.lastActivityMs < CODEX_OTHER_CLIENT_RECENT_MS;
+    if (findSessionTerminal(codexSession.sessionId) === undefined && wasRecentlyUsed) {
+      const choice = await vscode.window.showWarningMessage(
+        `"${title}" was used in the last few minutes and may be open in another Codex client.`,
+        { modal: true, detail: "Two clients on one session can interleave their turns." },
+        RESUME_ANYWAY_CHOICE,
+      );
+      if (choice !== RESUME_ANYWAY_CHOICE) {
+        return;
+      }
+    }
+    sessionPreview.close();
+    resumeCodexSession(codexSession, title, log);
+  };
+
+  const isCodexRowId = (sessionId: string): boolean => isCodexRow(sessionId, liveMonitor.get(sessionId));
+
   const pickDirectory = async (groupDirectories: string[], pickTitle: string): Promise<string | undefined> => {
     const workspaceDirectories = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
     const recentDirectories = sessionIndex.currentSessions
@@ -322,7 +364,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
   };
 
   const suspendSessionsAfterAsking = async (pinnedSessions: PinnedSession[]): Promise<void> => {
-    const runningSessions = runningClaudeSessions(pinnedSessions);
+    const runningSessions = withoutCodexSessions(runningClaudeSessions(pinnedSessions), isCodexRowId);
     const isConfirmed = await confirmStopBusySessions(
       busySessions(runningSessions, liveMonitor),
       SUSPEND_ANYWAY_CHOICE,
@@ -353,7 +395,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }
     terminal.show();
     await vscode.commands.executeCommand("workbench.action.terminal.renameWithArg", { name: newName });
-    if (pinned.terminal !== undefined) {
+    if (pinned.terminal !== undefined || isCodexRowId(pinned.sessionId)) {
       return;
     }
     if (liveMonitor.get(pinned.sessionId)?.status === "busy") {
@@ -367,7 +409,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
 
   // Busy sessions are skipped because Claude drops input typed while it works.
   const sendToIdleSessions = async (sessions: PinnedSession[], slashCommand: string): Promise<void> => {
-    const idleTerminals = sessions
+    const idleTerminals = withoutCodexSessions(sessions, isCodexRowId)
       .filter((pinned) => pinned.terminal === undefined)
       .filter((pinned) => liveMonitor.get(pinned.sessionId)?.status !== "busy")
       .map((pinned) => findSessionTerminal(pinned.sessionId))
@@ -623,24 +665,39 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
         sessionTerminal.show();
         return;
       }
+      const liveSession = liveMonitor.get(sessionId);
+      if (liveSession !== undefined && isCodexSession(liveSession)) {
+        await openCodexSession(liveSession, pinned);
+        return;
+      }
       if (pinned !== undefined && pinned.terminal === undefined && pinned.pending === undefined) {
         sessionPreview.show(sessionId);
       }
     }),
     vscode.commands.registerCommand("overseer.newSession", async (clickedNode?: TreeNode) => {
+      const pendingInstalledClis = installedClis();
       const groupDirectories =
         clickedNode?.kind === "group" ? clickedNode.group.sessions.map(sessionDirectory).filter(isDefined) : [];
-      const startDirectory = await pickDirectory(groupDirectories, "New Claude session: where should it start?");
+      const startDirectory = await pickDirectory(groupDirectories, "New session: where should it start?");
       if (startDirectory === undefined) {
+        return;
+      }
+      const sessionAi = await pickSessionAi(await pendingInstalledClis, startDirectory);
+      if (sessionAi === undefined) {
         return;
       }
       const sessionName = (
         await vscode.window.showInputBox({
-          title: `New Claude session in ${tildePath(startDirectory)}`,
+          title: `New ${sessionAiName(sessionAi)} session in ${tildePath(startDirectory)}`,
           prompt: "Name (optional). A ticket key like PROJ-2567 files it under that ticket.",
         })
       )?.trim();
       if (sessionName === undefined) {
+        return;
+      }
+      if (sessionAi.cli === "codex") {
+        const groupRef = clickedNode?.kind === "group" && clickedNode.group.kind !== "ungrouped" ? clickedNode.group.ref : undefined;
+        startNewCodexSession(sessionAi.model, startDirectory, groupRef, sessionName === "" ? undefined : sessionName, log);
         return;
       }
       const sessionId = randomUUID();
@@ -795,6 +852,15 @@ export async function openRepoInSourceControl(repoRoot: string, log: vscode.Outp
     log.appendLine(`Can't open ${repoRoot} in Source Control: ${String(error)}`);
     void vscode.window.showErrorMessage(`Overseer: can't open ${tildePath(repoRoot)} in Source Control. Is the Git extension on?`);
   }
+}
+
+async function pickSessionAi(installed: InstalledClis, startDirectory: string): Promise<SessionAi | undefined> {
+  const choice = aiChoice(installed, CODEX_MODELS);
+  if (choice.kind === "auto") {
+    return choice.ai;
+  }
+  const picked = await vscode.window.showQuickPick(choice.items, { title: `New session in ${tildePath(startDirectory)}`, placeHolder: "AI" });
+  return picked?.ai;
 }
 
 function showAnalyzerOutcomes(outcomes: AnalyzerPassOutcome[]): void {
