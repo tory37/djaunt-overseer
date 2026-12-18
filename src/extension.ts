@@ -95,7 +95,11 @@ export function activate(context: vscode.ExtensionContext): void {
   const analyzerTrigger = new AnalyzerTrigger({ liveMonitor, analyzer: sessionAnalyzer, findSessionMeta: findIndexedSession, log });
   const compactMonitor = new CompactMonitor(claudeHome, log);
   const commsMonitor = new CommsMonitor(claudeHome, defaultInboxDir(), liveMonitor, context.globalState, log);
-  const connectPanelProvider = new ConnectPanelProvider(context.extensionUri, claudeHome, commsMonitor, liveMonitor);
+  const namedSessionTitle = (titledSessionId: string): string | undefined => {
+    const shownTitle = sessionTitle(titledSessionId);
+    return shownTitle === titledSessionId ? undefined : shownTitle;
+  };
+  const connectPanelProvider = new ConnectPanelProvider(context.extensionUri, claudeHome, commsMonitor, liveMonitor, namedSessionTitle);
   const backgroundWork = new BackgroundWorkMonitor({ claudeHome, liveMonitor, findSessionMeta: findIndexedSession, log });
   // The Office bridge comes later (it needs the session focus); the portraits only reach it when they draw.
   let officeBridge: OfficeBridge | undefined;

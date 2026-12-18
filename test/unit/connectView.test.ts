@@ -190,6 +190,82 @@ describe("switchboardNodes", () => {
   });
 });
 
+describe("switchboardNodes live rule", () => {
+  const noTerminal = { hasTerminalHere: () => false, overseerTitle: () => undefined };
+  const nodeKeys = (nodes: { key: string }[]) => nodes.map((node) => node.key);
+
+  it("never shows a suspended Claude session, even in a live thread", () => {
+    const model = commsModel({
+      rememberedSessionNames: new Map([["sid-gone", "old work"]]),
+      threads: [thread("t1", "WORKING", NOW_MS - MINUTE_MS, [message(1, "release", "old work", "WORKING", NOW_MS - MINUTE_MS)])],
+      sends: [send("sid-gone", "release", NOW_MS - MINUTE_MS)],
+    });
+    expect(nodeKeys(switchboardNodes(model.conversations, [RELEASE], noTerminal))).toEqual(["sid-release"]);
+  });
+
+  it("shows an idle Claude session with no conversation, and an idle Codex session only with its terminal open here", () => {
+    const codex = liveSession("sid-codex", undefined, { kind: "codex" });
+    const hasCodexTerminal = { ...noTerminal, hasTerminalHere: (sessionId: string) => sessionId === "sid-codex" };
+    expect(nodeKeys(switchboardNodes([], [RELEASE, codex], hasCodexTerminal))).toEqual(["sid-codex", "sid-release"]);
+    expect(nodeKeys(switchboardNodes([], [RELEASE, codex], noTerminal))).toEqual(["sid-release"]);
+  });
+
+  it("shows an idle Codex session with no terminal while it is in a live conversation", () => {
+    const codex = liveSession("sid-codex", "codex peer", { kind: "codex" });
+    const model = commsModel({ liveSessions: [RELEASE, codex], sends: [send("sid-release", "codex peer", NOW_MS - MINUTE_MS)] });
+    expect(nodeKeys(switchboardNodes(model.conversations, [RELEASE, codex], noTerminal))).toEqual(["sid-codex", "sid-release"]);
+  });
+
+  it("shows a background subagent only while it is in a live conversation", () => {
+    const subagent = liveSession("sid-bg", undefined, { kind: "background", status: "background" });
+    const liveSessions = [RELEASE, subagent];
+    const talking = commsModel({ liveSessions, sends: [send("sid-release", "sid-bg", NOW_MS - MINUTE_MS)] });
+    const quiet = commsModel({ liveSessions, sends: [send("sid-release", "sid-bg", NOW_MS - ACTIVE_WINDOW_MS - MINUTE_MS)] });
+    expect(nodeKeys(switchboardNodes([], liveSessions, noTerminal))).toEqual(["sid-release"]);
+    expect(nodeKeys(switchboardNodes(talking.conversations, liveSessions, noTerminal))).toEqual(["sid-bg", "sid-release"]);
+    expect(nodeKeys(switchboardNodes(quiet.conversations, liveSessions, noTerminal))).toEqual(["sid-release"]);
+  });
+
+  it("shows an unresolved name only while its thread is live, and drops its edge otherwise", () => {
+    const openThread = thread("t1", "WORKING", NOW_MS - MINUTE_MS, [message(1, "release", "helper", "WORKING", NOW_MS - MINUTE_MS)]);
+    const doneThread = thread("t1", "DONE", NOW_MS - 30 * MINUTE_MS, [message(1, "release", "helper", "DONE", NOW_MS - 30 * MINUTE_MS)]);
+    const live = viewState({ model: commsModel({ threads: [openThread] }) });
+    const closed = viewState({ model: commsModel({ threads: [doneThread] }) });
+    expect(nodeKeys(live.nodes)).toContain("name:helper");
+    expect(live.edges).toHaveLength(1);
+    expect(nodeKeys(closed.nodes)).toEqual(["sid-p1", "sid-release"]);
+    expect(closed.edges).toEqual([]);
+    expect(closed.threads).toHaveLength(1);
+  });
+});
+
+describe("switchboardNodes labels", () => {
+  const titled = (titles: Record<string, string>) => ({ hasTerminalHere: () => true, overseerTitle: (sessionId: string) => titles[sessionId] });
+  const nodeNames = (nodes: { key: string; name: string }[]) => Object.fromEntries(nodes.map((node) => [node.key, node.name]));
+
+  it("labels by the Overseer title, then the agent's own name, then the peer_name header, then the AI and a short id", () => {
+    const codexWithPeerName = liveSession("sid-codex-named", undefined, { kind: "codex" });
+    const bareCodex = liveSession("0123456789abcdef", undefined, { kind: "codex" });
+    const bareClaude = liveSession("fedcba9876543210", undefined);
+    const liveSessions = [RELEASE, PEER, codexWithPeerName, bareCodex, bareClaude];
+    const log = parseThreadLog("t1", "# t1 requester=release peer=sid-codex-named peer_name=Spike Runner peer_kind=codex\nrelease -> sid-codex-named WORKING: go");
+    const model = commsModel({ liveSessions, threads: [{ ...thread("t1", "WORKING", NOW_MS, []), ...log }] });
+    const names = nodeNames(switchboardNodes(model.conversations, liveSessions, titled({ "sid-p1": "Fix the login bug" })));
+    expect(names).toEqual({
+      "sid-p1": "Fix the login bug",
+      "sid-release": "release",
+      "sid-codex-named": "Spike Runner",
+      "0123456789abcdef": "GPT 01234567",
+      fedcba9876543210: "Claude fedcba98",
+    });
+  });
+
+  it("never shows a subagent's agent id as its name", () => {
+    const model = commsModel({ sends: [send("sid-release", "a4c8f1344033863aa", NOW_MS - MINUTE_MS)] });
+    expect(nodeNames(switchboardNodes(model.conversations, [RELEASE], titled({})))["name:a4c8f1344033863aa"]).toBe("Claude a4c8f134");
+  });
+});
+
 describe("splitMessage", () => {
   it("strips the envelope and reads the progress line", () => {
     expect(splitMessage("[connect thread=t from=a to=b msg=2 state=WORKING]\nprogress: v2 confirmed\nv2 only.")).toEqual({

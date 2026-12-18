@@ -25,6 +25,7 @@ const REQUESTER_PATTERN = /(?:^|\s)requester=(.+?)(?=\s+\w+=|$)/;
 const PEER_PATTERN = /(?:^|\s)peer=(.+?)(?=\s+\w+=|$)/;
 const PEER_KIND_PATTERN = /(?:^|\s)peer_kind=(\S+)/;
 const PEER_MODEL_PATTERN = /(?:^|\s)peer_model=(\S+)/;
+const PEER_DISPLAY_NAME_PATTERN = /(?:^|\s)peer_name=(.+?)(?=\s+\w+=|$)/;
 const SUMMARY_LINE_PATTERN = /^Summary:\s*(.*)$/;
 const UNKNOWN_PARTICIPANT = "unknown";
 const THREAD_DATE_PATTERN = /^(\d{4})(\d{2})(\d{2})/;
@@ -43,6 +44,7 @@ interface ThreadLog {
   messages: ThreadMessage[];
   summary?: string;
   peerName?: string;
+  peerDisplayName?: string;
   peerKind?: AgentKind;
   peerModel?: string;
 }
@@ -104,6 +106,7 @@ export function parseThreadLog(threadId: string, logText: string): ThreadLog {
     messages: timedMessages(threadId, loggedMessages, requester),
     summary: summarySection(logText),
     peerName: PEER_PATTERN.exec(header)?.[1],
+    peerDisplayName: PEER_DISPLAY_NAME_PATTERN.exec(header)?.[1]?.trim() || undefined,
     peerKind: peerKind === "claude" || peerKind === "codex" || peerKind === "gemini" ? peerKind : undefined,
     peerModel: PEER_MODEL_PATTERN.exec(header)?.[1],
   };
