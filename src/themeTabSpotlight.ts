@@ -25,9 +25,9 @@ export const THEME_TAB_SPOTLIGHT: Readonly<Record<string, Readonly<Record<string
     "tab.unfocusedActiveBorderTop": "#00000000"
   },
   "Overseer Comic": {
-    "tab.activeBackground": "#1D2F45",
-    "tab.unfocusedActiveBackground": "#080C12",
-    "tab.activeBorderTop": "#F5B700",
+    "tab.activeBackground": "#253E60",
+    "tab.unfocusedActiveBackground": "#0C1220",
+    "tab.activeBorderTop": "#FFCA36",
     "tab.unfocusedActiveBorderTop": "#00000000"
   },
   "Overseer Parchment": {
@@ -56,7 +56,17 @@ export const THEME_TAB_SPOTLIGHT_PRIOR: Readonly<Record<string, Readonly<Record<
       "#060B14"
     ]
   },
-  "Overseer Comic": {},
+  "Overseer Comic": {
+    "tab.activeBackground": [
+      "#1D2F45"
+    ],
+    "tab.unfocusedActiveBackground": [
+      "#080C12"
+    ],
+    "tab.activeBorderTop": [
+      "#F5B700"
+    ]
+  },
   "Overseer Parchment": {
     "tab.unfocusedActiveBackground": [
       "#F3EDDF"

@@ -7,7 +7,13 @@
   --comic-font: "Overseer Condensed", "Segoe UI", sans-serif;
   --comic-display-font: "Overseer Display", Impact, sans-serif;
   --comic-gutter: var(--vscode-modernUI-shellBackground);
-  --comic-gutter-width: 5px;
+  --comic-gutter-width: 4px;
+  --comic-gold: var(--vscode-button-background);
+  --comic-dots: radial-gradient(#050a1570 1px, transparent 1.2px) 0 0 / 5px 5px;
+  --comic-banner:
+    linear-gradient(112deg, #122039 20%, transparent 74%),
+    linear-gradient(112deg, transparent 68%, #080f2080 68% 69%, transparent 69% 71%, #080f2080 71% 73%, transparent 73%),
+    var(--comic-dots), #274569;
 
   --vscode-cornerRadius-xSmall: 0px;
   --vscode-cornerRadius-small: 0px;
@@ -26,8 +32,14 @@
   .part.titlebar .window-appicon { width: 48px !important; background: url("./mask-logo.svg") center / 36px no-repeat !important; }
 
   /* Headings and labels */
+  .part.sidebar > .title, .part.auxiliarybar > .title {
+    background: var(--comic-banner) !important;
+    box-shadow: inset 0 -2px var(--comic-gutter);
+  }
   .part.sidebar > .title .title-label h2 {
-    font: 400 18px/35px var(--comic-display-font) !important;
+    font: 400 19px/32px var(--comic-display-font) !important;
+    color: #fff8e7 !important;
+    text-shadow: 2px 2px var(--comic-gutter), 3px 3px #ca503a;
     letter-spacing: 0.06em !important;
     text-transform: uppercase !important;
   }
@@ -41,33 +53,56 @@
     text-transform: uppercase !important;
   }
   .tabs-container > .tab .monaco-icon-label { font-family: var(--comic-font); font-size: 16px; font-weight: 600; letter-spacing: 0.02em; }
+  .tabs-container > .tab.active {
+    background-image: linear-gradient(112deg, transparent 76%, #ffffff0a 76% 82%, transparent 82%) !important;
+  }
+  .part.panel > .title .action-item.checked .action-label:not(.codicon),
+  .part.auxiliarybar > .title .action-item.checked .action-label:not(.codicon) { color: var(--comic-gold) !important; }
   .breadcrumbs-control { font-family: var(--comic-font); font-size: 14px; font-weight: 500; }
-  .part.statusbar { font-family: var(--comic-font); font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+  .part.statusbar {
+    font-family: var(--comic-font);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    box-shadow: inset 0 2px var(--comic-gutter);
+  }
+  .part.activitybar .action-item.checked .action-label { box-shadow: inset 3px 0 var(--comic-gold); }
   .monaco-button:not(.codicon) { font-family: var(--comic-font) !important; font-size: 15px !important; font-weight: 700 !important; letter-spacing: 0.04em; }
 
   /* Sidebar sections as stacked panels */
-  .part.sidebar .split-view-view:not(:first-child) > .pane > .pane-header { box-shadow: inset 0 var(--comic-gutter-width) 0 var(--comic-gutter); padding-top: var(--comic-gutter-width); }
-  .part.sidebar .pane-header { border-top: 0 !important; }
+  .part:is(.sidebar, .auxiliarybar) .pane-header {
+    border-top: 0 !important;
+    background: linear-gradient(112deg, #16243a 72%, transparent 72%), var(--comic-dots), #203552 !important;
+    box-shadow: inset 0 -2px var(--comic-gutter);
+  }
+  .pane-header.expanded h3.title { color: var(--comic-gold) !important; }
+  .part.panel > .title { box-shadow: inset 0 var(--comic-gutter-width) var(--comic-gutter); }
 
   /* Session rows as lit strips. Rows have a fixed height, so the light is a background. */
   .monaco-list:is([aria-label="Sessions"], [aria-label="Terminals"], [aria-label="Repos"]) .monaco-list-row { font-family: var(--comic-font); font-size: 15px; font-weight: 600; }
   .monaco-list:is([aria-label="Sessions"], [aria-label="Terminals"]) .monaco-list-row[aria-level="2"] {
-    --strip-shade: #0e1a28;
-    --strip-light: #1d344d;
-    --strip-edge: #13243a;
+    --strip-shade: #14253d;
+    --strip-light: #203552;
+    --strip-edge: #192c48;
     --strip-position: 62%;
     background-image: linear-gradient(112deg, var(--strip-shade) 0 var(--strip-position), var(--strip-light) var(--strip-position) calc(var(--strip-position) + 9%), var(--strip-edge) calc(var(--strip-position) + 9%));
     box-shadow: inset 0 -2px 0 var(--comic-gutter);
   }
   .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"][data-parity="even"] { --strip-position: 44%; }
   .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"]:has(.codicon-debug-pause) { background-image: none; }
-  .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"]:has(.codicon-bell-dot) { --strip-shade: #3a1a0c; --strip-light: #b5501f; --strip-edge: #5a2611; }
-  .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"]:has(.codicon-bell-dot) :is(.label-name, .label-description, .custom-view-tree-node-item-icon) { color: #ffffff !important; }
-  .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"]:is(:hover, .selected, .focused) { box-shadow: inset 3px 0 0 var(--vscode-focusBorder), inset 0 -2px 0 var(--comic-gutter); }
+  .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"]:has(.codicon-bell-dot) { --strip-shade: #58241f; --strip-light: #993829; --strip-edge: #712d25; }
+  .monaco-list[aria-label="Sessions"] .monaco-list-row[aria-level="2"]:has(.codicon-bell-dot) :is(.label-name, .label-description, .custom-view-tree-node-item-icon) { color: #fff8e7 !important; opacity: 1; }
+  .monaco-list:is([aria-label="Sessions"], [aria-label="Terminals"]) .monaco-list-row[aria-level="2"]:is(:hover, .selected, .focused) { box-shadow: inset 3px 0 0 var(--comic-gold), inset 0 -2px 0 var(--comic-gutter); }
 
   /* Empty editor */
   .editor-group-watermark .letterpress { background: url("./mask-logo.svg") center / contain no-repeat !important; opacity: 1; }
-  .editor-group-container.empty { container-type: size; position: relative; overflow: hidden; }
+  .editor-group-container.empty {
+    container-type: size;
+    position: relative;
+    overflow: hidden;
+    background: radial-gradient(ellipse, var(--vscode-editor-background) 30%, transparent), var(--comic-dots), #192c48;
+  }
   .editor-group-container.empty::before {
     content: "Djaunt";
     position: absolute;
@@ -77,7 +112,7 @@
     letter-spacing: -0.03em;
     text-transform: uppercase;
     white-space: nowrap;
-    color: #32170c;
+    color: #213452;
     transform: rotate(-5deg);
     pointer-events: none;
   }
