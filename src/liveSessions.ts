@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { LiveSession, LiveStatus, parseAgentsJson, sessionFileShowsBackgroundShell, turnStatus } from "./liveParse";
+import { CodexSessionScanner, codexSessionsDir } from "./codexSessions";
 import { executableNames, loginShellLookupCommand, resolveLoginShell } from "./loginShell";
 
 const POLL_INTERVAL_MS = 15_000;
@@ -13,20 +14,26 @@ export class LiveSessionMonitor implements vscode.Disposable {
   private liveSessions = new Map<string, LiveSession>();
   private claudeBinary: string | undefined;
   private refreshInFlight: Promise<Map<string, LiveSession>> | undefined;
-  private sessionsDirWatcher: fs.FSWatcher | undefined;
+  private readonly sessionsDirWatcher: fs.FSWatcher | undefined;
+  private readonly codexSessionsDirWatcher: fs.FSWatcher | undefined;
   private watchDebounceTimer: NodeJS.Timeout | undefined;
   private readonly pollTimer: NodeJS.Timeout;
   private readonly sessionsDir: string;
+  private readonly codexScanner: CodexSessionScanner;
   private readonly changeEmitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changeEmitter.event;
 
   constructor(
     claudeHome: string,
+    codexHome: string,
     private readonly log: vscode.OutputChannel,
   ) {
     this.sessionsDir = path.join(claudeHome, "sessions");
+    this.codexScanner = new CodexSessionScanner(codexHome);
     this.pollTimer = setInterval(() => void this.refresh(), POLL_INTERVAL_MS);
-    this.watchSessionsDir(this.sessionsDir);
+    this.sessionsDirWatcher = this.watchDir(this.sessionsDir, { recursive: false });
+    // Codex appends to rollouts in dated subfolders as it works, so the whole tree is the change signal.
+    this.codexSessionsDirWatcher = this.watchDir(codexSessionsDir(codexHome), { recursive: true });
   }
 
   get(sessionId: string): LiveSession | undefined {
@@ -57,6 +64,9 @@ export class LiveSessionMonitor implements vscode.Disposable {
       const agentsJson = await this.runClaude(["agents", "--json"]);
       const refreshedSessions = parseAgentsJson(agentsJson);
       await this.markBackgroundShells(refreshedSessions);
+      for (const codexSession of await this.scanCodexSessions()) {
+        refreshedSessions.set(codexSession.sessionId, codexSession);
+      }
       if (!sameLiveSessions(this.liveSessions, refreshedSessions)) {
         this.liveSessions = refreshedSessions;
         this.changeEmitter.fire();
@@ -65,6 +75,15 @@ export class LiveSessionMonitor implements vscode.Disposable {
       this.log.appendLine(`Live session refresh failed: ${String(error)}`);
     }
     return this.liveSessions;
+  }
+
+  private async scanCodexSessions(): Promise<LiveSession[]> {
+    try {
+      return await this.codexScanner.scan();
+    } catch (error) {
+      this.log.appendLine(`Codex session scan failed: ${String(error)}`);
+      return [];
+    }
   }
 
   // An idle session can hold a background shell too, so every session's file is read; only a busy one counts as waiting.
@@ -82,14 +101,15 @@ export class LiveSessionMonitor implements vscode.Disposable {
   }
 
   // Claude rewrites sessions/<pid>.json on every busy/idle flip, so the directory is a cheap change signal.
-  private watchSessionsDir(sessionsDir: string): void {
+  private watchDir(watchedDir: string, options: { recursive: boolean }): fs.FSWatcher | undefined {
     try {
-      this.sessionsDirWatcher = fs.watch(sessionsDir, () => {
+      return fs.watch(watchedDir, options, () => {
         clearTimeout(this.watchDebounceTimer);
         this.watchDebounceTimer = setTimeout(() => void this.refresh(), WATCH_DEBOUNCE_MS);
       });
     } catch (error) {
-      this.log.appendLine(`Can't watch ${sessionsDir}, polling only: ${String(error)}`);
+      this.log.appendLine(`Can't watch ${watchedDir}, polling only: ${String(error)}`);
+      return undefined;
     }
   }
 
@@ -102,6 +122,7 @@ export class LiveSessionMonitor implements vscode.Disposable {
     clearInterval(this.pollTimer);
     clearTimeout(this.watchDebounceTimer);
     this.sessionsDirWatcher?.close();
+    this.codexSessionsDirWatcher?.close();
     this.changeEmitter.dispose();
   }
 }
@@ -171,6 +192,7 @@ function sameLiveSessions(left: Map<string, LiveSession>, right: Map<string, Liv
       rightSession.isWaitingWithBackgroundShell !== leftSession.isWaitingWithBackgroundShell ||
       rightSession.hasBackgroundShell !== leftSession.hasBackgroundShell ||
       rightSession.pid !== leftSession.pid ||
+      rightSession.model !== leftSession.model ||
       rightSession.processCount !== leftSession.processCount) {
       return false;
     }

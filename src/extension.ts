@@ -14,6 +14,7 @@ import { LiveSessionMonitor } from "./liveSessions";
 import { liveTransitions } from "./liveTransitions";
 import { nextReadyIds, readyIdsAfterFocus } from "./readyState";
 import { defaultClaudeHome } from "./paths";
+import { defaultCodexHome } from "./codexSessions";
 import { isProcessAlive } from "./processTable";
 import { Registry } from "./registry";
 import { withUnorderedIdsFirst } from "./reorder";
@@ -62,7 +63,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const configuredClaudeHome = vscode.workspace.getConfiguration("overseer").get<string>("claudeHome");
   const claudeHome = configuredClaudeHome || defaultClaudeHome();
   const sessionIndex = new SessionIndex(claudeHome, context.globalStorageUri.fsPath, log);
-  const liveMonitor = new LiveSessionMonitor(claudeHome, log);
+  const liveMonitor = new LiveSessionMonitor(claudeHome, defaultCodexHome(), log);
   const registry = new Registry(context.globalState);
   const findIndexedSession = (sessionId: string) =>
     sessionIndex.currentSessions.find((session) => session.sessionId === sessionId);
