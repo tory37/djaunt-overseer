@@ -1,20 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
-  CODEX_MODELS,
   codexSessionStartMs,
   isCodexSessionId,
   launchOfCodexSession,
-  newCodexSessionCommand,
+  NEW_CODEX_SESSION_COMMAND,
   pairCodexLaunches,
   resumeCodexCommand,
-  withoutCodexSessions,
+  withoutNonClaudeSessions,
 } from "../../src/codexLaunch";
-import { sessionContextValue } from "../../src/codexRollout";
+import { sessionContextValue } from "../../src/cliSessions";
 import { LiveSession } from "../../src/liveParse";
 
 const CODEX_ID = "01a286cb-7454-7061-a506-da49d62d2de1";
-const LUNA = "gpt-6-luna";
-const ASTRA = "gpt-6.3-astra";
 
 function liveSession(sessionId: string, kind: string): LiveSession {
   return {
@@ -42,13 +39,9 @@ describe("resumeCodexCommand", () => {
   });
 });
 
-describe("newCodexSessionCommand", () => {
-  it("starts codex with each offered model", () => {
-    expect(CODEX_MODELS.map(newCodexSessionCommand)).toEqual(["codex -m gpt-6-luna", "codex -m gpt-6.3-astra"]);
-  });
-
-  it("refuses a model name that would reach the shell as more than a name", () => {
-    expect(newCodexSessionCommand("gpt; rm -rf ~")).toBeUndefined();
+describe("NEW_CODEX_SESSION_COMMAND", () => {
+  it("starts codex on its default model", () => {
+    expect(NEW_CODEX_SESSION_COMMAND).toBe("codex");
   });
 });
 
@@ -62,27 +55,33 @@ describe("launchOfCodexSession", () => {
 
   it("ties a session to the oldest launch in its folder before it started", () => {
     const launches = [
-      { name: "older", cwd: "D:\\Code\\repo", model: LUNA, launchedAtMs: sessionStartMs - 120_000 },
-      { name: "newer", cwd: "d:/code/repo/", model: LUNA, launchedAtMs: sessionStartMs - 5_000 },
-      { name: "after", cwd: "D:\\Code\\repo", model: LUNA, launchedAtMs: sessionStartMs + 5_000 },
-      { name: "elsewhere", cwd: "D:\\Code\\other", model: LUNA, launchedAtMs: sessionStartMs - 1_000 },
+      { name: "older", cwd: "D:\\Code\\repo", launchedAtMs: sessionStartMs - 120_000 },
+      { name: "newer", cwd: "d:/code/repo/", launchedAtMs: sessionStartMs - 5_000 },
+      { name: "after", cwd: "D:\\Code\\repo", launchedAtMs: sessionStartMs + 5_000 },
+      { name: "elsewhere", cwd: "D:\\Code\\other", launchedAtMs: sessionStartMs - 1_000 },
     ];
 
     expect(launchOfCodexSession(launches, { sessionId: CODEX_ID, cwd: "D:\\Code\\repo" })?.name).toBe("older");
   });
 
   it("ignores a launch long before the session", () => {
-    const staleLaunch = [{ cwd: "/repo", model: LUNA, launchedAtMs: sessionStartMs - 60 * 60_000 }];
+    const staleLaunch = [{ cwd: "/repo", launchedAtMs: sessionStartMs - 60 * 60_000 }];
 
     expect(launchOfCodexSession(staleLaunch, { sessionId: CODEX_ID, cwd: "/repo" })).toBeUndefined();
   });
 
-  it("never ties a launch to an exec run or to a session on another model", () => {
-    const launch = [{ cwd: "/repo", model: LUNA, launchedAtMs: sessionStartMs - 5_000 }];
+  it("never ties a launch to an exec run", () => {
+    const launch = [{ cwd: "/repo", launchedAtMs: sessionStartMs - 5_000 }];
 
-    expect(launchOfCodexSession(launch, { sessionId: CODEX_ID, cwd: "/repo", model: LUNA, isExecRun: true })).toBeUndefined();
-    expect(launchOfCodexSession(launch, { sessionId: CODEX_ID, cwd: "/repo", model: ASTRA })).toBeUndefined();
-    expect(launchOfCodexSession(launch, { sessionId: CODEX_ID, cwd: "/repo", model: LUNA })).toBe(launch[0]);
+    expect(launchOfCodexSession(launch, { sessionId: CODEX_ID, cwd: "/repo", isExecRun: true })).toBeUndefined();
+    expect(launchOfCodexSession(launch, { sessionId: CODEX_ID, cwd: "/repo" })).toBe(launch[0]);
+  });
+
+  it("ties a launch to a session on any model, since the model is picked inside the session", () => {
+    const launch = [{ cwd: "/repo", launchedAtMs: sessionStartMs - 5_000 }];
+    const sessionOnSwitchedModel = { sessionId: CODEX_ID, cwd: "/repo", model: "gpt-6.3-astra" };
+
+    expect(launchOfCodexSession(launch, sessionOnSwitchedModel)).toBe(launch[0]);
   });
 });
 
@@ -92,9 +91,9 @@ describe("pairCodexLaunches", () => {
   const firstStartMs = codexSessionStartMs(firstSessionId)!;
 
   it("keeps a busy exec run in the same folder from taking the launch", () => {
-    const launch = { name: "launch", cwd: "/repo", model: LUNA, launchedAtMs: firstStartMs - 5_000 };
-    const execRun = { sessionId: firstSessionId, cwd: "/repo", model: LUNA, isExecRun: true };
-    const interactive = { sessionId: secondSessionId, cwd: "/repo", model: undefined, isExecRun: false };
+    const launch = { name: "launch", cwd: "/repo", launchedAtMs: firstStartMs - 5_000 };
+    const execRun = { sessionId: firstSessionId, cwd: "/repo", isExecRun: true };
+    const interactive = { sessionId: secondSessionId, cwd: "/repo", isExecRun: false };
 
     const pairs = pairCodexLaunches([launch], [execRun, interactive]);
 
@@ -103,8 +102,8 @@ describe("pairCodexLaunches", () => {
 
   it("gives two launches in one folder each their own session in start order", () => {
     const launches = [
-      { name: "second", cwd: "/repo", model: LUNA, launchedAtMs: firstStartMs - 2_000 },
-      { name: "first", cwd: "/repo", model: LUNA, launchedAtMs: firstStartMs - 9_000 },
+      { name: "second", cwd: "/repo", launchedAtMs: firstStartMs - 2_000 },
+      { name: "first", cwd: "/repo", launchedAtMs: firstStartMs - 9_000 },
     ];
     const sessions = [
       { sessionId: secondSessionId, cwd: "/repo" },
@@ -120,7 +119,7 @@ describe("pairCodexLaunches", () => {
   });
 });
 
-describe("withoutCodexSessions", () => {
+describe("withoutNonClaudeSessions", () => {
   it("keeps Claude-only actions off Codex sessions", () => {
     const liveSessions = new Map([
       [CODEX_ID, liveSession(CODEX_ID, "codex")],
@@ -128,7 +127,7 @@ describe("withoutCodexSessions", () => {
     ]);
     const targets = [{ sessionId: CODEX_ID }, { sessionId: "claude-1" }, { sessionId: "suspended-claude" }];
 
-    expect(withoutCodexSessions(targets, (sessionId) => liveSessions.get(sessionId)?.kind === "codex")).toEqual([
+    expect(withoutNonClaudeSessions(targets, (sessionId) => liveSessions.get(sessionId)?.kind === "codex")).toEqual([
       { sessionId: "claude-1" },
       { sessionId: "suspended-claude" },
     ]);
@@ -136,9 +135,11 @@ describe("withoutCodexSessions", () => {
 });
 
 describe("sessionContextValue", () => {
-  it("gives Codex rows a prefix no Claude row menu matches", () => {
-    expect(sessionContextValue("working", false, true)).toBe("codexSession.working");
-    expect(sessionContextValue("running", true, false)).toBe("session.running.titleLocked");
-    expect(/^session\./.test(sessionContextValue("elsewhere", false, true))).toBe(false);
+  it("gives Codex and Antigravity rows a prefix no Claude row menu matches", () => {
+    expect(sessionContextValue("working", false, "codex")).toBe("codexSession.working");
+    expect(sessionContextValue("working", false, "antigravity")).toBe("agySession.working");
+    expect(sessionContextValue("running", true, "interactive")).toBe("session.running.titleLocked");
+    expect(sessionContextValue("running", false, undefined)).toBe("session.running");
+    expect(/^session\./.test(sessionContextValue("elsewhere", false, "codex"))).toBe(false);
   });
 });

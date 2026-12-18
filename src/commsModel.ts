@@ -25,9 +25,12 @@ export interface CommsParticipant {
   key: string;
   sessionId: string | undefined;
   name: string;
+  displayName?: string;
   agentKind?: AgentKind;
   model?: string;
 }
+
+type ThreadPeerDetails = Pick<CommsParticipant, "displayName" | "agentKind" | "model">;
 
 export interface CommsFeedItem {
   key: string;
@@ -54,6 +57,7 @@ export interface CommsConversation {
   state: ConversationState;
   threadId: string | undefined;
   active: boolean;
+  hasLiveThread: boolean;
   modeMismatch: boolean;
 }
 
@@ -140,7 +144,7 @@ class ParticipantResolver {
   private readonly byId = new Map<string, NamedSession>();
   private readonly byExactName = new Map<string, NamedSession>();
   private readonly bySlug = new Map<string, NamedSession>();
-  private readonly peersByKey = new Map<string, Pick<CommsParticipant, "agentKind" | "model">>();
+  private readonly peersByKey = new Map<string, ThreadPeerDetails>();
 
   constructor(liveSessions: Iterable<LiveSession>, rememberedSessionNames: ReadonlyMap<string, string>) {
     for (const [sessionId, name] of rememberedSessionNames) {
@@ -162,12 +166,12 @@ class ParticipantResolver {
   addThreadPeers(threads: CommsThread[]): void {
     for (const thread of threads) {
       const peerName = thread.peerName ?? thread.messages[0]?.to;
-      if (peerName === undefined || thread.peerKind === undefined) {
+      if (peerName === undefined || (thread.peerKind === undefined && thread.peerDisplayName === undefined)) {
         continue;
       }
       const { key } = this.forName(peerName);
       if (!this.peersByKey.has(key)) {
-        this.peersByKey.set(key, { agentKind: thread.peerKind, model: thread.peerModel });
+        this.peersByKey.set(key, threadPeerDetails(thread));
       }
     }
   }
@@ -187,6 +191,19 @@ class ParticipantResolver {
     const key = `${UNRESOLVED_NAME_KEY_PREFIX}${nameSlug === "" ? name : nameSlug}`;
     return { key, sessionId: undefined, name, ...this.peersByKey.get(key) };
   }
+}
+
+// Only set fields are kept, so spreading the details onto a participant never blanks one it already has.
+function threadPeerDetails(thread: CommsThread): ThreadPeerDetails {
+  const details: ThreadPeerDetails = {};
+  if (thread.peerDisplayName !== undefined) {
+    details.displayName = thread.peerDisplayName;
+  }
+  if (thread.peerKind !== undefined) {
+    details.agentKind = thread.peerKind;
+    details.model = thread.peerModel;
+  }
+  return details;
 }
 
 function conversationIdOf(first: CommsParticipant, second: CommsParticipant): string {
@@ -325,6 +342,7 @@ function buildConversations(
       state: latestThread?.state ?? "MESSAGE",
       threadId: latestThread?.id,
       active: isThreadLive || nowMs - lastAtMs <= ACTIVE_WINDOW_MS,
+      hasLiveThread: isThreadLive,
       modeMismatch: hasModeMismatch(conversationId, sendEntries),
     });
   }

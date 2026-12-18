@@ -1,5 +1,6 @@
 import * as path from "path";
 import { quoteForShell } from "./claudeLaunch";
+import { isAgySession } from "./agyTranscript";
 import { isCodexSession } from "./codexRollout";
 import { LiveSession } from "./liveParse";
 
@@ -27,6 +28,7 @@ export const SKIP_REASON_BACKGROUND = "background agent, no terminal to type int
 export const SKIP_REASON_NOT_LIVE = "stopped running";
 export const SKIP_REASON_TERMINAL_CLOSED = "terminal closed";
 export const SKIP_REASON_CODEX = "Codex session, can't take Claude prompts";
+export const SKIP_REASON_AGY = "Antigravity session, can't take Claude prompts";
 
 export const DEFAULT_TIMEOUT_MINUTES = 10;
 export const DEFAULT_MERGE_MODEL = "sonnet";
@@ -277,6 +279,8 @@ export function pickTargets(liveSessions: LiveSession[], hasTerminalHere: (sessi
   for (const session of liveSessions) {
     if (isCodexSession(session)) {
       targets.skipped.push({ sessionId: session.sessionId, reason: SKIP_REASON_CODEX });
+    } else if (isAgySession(session)) {
+      targets.skipped.push({ sessionId: session.sessionId, reason: SKIP_REASON_AGY });
     } else if (session.status === "background") {
       targets.skipped.push({ sessionId: session.sessionId, reason: SKIP_REASON_BACKGROUND });
     } else if (!hasTerminalHere(session.sessionId)) {
@@ -297,6 +301,9 @@ export function checkTarget(liveSession: LiveSession | undefined, hasTerminalHer
   }
   if (isCodexSession(liveSession)) {
     return { action: "skip", reason: SKIP_REASON_CODEX };
+  }
+  if (isAgySession(liveSession)) {
+    return { action: "skip", reason: SKIP_REASON_AGY };
   }
   if (liveSession.status === "background") {
     return { action: "skip", reason: SKIP_REASON_BACKGROUND };

@@ -3,7 +3,14 @@ import * as path from "path";
 
 export const THREAD_STATES = ["WORKING", "INPUT_REQUIRED", "DONE", "BLOCKED", "DECLINED", "STOPPED"] as const;
 export type ThreadState = (typeof THREAD_STATES)[number];
-export type AgentKind = "claude" | "codex" | "gemini";
+export type AgentKind = "claude" | "codex" | "antigravity";
+// Older threads name Antigravity by its model family.
+const AGENT_KINDS_BY_PEER_KIND: Record<string, AgentKind> = {
+  claude: "claude",
+  codex: "codex",
+  antigravity: "antigravity",
+  gemini: "antigravity",
+};
 const CLOSED_THREAD_STATES: ReadonlySet<ThreadState> = new Set(["DONE", "DECLINED", "STOPPED"]);
 // /djt-connect writes "stop" to the state file when the user stops a thread.
 const STATE_ALIASES: Record<string, ThreadState> = { STOP: "STOPPED" };
@@ -25,6 +32,7 @@ const REQUESTER_PATTERN = /(?:^|\s)requester=(.+?)(?=\s+\w+=|$)/;
 const PEER_PATTERN = /(?:^|\s)peer=(.+?)(?=\s+\w+=|$)/;
 const PEER_KIND_PATTERN = /(?:^|\s)peer_kind=(\S+)/;
 const PEER_MODEL_PATTERN = /(?:^|\s)peer_model=(\S+)/;
+const PEER_DISPLAY_NAME_PATTERN = /(?:^|\s)peer_name=(.+?)(?=\s+\w+=|$)/;
 const SUMMARY_LINE_PATTERN = /^Summary:\s*(.*)$/;
 const UNKNOWN_PARTICIPANT = "unknown";
 const THREAD_DATE_PATTERN = /^(\d{4})(\d{2})(\d{2})/;
@@ -43,6 +51,7 @@ interface ThreadLog {
   messages: ThreadMessage[];
   summary?: string;
   peerName?: string;
+  peerDisplayName?: string;
   peerKind?: AgentKind;
   peerModel?: string;
 }
@@ -104,9 +113,14 @@ export function parseThreadLog(threadId: string, logText: string): ThreadLog {
     messages: timedMessages(threadId, loggedMessages, requester),
     summary: summarySection(logText),
     peerName: PEER_PATTERN.exec(header)?.[1],
-    peerKind: peerKind === "claude" || peerKind === "codex" || peerKind === "gemini" ? peerKind : undefined,
+    peerDisplayName: PEER_DISPLAY_NAME_PATTERN.exec(header)?.[1]?.trim() || undefined,
+    peerKind: agentKindOf(peerKind),
     peerModel: PEER_MODEL_PATTERN.exec(header)?.[1],
   };
+}
+
+function agentKindOf(peerKind: string | undefined): AgentKind | undefined {
+  return peerKind !== undefined && Object.hasOwn(AGENT_KINDS_BY_PEER_KIND, peerKind) ? AGENT_KINDS_BY_PEER_KIND[peerKind] : undefined;
 }
 
 function parseMessageLine(line: string): LoggedMessage | undefined {

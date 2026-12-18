@@ -74,6 +74,7 @@ describe("conversations", () => {
       lastText: "sid-peer to agent-comms",
       state: "MESSAGE",
       active: true,
+      hasLiveThread: false,
       modeMismatch: false,
     });
     expect(linksBySessionId.get("sid-comms")).toEqual(["Connect Peer"]);

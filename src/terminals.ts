@@ -2,7 +2,12 @@ import * as fs from "fs";
 import * as vscode from "vscode";
 import { launchShellCommand, newSessionCommand } from "./claudeLaunch";
 import { randomUUID } from "crypto";
-import { CodexLaunch, newCodexSessionCommand, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
+import { AGY_BINARY_NAME, CODEX_BINARY_NAME } from "./aiChoice";
+import { nextAgyFolderWaitEndMs, pairAgyLaunches, resumeAgyCommand } from "./agyLaunch";
+import { isAgySession } from "./agyTranscript";
+import { isNonClaudeSession } from "./cliSessions";
+import { NEW_CODEX_SESSION_COMMAND, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
+import { CliLaunch } from "./launchPairing";
 import { GroupRef } from "./registry";
 import { isCodexSession } from "./codexRollout";
 import { displayTitle, SessionMeta } from "./indexer";
@@ -39,113 +44,134 @@ export function activeEditorColumn(): vscode.ViewColumn {
 export function sessionIdOfTerminal(terminal: vscode.Terminal): string | undefined {
   const envSessionId = envSessionIdOf(terminal);
   return (
-    adoptedCodexSessionIds.get(terminal) ??
+    adoptedCliSessionIds.get(terminal) ??
     terminalTrackings.get(terminal)?.adoptedSessionId ??
-    persistedCodexAdoptionOf(envSessionId) ??
+    persistedCliAdoptionOf(envSessionId) ??
     envSessionId
   );
 }
 
 const CODEX_LAUNCH_ID_PREFIX = "codex-launch-";
+const AGY_LAUNCH_ID_PREFIX = "agy-launch-";
+const CLI_LAUNCH_ID_PREFIXES = [CODEX_LAUNCH_ID_PREFIX, AGY_LAUNCH_ID_PREFIX];
 const CLI_ENV_VAR = "OVERSEER_CLI";
-const CODEX_CLI_NAME = "codex";
-const CODEX_ADOPTIONS_KEY = "overseer.codexLaunchAdoptions";
+const NON_CLAUDE_CLI_NAMES = new Set([CODEX_BINARY_NAME, AGY_BINARY_NAME]);
+const CLI_ADOPTIONS_KEY = "overseer.codexLaunchAdoptions";
 
-interface PendingCodexLaunch extends CodexLaunch {
+interface PendingCliLaunch extends CliLaunch {
+  cliName: string;
   groupRef: GroupRef | undefined;
   sessionName: string | undefined;
 }
 
-export interface AdoptedCodexLaunch {
+export interface AdoptedCliLaunch {
   sessionId: string;
   groupRef: GroupRef | undefined;
   sessionName: string | undefined;
 }
 
-const pendingCodexLaunches = new Map<vscode.Terminal, PendingCodexLaunch>();
-const adoptedCodexSessionIds = new WeakMap<vscode.Terminal, string>();
-let codexAdoptionStore: vscode.Memento | undefined;
+const pendingCliLaunches = new Map<vscode.Terminal, PendingCliLaunch>();
+const adoptedCliSessionIds = new WeakMap<vscode.Terminal, string>();
+let cliAdoptionStore: vscode.Memento | undefined;
 
 // A window reload drops in-memory adoptions, so each one is saved by the launch id in its terminal's env.
-export function useCodexAdoptionStore(workspaceState: vscode.Memento): void {
-  codexAdoptionStore = workspaceState;
+export function useCliAdoptionStore(workspaceState: vscode.Memento): void {
+  cliAdoptionStore = workspaceState;
 }
 
-function persistedCodexAdoptionOf(envSessionId: string | undefined): string | undefined {
-  if (envSessionId === undefined || !envSessionId.startsWith(CODEX_LAUNCH_ID_PREFIX)) {
+function persistedCliAdoptionOf(envSessionId: string | undefined): string | undefined {
+  if (envSessionId === undefined || !CLI_LAUNCH_ID_PREFIXES.some((prefix) => envSessionId.startsWith(prefix))) {
     return undefined;
   }
-  return codexAdoptionStore?.get<Record<string, string>>(CODEX_ADOPTIONS_KEY, {})[envSessionId];
+  return cliAdoptionStore?.get<Record<string, string>>(CLI_ADOPTIONS_KEY, {})[envSessionId];
 }
 
-async function persistCodexAdoptions(adoptedSessionIdsByLaunchId: Record<string, string>): Promise<void> {
-  if (codexAdoptionStore === undefined) {
+async function persistCliAdoptions(adoptedSessionIdsByLaunchId: Record<string, string>): Promise<void> {
+  if (cliAdoptionStore === undefined) {
     return;
   }
   const openLaunchIds = new Set(vscode.window.terminals.map(envSessionIdOf));
-  const savedAdoptions = codexAdoptionStore.get<Record<string, string>>(CODEX_ADOPTIONS_KEY, {});
+  const savedAdoptions = cliAdoptionStore.get<Record<string, string>>(CLI_ADOPTIONS_KEY, {});
   const openAdoptions = Object.entries({ ...savedAdoptions, ...adoptedSessionIdsByLaunchId }).filter(([launchId]) =>
     openLaunchIds.has(launchId),
   );
-  await codexAdoptionStore.update(CODEX_ADOPTIONS_KEY, Object.fromEntries(openAdoptions));
+  await cliAdoptionStore.update(CLI_ADOPTIONS_KEY, Object.fromEntries(openAdoptions));
 }
 
-// The Claude-only guards check the terminal too, since a Codex terminal can be unknown to the live monitor.
-export function isCodexTerminal(terminal: vscode.Terminal): boolean {
+// The Claude-only guards check the terminal too, since another AI's terminal can be unknown to the live monitor.
+export function isNonClaudeTerminal(terminal: vscode.Terminal): boolean {
   const creationOptions = terminal.creationOptions as vscode.TerminalOptions;
-  return creationOptions.env?.[CLI_ENV_VAR] === CODEX_CLI_NAME;
+  const cliName = creationOptions.env?.[CLI_ENV_VAR];
+  return typeof cliName === "string" && NON_CLAUDE_CLI_NAMES.has(cliName);
 }
 
-export function isCodexRow(sessionId: string, liveSession: LiveSession | undefined): boolean {
+export function isNonClaudeRow(sessionId: string, liveSession: LiveSession | undefined): boolean {
   const terminal = findSessionTerminal(sessionId);
-  return isCodexSession(liveSession) || (terminal !== undefined && isCodexTerminal(terminal));
+  return isNonClaudeSession(liveSession) || (terminal !== undefined && isNonClaudeTerminal(terminal));
 }
 
 export function startNewCodexSession(
-  model: string,
   cwd: string,
   groupRef: GroupRef | undefined,
   sessionName: string | undefined,
   log: vscode.OutputChannel,
-): vscode.Terminal | undefined {
-  const codexCommand = newCodexSessionCommand(model);
-  if (codexCommand === undefined) {
-    void vscode.window.showErrorMessage(`Overseer: "${model}" is not a model name Codex accepts.`);
-    return undefined;
-  }
-  log.appendLine(`Starting new Codex session with ${model} in ${cwd}`);
-  const terminalName = sessionName ?? `Codex · ${model}`;
-  const terminal = launchCliTerminal(terminalName, cwd, `${CODEX_LAUNCH_ID_PREFIX}${randomUUID()}`, codexCommand, {
-    [CLI_ENV_VAR]: CODEX_CLI_NAME,
+): vscode.Terminal {
+  log.appendLine(`Starting new Codex session in ${cwd}`);
+  const terminalName = sessionName ?? "GPT";
+  const terminal = launchCliTerminal(terminalName, cwd, `${CODEX_LAUNCH_ID_PREFIX}${randomUUID()}`, NEW_CODEX_SESSION_COMMAND, {
+    [CLI_ENV_VAR]: CODEX_BINARY_NAME,
   });
-  pendingCodexLaunches.set(terminal, { cwd, model, launchedAtMs: Date.now(), groupRef, sessionName });
+  pendingCliLaunches.set(terminal, { cliName: CODEX_BINARY_NAME, cwd, launchedAtMs: Date.now(), groupRef, sessionName });
   return terminal;
 }
 
-export function adoptCodexTerminals(liveSessions: LiveSession[]): AdoptedCodexLaunch[] {
+export function startNewAgySession(
+  agyCommand: string,
+  cwd: string,
+  groupRef: GroupRef | undefined,
+  sessionName: string | undefined,
+  log: vscode.OutputChannel,
+): vscode.Terminal {
+  log.appendLine(`Starting new Antigravity session in ${cwd}`);
+  const terminal = launchCliTerminal(sessionName ?? "Antigravity", cwd, `${AGY_LAUNCH_ID_PREFIX}${randomUUID()}`, agyCommand, {
+    [CLI_ENV_VAR]: AGY_BINARY_NAME,
+  });
+  pendingCliLaunches.set(terminal, { cliName: AGY_BINARY_NAME, cwd, launchedAtMs: Date.now(), groupRef, sessionName });
+  return terminal;
+}
+
+export function adoptCliTerminals(liveSessions: LiveSession[]): AdoptedCliLaunch[] {
   const openTerminals = new Set(vscode.window.terminals);
-  for (const launchedTerminal of [...pendingCodexLaunches.keys()].filter((terminal) => !openTerminals.has(terminal))) {
-    pendingCodexLaunches.delete(launchedTerminal);
+  for (const launchedTerminal of [...pendingCliLaunches.keys()].filter((terminal) => !openTerminals.has(terminal))) {
+    pendingCliLaunches.delete(launchedTerminal);
   }
-  const unclaimedCodexSessions = liveSessions.filter(
-    (liveSession) => isCodexSession(liveSession) && findSessionTerminal(liveSession.sessionId) === undefined,
+  const unclaimedSessions = liveSessions.filter((liveSession) => findSessionTerminal(liveSession.sessionId) === undefined);
+  const launchesOf = (cliName: string) =>
+    [...pendingCliLaunches].filter(([, launch]) => launch.cliName === cliName).map(([terminal, launch]) => ({ ...launch, terminal }));
+  const codexPairs = pairCodexLaunches(launchesOf(CODEX_BINARY_NAME), unclaimedSessions.filter(isCodexSession)).map(
+    ({ launch, codexSession }) => ({ launch, session: codexSession }),
   );
-  const launches = [...pendingCodexLaunches].map(([terminal, launch]) => ({ ...launch, terminal }));
+  const agyPairs = pairAgyLaunches(launchesOf(AGY_BINARY_NAME), unclaimedSessions.filter(isAgySession));
   const adoptedSessionIdsByLaunchId: Record<string, string> = {};
-  const adoptedLaunches: AdoptedCodexLaunch[] = [];
-  for (const { launch, codexSession } of pairCodexLaunches(launches, unclaimedCodexSessions)) {
-    adoptedCodexSessionIds.set(launch.terminal, codexSession.sessionId);
-    pendingCodexLaunches.delete(launch.terminal);
+  const adoptedLaunches: AdoptedCliLaunch[] = [];
+  for (const { launch, session } of [...codexPairs, ...agyPairs]) {
+    adoptedCliSessionIds.set(launch.terminal, session.sessionId);
+    pendingCliLaunches.delete(launch.terminal);
     const launchId = envSessionIdOf(launch.terminal);
     if (launchId !== undefined) {
-      adoptedSessionIdsByLaunchId[launchId] = codexSession.sessionId;
+      adoptedSessionIdsByLaunchId[launchId] = session.sessionId;
     }
-    adoptedLaunches.push({ sessionId: codexSession.sessionId, groupRef: launch.groupRef, sessionName: launch.sessionName });
+    adoptedLaunches.push({ sessionId: session.sessionId, groupRef: launch.groupRef, sessionName: launch.sessionName });
   }
   if (adoptedLaunches.length > 0) {
-    void persistCodexAdoptions(adoptedSessionIdsByLaunchId);
+    void persistCliAdoptions(adoptedSessionIdsByLaunchId);
   }
   return adoptedLaunches;
+}
+
+export function nextCliAdoptionRetryMs(): number | undefined {
+  const agyLaunches = [...pendingCliLaunches.values()].filter((launch) => launch.cliName === AGY_BINARY_NAME);
+  return nextAgyFolderWaitEndMs(agyLaunches);
 }
 
 export function findSessionTerminal(sessionId: string): vscode.Terminal | undefined {
@@ -255,7 +281,31 @@ export function resumeCodexSession(codexSession: LiveSession, title: string, log
     return undefined;
   }
   log.appendLine(`Resuming Codex session ${codexSession.sessionId} in ${codexSession.cwd}`);
-  return launchCliTerminal(title, codexSession.cwd, codexSession.sessionId, resumeCommand, { [CLI_ENV_VAR]: CODEX_CLI_NAME });
+  return launchCliTerminal(title, codexSession.cwd, codexSession.sessionId, resumeCommand, { [CLI_ENV_VAR]: CODEX_BINARY_NAME });
+}
+
+export function resumeAgySession(
+  agySession: LiveSession,
+  agyCommand: string,
+  title: string,
+  log: vscode.OutputChannel,
+): vscode.Terminal | undefined {
+  const openTerminal = findSessionTerminal(agySession.sessionId);
+  if (openTerminal) {
+    openTerminal.show();
+    return openTerminal;
+  }
+  const resumeCommand = resumeAgyCommand(agyCommand, agySession.sessionId);
+  if (resumeCommand === undefined) {
+    void vscode.window.showErrorMessage(`Overseer: "${agySession.sessionId}" is not a conversation ID Antigravity can resume.`);
+    return undefined;
+  }
+  if (agySession.cwd === undefined || !fs.existsSync(agySession.cwd)) {
+    void vscode.window.showErrorMessage(`Overseer: can't find the folder Antigravity conversation ${agySession.sessionId} ran in.`);
+    return undefined;
+  }
+  log.appendLine(`Resuming Antigravity conversation ${agySession.sessionId} in ${agySession.cwd}`);
+  return launchCliTerminal(title, agySession.cwd, agySession.sessionId, resumeCommand, { [CLI_ENV_VAR]: AGY_BINARY_NAME });
 }
 
 export function startNewSession(

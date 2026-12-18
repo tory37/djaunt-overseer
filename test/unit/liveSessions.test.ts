@@ -35,7 +35,7 @@ describe("LiveSessionMonitor", () => {
   afterEach(() => monitors.splice(0).forEach((monitor) => monitor.dispose()));
 
   function monitorWith(runClaudeAgents: () => Promise<string>): LiveSessionMonitor {
-    const monitor = new LiveSessionMonitor(MISSING_HOME, MISSING_HOME, silentLog, runClaudeAgents, fakeScanner());
+    const monitor = new LiveSessionMonitor(MISSING_HOME, MISSING_HOME, MISSING_HOME, silentLog, runClaudeAgents, fakeScanner());
     monitors.push(monitor);
     return monitor;
   }
@@ -75,7 +75,7 @@ describe("LiveSessionMonitor", () => {
         return [codexSession()];
       },
     } as unknown as CodexSessionScanner;
-    const monitor = new LiveSessionMonitor(MISSING_HOME, MISSING_HOME, silentLog, async () => "[]", flakyScanner);
+    const monitor = new LiveSessionMonitor(MISSING_HOME, MISSING_HOME, MISSING_HOME, silentLog, async () => "[]", flakyScanner);
     monitors.push(monitor);
     await monitor.refresh();
 
@@ -99,7 +99,7 @@ describe("LiveSessionMonitor", () => {
         return [codexSession()];
       },
     } as unknown as CodexSessionScanner;
-    const monitor = new LiveSessionMonitor(MISSING_HOME, MISSING_HOME, silentLog, async () => "[]", gatedScanner);
+    const monitor = new LiveSessionMonitor(MISSING_HOME, MISSING_HOME, MISSING_HOME, silentLog, async () => "[]", gatedScanner);
     monitors.push(monitor);
 
     const refreshing = monitor.refresh();

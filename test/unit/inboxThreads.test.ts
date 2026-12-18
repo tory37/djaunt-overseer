@@ -29,8 +29,9 @@ describe("parseThreadLog", () => {
       peerModel: "gpt-6-luna",
     });
     const gemini = parseThreadLog("t1", header + " peer_kind=gemini");
-    expect(gemini.peerKind).toBe("gemini");
+    expect(gemini.peerKind).toBe("antigravity");
     expect(gemini.peerModel).toBeUndefined();
+    expect(parseThreadLog("t1", header + " peer_kind=antigravity").peerKind).toBe("antigravity");
     expect(parseThreadLog("t1", header + " peer_kind=codex-other").peerKind).toBeUndefined();
   });
 
@@ -128,6 +129,12 @@ describe("parseThreadLog drift", () => {
 
   it("skips arrow lines whose state is lowercase or part of a name", () => {
     expect(parseThreadLog("x", "a -> done-bot working: hi\na -> DONE-bot ok").messages).toEqual([]);
+  });
+
+  it("reads an optional peer_name from the header, with spaces, apart from peer", () => {
+    const header = "# t1 requester=release peer=codex-01a2 peer_name=Spike Runner mode=consult peer_kind=codex";
+    expect(parseThreadLog("t1", header)).toMatchObject({ peerName: "codex-01a2", peerDisplayName: "Spike Runner", peerKind: "codex" });
+    expect(parseThreadLog("t1", "# t1 requester=release peer=helper").peerDisplayName).toBeUndefined();
   });
 });
 

@@ -1,3 +1,5 @@
+import { CliLaunch, launchOfSession, pairLaunches, PairableSession, PairingWindow } from "./launchPairing";
+
 const CODEX_SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isCodexSessionId(sessionId: string): boolean {
@@ -8,30 +10,20 @@ export function resumeCodexCommand(sessionId: string): string | undefined {
   return isCodexSessionId(sessionId) ? `codex resume ${sessionId}` : undefined;
 }
 
-export const CODEX_MODELS = ["gpt-6-luna", "gpt-6.3-astra"];
-
-const CODEX_MODEL_PATTERN = /^[A-Za-z0-9._-]+$/;
+// Codex runs on its own default model; the user switches with /model inside the session.
+export const NEW_CODEX_SESSION_COMMAND = "codex";
 
 // Codex shows setup screens in a new folder before it writes the rollout, so a launch can precede its session by minutes.
-const LAUNCH_TO_SESSION_MAX_MS = 10 * 60_000;
+const CODEX_PAIRING_WINDOW: PairingWindow = { maxLaunchToSessionMs: 10 * 60_000, startClockSlackMs: 0, waitsForFolder: false };
 
 const UUID_V7_TIMESTAMP_HEX_LENGTH = 12;
 
-export interface CodexLaunch {
-  cwd: string;
-  model: string;
-  launchedAtMs: number;
-}
+export type CodexLaunch = CliLaunch;
 
 export interface CodexSessionCandidate {
   sessionId: string;
   cwd: string | undefined;
-  model?: string;
   isExecRun?: boolean;
-}
-
-export function newCodexSessionCommand(model: string): string | undefined {
-  return CODEX_MODEL_PATTERN.test(model) ? `codex -m ${model}` : undefined;
 }
 
 // Codex session ids are UUIDv7, whose first 48 bits are the creation time in ms.
@@ -42,50 +34,31 @@ export function codexSessionStartMs(sessionId: string): number | undefined {
   return parseInt(sessionId.replace(/-/g, "").slice(0, UUID_V7_TIMESTAMP_HEX_LENGTH), 16);
 }
 
-// Codex picks its own session id, so a launched terminal is tied to a session that starts in its folder after it.
-// An exec run in the same folder is never a launch's session, and a known model must be the one launched.
-export function launchOfCodexSession<T extends CodexLaunch>(launches: T[], codexSession: CodexSessionCandidate): T | undefined {
-  const sessionStartMs = codexSessionStartMs(codexSession.sessionId);
-  const sessionCwd = codexSession.cwd;
-  if (sessionStartMs === undefined || sessionCwd === undefined || codexSession.isExecRun === true) {
-    return undefined;
-  }
-  const candidates = launches.filter(
-    (launch) =>
-      sameFolder(launch.cwd, sessionCwd) &&
-      (codexSession.model === undefined || codexSession.model === launch.model) &&
-      launch.launchedAtMs <= sessionStartMs &&
-      sessionStartMs - launch.launchedAtMs < LAUNCH_TO_SESSION_MAX_MS,
-  );
-  return candidates.sort((left, right) => left.launchedAtMs - right.launchedAtMs)[0];
+// Codex always records its folder, so a session without one is never a launch's.
+function pairableCodexSession(codexSession: CodexSessionCandidate): PairableSession {
+  const startedAtMs = codexSession.cwd === undefined ? undefined : codexSessionStartMs(codexSession.sessionId);
+  return { ...codexSession, startedAtMs };
 }
 
-// Sessions take launches in start order, each the oldest one left, so two launches in one folder each get their own session.
+export function launchOfCodexSession<T extends CodexLaunch>(launches: T[], codexSession: CodexSessionCandidate): T | undefined {
+  return launchOfSession(launches, pairableCodexSession(codexSession), CODEX_PAIRING_WINDOW);
+}
+
 export function pairCodexLaunches<T extends CodexLaunch, S extends CodexSessionCandidate>(
   launches: T[],
   codexSessions: S[],
 ): { launch: T; codexSession: S }[] {
-  const unpairedLaunches = [...launches];
-  const sessionsByStart = [...codexSessions].sort(
-    (left, right) => (codexSessionStartMs(left.sessionId) ?? 0) - (codexSessionStartMs(right.sessionId) ?? 0),
-  );
-  const pairs: { launch: T; codexSession: S }[] = [];
-  for (const codexSession of sessionsByStart) {
-    const launch = launchOfCodexSession(unpairedLaunches, codexSession);
-    if (launch !== undefined) {
-      pairs.push({ launch, codexSession });
-      unpairedLaunches.splice(unpairedLaunches.indexOf(launch), 1);
-    }
-  }
-  return pairs;
-}
-
-function sameFolder(left: string, right: string): boolean {
-  const normalize = (folder: string) => folder.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
-  return normalize(left) === normalize(right);
+  const pairableSessions = codexSessions.map((codexSession) => ({ ...pairableCodexSession(codexSession), codexSession }));
+  return pairLaunches(launches, pairableSessions, CODEX_PAIRING_WINDOW).map(({ launch, session }) => ({
+    launch,
+    codexSession: session.codexSession,
+  }));
 }
 
 // Slash commands, `claude --resume`, forks, and transcript reads only work on Claude sessions.
-export function withoutCodexSessions<T extends { sessionId: string }>(sessions: T[], isCodexRow: (sessionId: string) => boolean): T[] {
-  return sessions.filter((session) => !isCodexRow(session.sessionId));
+export function withoutNonClaudeSessions<T extends { sessionId: string }>(
+  sessions: T[],
+  isNonClaudeRow: (sessionId: string) => boolean,
+): T[] {
+  return sessions.filter((session) => !isNonClaudeRow(session.sessionId));
 }

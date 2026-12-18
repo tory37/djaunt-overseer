@@ -7,15 +7,14 @@ import {
   CODEX_RECENT_MS,
   CodexLivenessEvidence,
   codexLiveSession,
-  codexRowTitles,
   codexStatus,
   emptyRolloutSummary,
   CODEX_STALLED_TURN_MS,
   isSameDaemonProcess,
   parseDaemonPidFile,
   rolloutDayDirs,
-  withCodexRows,
 } from "../../src/codexRollout";
+import { cliRowTitles, sessionRowText, withCliRows } from "../../src/cliSessions";
 import { CodexSessionScanner } from "../../src/codexSessions";
 
 const SESSION_ID = "01a286cb-7454-7061-a506-da49d62d2de1";
@@ -147,6 +146,22 @@ describe("codexLiveSession", () => {
   it("drops a rollout with no session_meta", () => {
     expect(codexLiveSession(emptyRolloutSummary(), evidence({}))).toBeUndefined();
   });
+
+  it("shows a subagent's rollout only while it runs a turn", () => {
+    const subagentMeta = rolloutLine(0, "session_meta", {
+      id: SESSION_ID,
+      cwd: "D:\\Code\\repo",
+      originator: "codex-tui",
+      parent_thread_id: "01a28989-2160-7462-98b3-5308d6daa9d9",
+    });
+    const [, ...turnLines] = rollout("codex-tui", { isFinished: false }).trimEnd().split("\n");
+    const runningSubagent = applyRolloutLines(emptyRolloutSummary(), [subagentMeta, ...turnLines].join("\n") + "\n");
+    const finishedSubagent = applyRolloutLines(runningSubagent, rolloutLine(9, "event_msg", { type: "task_complete" }) + "\n");
+
+    expect(runningSubagent.parentThreadId).toBe("01a28989-2160-7462-98b3-5308d6daa9d9");
+    expect(codexLiveSession(runningSubagent, evidence({}))?.status).toBe("busy");
+    expect(codexLiveSession(finishedSubagent, evidence({}))).toBeUndefined();
+  });
 });
 
 describe("codex rows", () => {
@@ -156,12 +171,39 @@ describe("codex rows", () => {
   )!;
 
   it("adds unpinned codex sessions after the pinned ones, once", () => {
-    expect(withCodexRows(["claude-1"], [codexSession])).toEqual(["claude-1", SESSION_ID]);
-    expect(withCodexRows([SESSION_ID, "claude-1"], [codexSession])).toEqual([SESSION_ID, "claude-1"]);
+    expect(withCliRows(["claude-1"], [codexSession])).toEqual(["claude-1", SESSION_ID]);
+    expect(withCliRows([SESSION_ID, "claude-1"], [codexSession])).toEqual([SESSION_ID, "claude-1"]);
+  });
+
+  it("titles an Antigravity row with its folder and model", () => {
+    const agySession = { ...codexSession, kind: "antigravity", cwd: "/home/me/repo", model: "gemini-4-hydrogen-high" };
+    expect(cliRowTitles([agySession])).toEqual({ [SESSION_ID]: "repo · gemini-4-hydrogen-high" });
   });
 
   it("titles a codex row with its folder and model", () => {
-    expect(codexRowTitles([{ ...codexSession, cwd: "/home/me/repo" }])).toEqual({ [SESSION_ID]: "Codex · repo · gpt-6-luna" });
+    expect(cliRowTitles([{ ...codexSession, cwd: "/home/me/repo" }])).toEqual({ [SESSION_ID]: "repo · gpt-6-luna" });
+  });
+
+  it("titles a codex row with its AI name when folder and model are unknown", () => {
+    expect(cliRowTitles([{ ...codexSession, cwd: undefined, model: undefined }])).toEqual({ [SESSION_ID]: "GPT" });
+  });
+
+  it("puts the AI before all row details and includes a known model in the hover", () => {
+    expect(sessionRowText(codexSession, ["READY", "watching", "2 copies running", ""])).toEqual({
+      description: "GPT · READY · watching · 2 copies running",
+      aiTooltip: "AI: GPT · gpt-6-luna",
+    });
+    expect(sessionRowText({ ...codexSession, kind: "antigravity", model: undefined }, [])).toEqual({
+      description: "Antigravity",
+      aiTooltip: "AI: Antigravity",
+    });
+  });
+
+  it("names Claude on interactive and suspended rows without a model", () => {
+    const interactive = { ...codexSession, kind: "interactive", model: undefined };
+    for (const session of [interactive, undefined]) {
+      expect(sessionRowText(session, ["", "ABC-123"])).toEqual({ description: "Claude · ABC-123", aiTooltip: "AI: Claude" });
+    }
   });
 });
 

@@ -1,4 +1,3 @@
-import * as path from "path";
 import { LiveSession, LiveStatus } from "./liveParse";
 
 export const CODEX_SESSION_KIND = "codex";
@@ -24,6 +23,7 @@ export interface CodexRolloutSummary {
   cwd: string | undefined;
   originator: string | undefined;
   model: string | undefined;
+  parentThreadId: string | undefined;
   isTurnOpen: boolean;
   lastEventMs: number | undefined;
 }
@@ -43,11 +43,19 @@ export interface CodexLivenessEvidence {
 interface RolloutLine {
   timestamp?: unknown;
   type?: unknown;
-  payload?: { type?: unknown; id?: unknown; cwd?: unknown; originator?: unknown; model?: unknown };
+  payload?: { type?: unknown; id?: unknown; cwd?: unknown; originator?: unknown; model?: unknown; parent_thread_id?: unknown };
 }
 
 export function emptyRolloutSummary(): CodexRolloutSummary {
-  return { sessionId: undefined, cwd: undefined, originator: undefined, model: undefined, isTurnOpen: false, lastEventMs: undefined };
+  return {
+    sessionId: undefined,
+    cwd: undefined,
+    originator: undefined,
+    model: undefined,
+    parentThreadId: undefined,
+    isTurnOpen: false,
+    lastEventMs: undefined,
+  };
 }
 
 // The rollout format is undocumented, so a line that doesn't parse is skipped and never throws.
@@ -81,6 +89,7 @@ function applyRolloutLine(summary: CodexRolloutSummary, line: RolloutLine): void
     summary.sessionId = typeof payload.id === "string" ? payload.id : summary.sessionId;
     summary.cwd = typeof payload.cwd === "string" ? payload.cwd : summary.cwd;
     summary.originator = typeof payload.originator === "string" ? payload.originator : summary.originator;
+    summary.parentThreadId = typeof payload.parent_thread_id === "string" ? payload.parent_thread_id : summary.parentThreadId;
   } else if (line.type === "turn_context" && typeof payload.model === "string") {
     summary.model = payload.model;
   } else if (line.type === "event_msg" && payload.type === "task_started") {
@@ -114,15 +123,16 @@ export function codexStatus(summary: CodexRolloutSummary, evidence: CodexLivenes
   return evidence.isDaemonAlive && daemonPredatesLastWrite ? "busy" : "idle";
 }
 
-// Exec runs are headless with nothing to open, so they are rows only while busy.
+// Exec runs are headless with nothing to open, and a subagent belongs to its parent's session, so both are rows only while busy.
 export function codexLiveSession(summary: CodexRolloutSummary, evidence: CodexLivenessEvidence): LiveSession | undefined {
   if (summary.sessionId === undefined) {
     return undefined;
   }
   const status = codexStatus(summary, evidence);
   const isExec = summary.originator === EXEC_ORIGINATOR;
+  const isSubagent = summary.parentThreadId !== undefined;
   const wasRecentlyUsed = summary.lastEventMs !== undefined && evidence.nowMs - summary.lastEventMs < CODEX_RECENT_MS;
-  const isRow = status === "busy" || (!isExec && wasRecentlyUsed);
+  const isRow = status === "busy" || (!isExec && !isSubagent && wasRecentlyUsed);
   if (!isRow) {
     return undefined;
   }
@@ -145,28 +155,6 @@ export function codexLiveSession(summary: CodexRolloutSummary, evidence: CodexLi
 
 export function isCodexSession(liveSession: LiveSession | undefined): boolean {
   return liveSession?.kind === CODEX_SESSION_KIND;
-}
-
-// Codex sessions have no Claude transcript to pin from, so a live one is a row without being pinned.
-export function withCodexRows(pinnedSessionIds: string[], codexSessions: LiveSession[]): string[] {
-  const pinnedIds = new Set(pinnedSessionIds);
-  const unpinnedCodexIds = codexSessions.map((codexSession) => codexSession.sessionId).filter((sessionId) => !pinnedIds.has(sessionId));
-  return [...pinnedSessionIds, ...unpinnedCodexIds];
-}
-
-export function codexRowTitles(codexSessions: LiveSession[]): Record<string, string> {
-  return Object.fromEntries(codexSessions.map((codexSession) => [codexSession.sessionId, codexRowTitle(codexSession)]));
-}
-
-function codexRowTitle(codexSession: LiveSession): string {
-  const folderName = codexSession.cwd === undefined ? undefined : path.basename(codexSession.cwd);
-  return ["Codex", folderName, codexSession.model].filter(Boolean).join(" · ");
-}
-
-// Every Claude row menu matches `session.`, so a Codex row's own prefix keeps Claude-only actions off it.
-export function sessionContextValue(state: string, isTitleLocked: boolean, isCodex: boolean): string {
-  const prefix = isCodex ? "codexSession" : "session";
-  return isTitleLocked ? `${prefix}.${state}.titleLocked` : `${prefix}.${state}`;
 }
 
 export function parseDaemonPidFile(pidFileText: string, platform: NodeJS.Platform = process.platform): CodexDaemon | undefined {

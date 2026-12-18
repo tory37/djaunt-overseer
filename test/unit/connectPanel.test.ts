@@ -29,7 +29,7 @@ describe("ConnectPanelProvider", () => {
     model = commsModel({});
     const commsMonitor = { get model() { return model; }, onDidChange: commsChange.event } as unknown as CommsMonitor;
     const liveMonitor = { all: () => [RELEASE, PEER], onDidChange: liveChange.event } as unknown as LiveSessionMonitor;
-    provider = new ConnectPanelProvider(new Uri("/extension") as never, claudeHome, commsMonitor, liveMonitor);
+    provider = new ConnectPanelProvider(new Uri("/extension") as never, claudeHome, commsMonitor, liveMonitor, () => undefined);
     view = new FakeWebviewView();
     provider.resolveWebviewView(view as never);
   });

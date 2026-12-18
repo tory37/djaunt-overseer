@@ -1,8 +1,8 @@
-export type SessionAi = { cli: "claude" } | { cli: "codex"; model: string };
+export type SessionAi = "claude" | "codex" | "antigravity";
 
 export interface InstalledClis {
-  isClaudeInstalled: boolean;
   isCodexInstalled: boolean;
+  isAntigravityInstalled: boolean;
 }
 
 export interface AiPickItem {
@@ -13,30 +13,35 @@ export interface AiPickItem {
 
 export type AiChoice = { kind: "auto"; ai: SessionAi } | { kind: "pick"; items: AiPickItem[] };
 
-const CLAUDE_ITEM: AiPickItem = { label: "Claude", description: "Claude Code CLI", ai: { cli: "claude" } };
+export const CODEX_BINARY_NAME = "codex";
+export const AGY_BINARY_NAME = "agy";
+
+const CLAUDE_ITEM: AiPickItem = { label: "Claude", description: "Claude Code CLI", ai: "claude" };
+const CODEX_ITEM: AiPickItem = { label: "GPT", description: "OpenAI Codex CLI", ai: "codex" };
+const ANTIGRAVITY_ITEM: AiPickItem = { label: "Antigravity", description: "Google Antigravity CLI", ai: "antigravity" };
+
+const AI_NAMES: Record<SessionAi, string> = { claude: "Claude", codex: "GPT", antigravity: "Antigravity" };
 
 export function sessionAiName(ai: SessionAi): string {
-  return ai.cli === "claude" ? "Claude" : "Codex";
+  return AI_NAMES[ai];
 }
 
-export async function detectInstalledClis(isOnPath: (binaryName: string) => Promise<boolean>): Promise<InstalledClis> {
-  const [isClaudeInstalled, isCodexInstalled] = await Promise.all([isOnPath("claude"), isOnPath("codex")]);
-  return { isClaudeInstalled, isCodexInstalled };
+export async function detectInstalledClis(isInstalled: (binaryName: string) => Promise<boolean>): Promise<InstalledClis> {
+  const [isCodexInstalled, isAntigravityInstalled] = await Promise.all([isInstalled(CODEX_BINARY_NAME), isInstalled(AGY_BINARY_NAME)]);
+  return { isCodexInstalled, isAntigravityInstalled };
 }
 
-// Without Codex the choice is Claude, even when Claude isn't found either, so New Session never blocks.
-export function aiChoice(installed: InstalledClis, codexModels: string[]): AiChoice {
-  if (!installed.isCodexInstalled) {
+// Claude is the default, so it is picked without asking when no other AI is found and is always in the list, unprobed:
+// a missed Claude detection must not start GPT or Antigravity unasked.
+export function aiChoice(installed: InstalledClis): AiChoice {
+  const otherItems = [
+    installed.isCodexInstalled ? CODEX_ITEM : undefined,
+    installed.isAntigravityInstalled ? ANTIGRAVITY_ITEM : undefined,
+  ].filter((item): item is AiPickItem => item !== undefined);
+  if (otherItems.length === 0) {
     return { kind: "auto", ai: CLAUDE_ITEM.ai };
   }
-  const codexItems = codexModels.map(
-    (model): AiPickItem => ({ label: `Codex · ${model}`, description: "OpenAI Codex CLI", ai: { cli: "codex", model } }),
-  );
-  const items = installed.isClaudeInstalled ? [CLAUDE_ITEM, ...codexItems] : codexItems;
-  if (items.length === 1) {
-    return { kind: "auto", ai: items[0].ai };
-  }
-  return { kind: "pick", items };
+  return { kind: "pick", items: [CLAUDE_ITEM, ...otherItems] };
 }
 
 export function cachedForMs<T>(load: () => Promise<T>, ttlMs: number, nowMs: () => number): () => Promise<T> {

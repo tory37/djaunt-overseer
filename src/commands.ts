@@ -6,7 +6,7 @@ import * as path from "path";
 import { displayTitle, SessionMeta } from "./indexer";
 import { tildePath } from "./paths";
 import { LiveSessionMonitor, resolveCliBinary } from "./liveSessions";
-import { aiChoice, cachedForMs, detectInstalledClis, InstalledClis, SessionAi, sessionAiName } from "./aiChoice";
+import { AGY_BINARY_NAME, aiChoice, cachedForMs, detectInstalledClis, InstalledClis, SessionAi, sessionAiName } from "./aiChoice";
 import { paneRunningPid, readPidChain, readTmuxPanes, readTty, TmuxPane } from "./processLocation";
 import { pickSession } from "./quickPick";
 import { Registry } from "./registry";
@@ -19,15 +19,19 @@ import {
   attachTmuxPane,
   findSessionTerminal,
   findTerminalByPid,
-  isCodexRow,
+  isNonClaudeRow,
   openShellTerminal,
+  resumeAgySession,
   resumeCodexSession,
   resumeSession,
   sendSlashCommand,
+  startNewAgySession,
   startNewCodexSession,
   startNewSession,
 } from "./terminals";
-import { CODEX_MODELS, withoutCodexSessions } from "./codexLaunch";
+import { withoutNonClaudeSessions } from "./codexLaunch";
+import { agyWindowsInstallPath, newAgySessionCommand } from "./agyLaunch";
+import { isAgySession } from "./agyTranscript";
 import { isCodexSession } from "./codexRollout";
 import { LiveSession } from "./liveParse";
 import { RepoTreeNode } from "./repoTree";
@@ -80,8 +84,12 @@ const CODEX_OTHER_CLIENT_RECENT_MS = 5 * 60_000;
 const DOUBLE_CLICK_WINDOW_MS = 400;
 const INSTALLED_CLIS_TTL_MS = 60_000;
 
+const agyCommand = cachedForMs(resolveAgyCommand, INSTALLED_CLIS_TTL_MS, Date.now);
 const installedClis = cachedForMs(
-  () => detectInstalledClis((binaryName) => resolveCliBinary(binaryName).then(() => true, () => false)),
+  () =>
+    detectInstalledClis((binaryName) =>
+      binaryName === AGY_BINARY_NAME ? agyCommand().then(isDefined) : resolveCliBinary(binaryName).then(() => true, () => false),
+    ),
   INSTALLED_CLIS_TTL_MS,
   Date.now,
 );
@@ -335,7 +343,26 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     resumeCodexSession(codexSession, title, log);
   };
 
-  const isCodexRowId = (sessionId: string): boolean => isCodexRow(sessionId, liveMonitor.get(sessionId));
+  // An Antigravity row exists only while some agy process holds the conversation, so with no terminal here it is open elsewhere.
+  const openAgySession = async (agySession: LiveSession, pinned: PinnedSession | undefined): Promise<void> => {
+    const title = pinned === undefined ? "Antigravity" : pinnedSessionTitle(pinned);
+    if (agySession.status === "busy") {
+      void vscode.window.showInformationMessage(`Overseer: "${title}" is mid-turn in another Antigravity window. Open it once it finishes.`);
+      return;
+    }
+    const choice = await vscode.window.showWarningMessage(
+      `"${title}" is open in another Antigravity window.`,
+      { modal: true, detail: "Switch to it there. Two windows on one conversation can interleave their turns." },
+      RESUME_ANYWAY_CHOICE,
+    );
+    if (choice !== RESUME_ANYWAY_CHOICE) {
+      return;
+    }
+    sessionPreview.close();
+    resumeAgySession(agySession, (await agyCommand()) ?? newAgySessionCommand(undefined), title, log);
+  };
+
+  const isNonClaudeRowId = (sessionId: string): boolean => isNonClaudeRow(sessionId, liveMonitor.get(sessionId));
 
   const pickDirectory = async (groupDirectories: string[], pickTitle: string): Promise<string | undefined> => {
     const workspaceDirectories = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
@@ -364,7 +391,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
   };
 
   const suspendSessionsAfterAsking = async (pinnedSessions: PinnedSession[]): Promise<void> => {
-    const runningSessions = withoutCodexSessions(runningClaudeSessions(pinnedSessions), isCodexRowId);
+    const runningSessions = withoutNonClaudeSessions(runningClaudeSessions(pinnedSessions), isNonClaudeRowId);
     const isConfirmed = await confirmStopBusySessions(
       busySessions(runningSessions, liveMonitor),
       SUSPEND_ANYWAY_CHOICE,
@@ -395,7 +422,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }
     terminal.show();
     await vscode.commands.executeCommand("workbench.action.terminal.renameWithArg", { name: newName });
-    if (pinned.terminal !== undefined || isCodexRowId(pinned.sessionId)) {
+    if (pinned.terminal !== undefined || isNonClaudeRowId(pinned.sessionId)) {
       return;
     }
     if (liveMonitor.get(pinned.sessionId)?.status === "busy") {
@@ -409,7 +436,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
 
   // Busy sessions are skipped because Claude drops input typed while it works.
   const sendToIdleSessions = async (sessions: PinnedSession[], slashCommand: string): Promise<void> => {
-    const idleTerminals = withoutCodexSessions(sessions, isCodexRowId)
+    const idleTerminals = withoutNonClaudeSessions(sessions, isNonClaudeRowId)
       .filter((pinned) => pinned.terminal === undefined)
       .filter((pinned) => liveMonitor.get(pinned.sessionId)?.status !== "busy")
       .map((pinned) => findSessionTerminal(pinned.sessionId))
@@ -670,6 +697,10 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
         await openCodexSession(liveSession, pinned);
         return;
       }
+      if (liveSession !== undefined && isAgySession(liveSession)) {
+        await openAgySession(liveSession, pinned);
+        return;
+      }
       if (pinned !== undefined && pinned.terminal === undefined && pinned.pending === undefined) {
         sessionPreview.show(sessionId);
       }
@@ -695,9 +726,19 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       if (sessionName === undefined) {
         return;
       }
-      if (sessionAi.cli === "codex") {
-        const groupRef = clickedNode?.kind === "group" && clickedNode.group.kind !== "ungrouped" ? clickedNode.group.ref : undefined;
-        startNewCodexSession(sessionAi.model, startDirectory, groupRef, sessionName === "" ? undefined : sessionName, log);
+      const groupRef = clickedNode?.kind === "group" && clickedNode.group.kind !== "ungrouped" ? clickedNode.group.ref : undefined;
+      if (sessionAi === "codex") {
+        startNewCodexSession(startDirectory, groupRef, sessionName === "" ? undefined : sessionName, log);
+        return;
+      }
+      if (sessionAi === "antigravity") {
+        startNewAgySession(
+          (await agyCommand()) ?? newAgySessionCommand(undefined),
+          startDirectory,
+          groupRef,
+          sessionName === "" ? undefined : sessionName,
+          log,
+        );
         return;
       }
       const sessionId = randomUUID();
@@ -854,8 +895,18 @@ export async function openRepoInSourceControl(repoRoot: string, log: vscode.Outp
   }
 }
 
+// Undefined when agy is neither on PATH nor at its Windows install path.
+async function resolveAgyCommand(): Promise<string | undefined> {
+  const isOnPath = await resolveCliBinary(AGY_BINARY_NAME).then(() => true, () => false);
+  if (isOnPath) {
+    return newAgySessionCommand(undefined);
+  }
+  const installPath = agyWindowsInstallPath(process.platform, process.env);
+  return installPath !== undefined && fs.existsSync(installPath) ? newAgySessionCommand(installPath) : undefined;
+}
+
 async function pickSessionAi(installed: InstalledClis, startDirectory: string): Promise<SessionAi | undefined> {
-  const choice = aiChoice(installed, CODEX_MODELS);
+  const choice = aiChoice(installed);
   if (choice.kind === "auto") {
     return choice.ai;
   }

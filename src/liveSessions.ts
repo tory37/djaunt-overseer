@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { LiveSession, LiveStatus, parseAgentsJson, sessionFileShowsBackgroundShell, turnStatus } from "./liveParse";
+import { agyBrainDir, agyPresenceDir, AgySessionScanner } from "./agySessions";
 import { CodexSessionScanner, codexSessionsDir } from "./codexSessions";
 import { executableNames, loginShellLookupCommand, resolveLoginShell } from "./loginShell";
 
@@ -10,25 +11,117 @@ const POLL_INTERVAL_MS = 15_000;
 const WATCH_DEBOUNCE_MS = 300;
 const COMMAND_TIMEOUT_MS = 10_000;
 
+interface SessionScanner {
+  scan(): Promise<LiveSession[]>;
+}
+
+interface WatchedDir {
+  dir: string;
+  isRecursive: boolean;
+}
+
+// Another AI's session files, scanned on their own: a change there says nothing about Claude or the other AIs.
+class CliSessionSource implements vscode.Disposable {
+  sessions: LiveSession[] = [];
+  hasCompletedScan = false;
+  private scanInFlight: Promise<LiveSession[]> | undefined;
+  private isRescanNeeded = false;
+  private readonly watchers = new Map<string, fs.FSWatcher>();
+  private readonly dirsWithLoggedWatchFailure = new Set<string>();
+  private watchDebounceTimer: NodeJS.Timeout | undefined;
+  private isDisposed = false;
+
+  constructor(
+    private readonly cliName: string,
+    private readonly scanner: SessionScanner,
+    private readonly watchedDirs: readonly WatchedDir[],
+    private readonly log: vscode.OutputChannel,
+    private readonly onWatchedChange: () => void,
+  ) {
+    this.watchMissing();
+  }
+
+  // Scans finish in the order they start, so storing each result as it lands never puts an older list over a newer one.
+  async update(): Promise<void> {
+    if (!this.isDisposed) {
+      this.watchMissing();
+    }
+    this.sessions = await this.scan();
+  }
+
+  // A scan already running may have read the files before the write that asked for this one, so it runs once more after.
+  // A failed scan keeps the last sessions, so one bad read doesn't drop every row.
+  private scan(): Promise<LiveSession[]> {
+    if (this.scanInFlight !== undefined) {
+      this.isRescanNeeded = true;
+      return this.scanInFlight;
+    }
+    this.scanInFlight = (async () => {
+      let sessions = this.sessions;
+      do {
+        this.isRescanNeeded = false;
+        try {
+          sessions = await this.scanner.scan();
+          this.hasCompletedScan = true;
+        } catch (error) {
+          this.log.appendLine(`${this.cliName} session scan failed: ${String(error)}`);
+        }
+      } while (this.isRescanNeeded && !this.isDisposed);
+      return sessions;
+    })().finally(() => {
+      this.scanInFlight = undefined;
+    });
+    return this.scanInFlight;
+  }
+
+  // A folder may not exist until the CLI first runs, so each poll tries again while it has no watcher.
+  private watchMissing(): void {
+    for (const watchedDir of this.watchedDirs.filter(({ dir }) => !this.watchers.has(dir))) {
+      this.watch(watchedDir);
+    }
+  }
+
+  private watch({ dir, isRecursive }: WatchedDir): void {
+    try {
+      const watcher = fs.watch(dir, { recursive: isRecursive }, () => {
+        clearTimeout(this.watchDebounceTimer);
+        this.watchDebounceTimer = setTimeout(this.onWatchedChange, WATCH_DEBOUNCE_MS);
+      });
+      watcher.on("error", (error) => {
+        this.log.appendLine(`Watch on ${dir} failed, polling until it can watch again: ${String(error)}`);
+        watcher.close();
+        if (this.watchers.get(dir) === watcher) {
+          this.watchers.delete(dir);
+        }
+      });
+      this.watchers.set(dir, watcher);
+      this.dirsWithLoggedWatchFailure.delete(dir);
+    } catch (error) {
+      if (!this.dirsWithLoggedWatchFailure.has(dir)) {
+        this.log.appendLine(`Can't watch ${dir} yet, polling only: ${String(error)}`);
+        this.dirsWithLoggedWatchFailure.add(dir);
+      }
+    }
+  }
+
+  dispose(): void {
+    clearTimeout(this.watchDebounceTimer);
+    this.isDisposed = true;
+    this.watchers.forEach((watcher) => watcher.close());
+  }
+}
+
 export class LiveSessionMonitor implements vscode.Disposable {
   private liveSessions = new Map<string, LiveSession>();
   private claudeBinary: string | undefined;
   private claudeSessions = new Map<string, LiveSession>();
-  private codexSessions: LiveSession[] = [];
   private refreshInFlight: Promise<Map<string, LiveSession>> | undefined;
-  private codexScanInFlight: Promise<LiveSession[]> | undefined;
-  private isCodexRescanNeeded = false;
-  private hasCompletedCodexScan = false;
   private readonly sessionsDirWatcher: fs.FSWatcher | undefined;
-  private codexSessionsDirWatcher: fs.FSWatcher | undefined;
-  private hasLoggedCodexWatchFailure = false;
-  private isDisposed = false;
   private watchDebounceTimer: NodeJS.Timeout | undefined;
-  private codexWatchDebounceTimer: NodeJS.Timeout | undefined;
   private readonly pollTimer: NodeJS.Timeout;
   private readonly sessionsDir: string;
-  private readonly codexSessionsDir: string;
-  private readonly codexScanner: CodexSessionScanner;
+  private readonly codexSource: CliSessionSource;
+  private readonly agySource: CliSessionSource;
   private readonly runClaudeAgents: () => Promise<string>;
   private readonly changeEmitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changeEmitter.event;
@@ -36,17 +129,25 @@ export class LiveSessionMonitor implements vscode.Disposable {
   constructor(
     claudeHome: string,
     codexHome: string,
+    agyHome: string,
     private readonly log: vscode.OutputChannel,
     runClaudeAgents?: () => Promise<string>,
-    codexScanner: CodexSessionScanner = new CodexSessionScanner(codexHome),
+    codexScanner: SessionScanner = new CodexSessionScanner(codexHome),
+    agyScanner: SessionScanner = new AgySessionScanner(agyHome),
   ) {
     this.runClaudeAgents = runClaudeAgents ?? (() => this.runClaude(["agents", "--json"]));
     this.sessionsDir = path.join(claudeHome, "sessions");
-    this.codexSessionsDir = codexSessionsDir(codexHome);
-    this.codexScanner = codexScanner;
+    // The CLIs append to files in subfolders as they work, so each whole tree is a change signal; agy's presence folder
+    // gets a lock file when a conversation opens.
+    const codexDirs = [{ dir: codexSessionsDir(codexHome), isRecursive: true }];
+    const agyDirs = [
+      { dir: agyBrainDir(agyHome), isRecursive: true },
+      { dir: agyPresenceDir(agyHome), isRecursive: false },
+    ];
+    this.codexSource = new CliSessionSource("Codex", codexScanner, codexDirs, log, () => void this.refreshCodex());
+    this.agySource = new CliSessionSource("Antigravity", agyScanner, agyDirs, log, () => void this.refreshAgy());
     this.pollTimer = setInterval(() => void this.refresh(), POLL_INTERVAL_MS);
     this.sessionsDirWatcher = this.watchSessionsDir();
-    this.watchCodexSessionsDir();
   }
 
   get(sessionId: string): LiveSession | undefined {
@@ -74,20 +175,26 @@ export class LiveSessionMonitor implements vscode.Disposable {
 
   // A Codex rollout change says nothing about Claude, so it rescans Codex only and keeps the last Claude sessions.
   async refreshCodex(): Promise<Map<string, LiveSession>> {
-    await this.updateCodexSessions();
+    await this.codexSource.update();
     return this.publish();
   }
 
-  hasScannedCodex(): boolean {
-    return this.hasCompletedCodexScan;
+  async refreshAgy(): Promise<Map<string, LiveSession>> {
+    await this.agySource.update();
+    return this.publish();
   }
 
-  // A missing or failing claude CLI keeps the last Claude sessions, so Codex rows still update.
+  hasScannedCliSessions(): boolean {
+    return this.codexSource.hasCompletedScan && this.agySource.hasCompletedScan;
+  }
+
+  // A missing or failing claude CLI keeps the last Claude sessions, so the other AIs' rows still update.
   private async runRefresh(): Promise<Map<string, LiveSession>> {
-    if (this.codexSessionsDirWatcher === undefined && !this.isDisposed) {
-      this.watchCodexSessionsDir();
-    }
-    const [claudeResult] = await Promise.allSettled([this.readClaudeSessions(), this.updateCodexSessions()]);
+    const [claudeResult] = await Promise.allSettled([
+      this.readClaudeSessions(),
+      this.codexSource.update(),
+      this.agySource.update(),
+    ]);
     if (claudeResult.status === "fulfilled") {
       this.claudeSessions = claudeResult.value;
     } else {
@@ -96,22 +203,17 @@ export class LiveSessionMonitor implements vscode.Disposable {
     return this.publish();
   }
 
-  // Scans finish in the order they start, so storing each result as it lands never puts an older list over a newer one.
-  private async updateCodexSessions(): Promise<void> {
-    this.codexSessions = await this.scanCodexSessions();
-  }
-
   private async readClaudeSessions(): Promise<Map<string, LiveSession>> {
     const claudeSessions = parseAgentsJson(await this.runClaudeAgents());
     await this.markBackgroundShells(claudeSessions);
     return claudeSessions;
   }
 
-  // A rollout grows on every Codex event, so fresh activity times are kept without firing a change for each one.
+  // A rollout or transcript grows on every event, so fresh activity times are kept without firing a change for each one.
   private publish(): Map<string, LiveSession> {
     const refreshedSessions = new Map(this.claudeSessions);
-    for (const codexSession of this.codexSessions) {
-      refreshedSessions.set(codexSession.sessionId, codexSession);
+    for (const cliSession of [...this.codexSource.sessions, ...this.agySource.sessions]) {
+      refreshedSessions.set(cliSession.sessionId, cliSession);
     }
     const hasChanged = !sameLiveSessions(this.liveSessions, refreshedSessions);
     this.liveSessions = refreshedSessions;
@@ -119,31 +221,6 @@ export class LiveSessionMonitor implements vscode.Disposable {
       this.changeEmitter.fire();
     }
     return this.liveSessions;
-  }
-
-  // A scan already running may have read the rollouts before the write that asked for this one, so it runs once more after.
-  // A failed scan keeps the last Codex sessions, so one bad read doesn't drop every Codex row.
-  private scanCodexSessions(): Promise<LiveSession[]> {
-    if (this.codexScanInFlight !== undefined) {
-      this.isCodexRescanNeeded = true;
-      return this.codexScanInFlight;
-    }
-    this.codexScanInFlight = (async () => {
-      let codexSessions = this.codexSessions;
-      do {
-        this.isCodexRescanNeeded = false;
-        try {
-          codexSessions = await this.codexScanner.scan();
-          this.hasCompletedCodexScan = true;
-        } catch (error) {
-          this.log.appendLine(`Codex session scan failed: ${String(error)}`);
-        }
-      } while (this.isCodexRescanNeeded && !this.isDisposed);
-      return codexSessions;
-    })().finally(() => {
-      this.codexScanInFlight = undefined;
-    });
-    return this.codexScanInFlight;
   }
 
   // An idle session can hold a background shell too, so every session's file is read; only a busy one counts as waiting.
@@ -173,31 +250,6 @@ export class LiveSessionMonitor implements vscode.Disposable {
     }
   }
 
-  // Codex appends to rollouts in dated subfolders as it works, so the whole tree is the change signal.
-  // The folder may not exist until Codex first runs, so each poll tries again while there is no watcher.
-  private watchCodexSessionsDir(): void {
-    try {
-      const watcher = fs.watch(this.codexSessionsDir, { recursive: true }, () => {
-        clearTimeout(this.codexWatchDebounceTimer);
-        this.codexWatchDebounceTimer = setTimeout(() => void this.refreshCodex(), WATCH_DEBOUNCE_MS);
-      });
-      watcher.on("error", (error) => {
-        this.log.appendLine(`Watch on ${this.codexSessionsDir} failed, polling until it can watch again: ${String(error)}`);
-        watcher.close();
-        if (this.codexSessionsDirWatcher === watcher) {
-          this.codexSessionsDirWatcher = undefined;
-        }
-      });
-      this.codexSessionsDirWatcher = watcher;
-      this.hasLoggedCodexWatchFailure = false;
-    } catch (error) {
-      if (!this.hasLoggedCodexWatchFailure) {
-        this.log.appendLine(`Can't watch ${this.codexSessionsDir} yet, polling only: ${String(error)}`);
-        this.hasLoggedCodexWatchFailure = true;
-      }
-    }
-  }
-
   private async runClaude(claudeArgs: string[]): Promise<string> {
     this.claudeBinary ??= await resolveClaudeBinary();
     return execFileText(this.claudeBinary, claudeArgs);
@@ -206,10 +258,9 @@ export class LiveSessionMonitor implements vscode.Disposable {
   dispose(): void {
     clearInterval(this.pollTimer);
     clearTimeout(this.watchDebounceTimer);
-    clearTimeout(this.codexWatchDebounceTimer);
-    this.isDisposed = true;
     this.sessionsDirWatcher?.close();
-    this.codexSessionsDirWatcher?.close();
+    this.codexSource.dispose();
+    this.agySource.dispose();
     this.changeEmitter.dispose();
   }
 }
@@ -280,6 +331,7 @@ function sameLiveSessions(left: Map<string, LiveSession>, right: Map<string, Liv
       rightSession.hasBackgroundShell !== leftSession.hasBackgroundShell ||
       rightSession.pid !== leftSession.pid ||
       rightSession.model !== leftSession.model ||
+      rightSession.cwd !== leftSession.cwd ||
       rightSession.processCount !== leftSession.processCount) {
       return false;
     }
