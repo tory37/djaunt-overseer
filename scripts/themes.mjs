@@ -54,7 +54,7 @@ export const THEMES = {
     hover: "#1D304B", select: "#253E60", inactiveSelect: "#1D324F",
     fg: "#F6F3E9", muted: "#BBCBE1", faint: "#91A5C2",
     accent: "#FFCA36", accentHi: "#FFDF77", onAccent: "#090F1C",
-    red: "#FF8985", orange: "#FFAD5C", yellow: "#FFCE51", green: "#69E1BA", blue: "#90C8FF", purple: "#C2AEFF", cyan: "#70E0EA", pink: "#FFA3C6",
+    red: "#FF8985", orange: "#FF9A52", yellow: "#FFCE51", green: "#69E1BA", blue: "#90C8FF", purple: "#C2AEFF", cyan: "#70E0EA", pink: "#FFA3C6",
     kw: "#FF927E", fn: "#90C8FF", str: "#FFDA75", num: "#C2AEFF", type: "#70E0EA", cnst: "#C2AEFF", prop: "#E0E9F7", cmt: "#91A5C2", punc: "#BBCBE1",
     roles: { secondary: "blue", param: "cyan", tag: "orange", attr: "yellow", brackets: ["blue", "orange", "cyan", "purple"], elsewhere: "purple", duplicate: "red", ready: "orange", groupIcons: ["blue", "orange", "cyan", "purple"] },
   },

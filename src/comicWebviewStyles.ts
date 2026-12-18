@@ -185,7 +185,7 @@ export function comicConversationCss(mediaUri: string): string {
     .cable .wire { width: clamp(20px, 5vw, 56px); background: var(--c); }
     .wire i { background: var(--comic-paper); }
     .btn { height: 28px; font-size: 14px; background: var(--comic-ink); }
-    .btn:hover { filter: brightness(1.6); }
+    .btn:hover { background: color-mix(in srgb, var(--comic-ink), white 18%); }
     .brief {
       margin: 16px;
       padding: 12px 16px;
