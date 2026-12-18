@@ -19,8 +19,7 @@ import { Registry } from "./registry";
 import { sessionDirectory } from "./repoSet";
 import { SessionFocusTracker } from "./sessionFocus";
 import { SessionIndex } from "./sessionIndex";
-import { isCodexSession } from "./codexRollout";
-import { findSessionTerminal, sendSlashCommand, startNewSession, suspendTerminal } from "./terminals";
+import { findSessionTerminal, isCodexRow, sendSlashCommand, startNewSession, suspendTerminal } from "./terminals";
 import { TreeNode } from "./tree";
 
 export interface HandoffDependencies {
@@ -63,7 +62,7 @@ export function registerHandoffCommands(dependencies: HandoffDependencies): vsco
 
   // Claude drops input typed while it works, and a session running elsewhere has no terminal to type into.
   const idleTerminalOf = (sessionId: string, action: string): vscode.Terminal | undefined => {
-    if (isCodexSession(liveMonitor.get(sessionId))) {
+    if (isCodexRow(sessionId, liveMonitor.get(sessionId))) {
       void vscode.window.showInformationMessage(`Overseer: ${action} works only on Claude sessions.`);
       return undefined;
     }

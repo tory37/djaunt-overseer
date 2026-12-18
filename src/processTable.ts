@@ -75,6 +75,26 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+export function readWindowsProcessCreatedAtMs(pid: number): Promise<number | undefined> {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return Promise.resolve(undefined);
+  }
+  const creationScript =
+    `$process = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; ` +
+    "if ($process -and $process.CreationDate) { ([DateTimeOffset]$process.CreationDate).ToUnixTimeMilliseconds() }";
+  return new Promise((resolve) => {
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", creationScript],
+      { timeout: PROCESS_TABLE_TIMEOUT_MS, windowsHide: true },
+      (error, stdout) => {
+        const createdAtMs = Number(String(stdout).trim());
+        resolve(error || String(stdout).trim() === "" || Number.isNaN(createdAtMs) ? undefined : createdAtMs);
+      },
+    );
+  });
+}
+
 function readWindowsProcessTable(): Promise<Map<number, ProcessEntry>> {
   return new Promise((resolve) => {
     execFile(

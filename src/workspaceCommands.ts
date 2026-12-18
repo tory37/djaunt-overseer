@@ -7,7 +7,8 @@ import { Registry } from "./registry";
 import { SessionIndex } from "./sessionIndex";
 import { closeEditorTabs, confirmSaveDirtyTabs, reopenEditorTabs, snapshotEditorTabs } from "./editorTabs";
 import { busySessions, confirmStopBusySessions, runningClaudeSessions, suspendSessions } from "./suspend";
-import { findSessionTerminal, openShellTerminal, resumeSession } from "./terminals";
+import { findSessionTerminal, isCodexRow, openShellTerminal, resumeSession } from "./terminals";
+import { withoutCodexSessions } from "./codexLaunch";
 import {
   DEFAULT_WORKSPACE_ID,
   EMPTY_WORKSPACE_SNAPSHOT,
@@ -96,7 +97,9 @@ export function registerWorkspaceCommands(dependencies: WorkspaceDependencies): 
     }
     await liveMonitor.refresh();
     const currentSessions = pinnedSessions();
-    const runningSessions = runningClaudeSessions(currentSessions);
+    const runningSessions = withoutCodexSessions(runningClaudeSessions(currentSessions), (sessionId) =>
+      isCodexRow(sessionId, liveMonitor.get(sessionId)),
+    );
     const isConfirmed = await confirmStopBusySessions(
       busySessions(runningSessions, liveMonitor),
       SWITCH_ANYWAY_CHOICE,

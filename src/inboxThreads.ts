@@ -85,9 +85,9 @@ export function parseThreadState(stateText: string): ThreadState | undefined {
 export function parseThreadLog(threadId: string, logText: string): ThreadLog {
   const loggedMessages: LoggedMessage[] = [];
   const lines = logText.split("\n");
-  const firstLine = lines[0].trim();
+  const firstLine = lines.find((line) => line.trim() !== "")?.trim() ?? "";
   const header = firstLine.startsWith("# ") ? firstLine : "";
-  const peerKind = PEER_KIND_PATTERN.exec(header)?.[1];
+  const peerKind = PEER_KIND_PATTERN.exec(header)?.[1]?.toLowerCase();
   let headerRequester: string | undefined;
   let firstSender: string | undefined;
   for (const rawLine of lines) {

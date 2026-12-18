@@ -30,7 +30,14 @@ import { registerSettingsCommands } from "./settingsCommands";
 import { SettingsPanel } from "./settingsPanel";
 import { jiraProjectRefresher, registerStatusCommands } from "./statusCommands";
 import { StatusConfig } from "./statusConfig";
-import { adoptCodexTerminals, matchTerminalsToSessions, sessionIdOfTerminal } from "./terminals";
+import {
+  AdoptedCodexLaunch,
+  adoptCodexTerminals,
+  matchTerminalsToSessions,
+  sessionIdOfTerminal,
+  useCodexAdoptionStore,
+} from "./terminals";
+import { isCodexSession } from "./codexRollout";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
 import { RepoService } from "./repoService";
@@ -63,6 +70,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const configuredClaudeHome = vscode.workspace.getConfiguration("overseer").get<string>("claudeHome");
   const claudeHome = configuredClaudeHome || defaultClaudeHome();
   const sessionIndex = new SessionIndex(claudeHome, context.globalStorageUri.fsPath, log);
+  useCodexAdoptionStore(context.workspaceState);
   const liveMonitor = new LiveSessionMonitor(claudeHome, defaultCodexHome(), log);
   const registry = new Registry(context.globalState);
   const findIndexedSession = (sessionId: string) =>
@@ -172,11 +180,23 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   // Unsaved sessions sort by recency, so each one gets a saved place once; otherwise a finished turn moves it to the top.
   const saveUnorderedSessions = async (): Promise<void> => {
-    const shownSessionIds = pinnedSessions().map((pinned) => pinned.sessionId);
+    // Codex rows come and go with their rollouts, so they never take a saved place.
+    const shownSessionIds = pinnedSessions()
+      .filter((pinned) => !isCodexSession(liveMonitor.get(pinned.sessionId)))
+      .map((pinned) => pinned.sessionId);
     const savedOrder = registry.sessionOrder();
     const completedOrder = withUnorderedIdsFirst(savedOrder, shownSessionIds);
     if (completedOrder !== savedOrder) {
       await registry.setSessionOrder(completedOrder);
+    }
+  };
+  const assignAdoptedCodexSessions = async (adoptedLaunches: AdoptedCodexLaunch[]): Promise<void> => {
+    const groupedLaunches = adoptedLaunches.filter((adoptedLaunch) => adoptedLaunch.groupRef !== undefined);
+    for (const { sessionId, groupRef } of groupedLaunches) {
+      await registry.assign([sessionId], groupRef!);
+    }
+    if (groupedLaunches.length > 0) {
+      refreshTree();
     }
   };
   const refreshTree = (): void => {
@@ -410,7 +430,7 @@ export function activate(context: vscode.ExtensionContext): void {
     new ConversationPanels(context.extensionUri, commsMonitor, liveMonitor),
     ...registerConnectNotifications(commsMonitor, liveMonitor),
     liveMonitor.onDidChange(() => {
-      adoptCodexTerminals(liveMonitor.all());
+      void assignAdoptedCodexSessions(adoptCodexTerminals(liveMonitor.all()));
       updateReadySessions();
       refreshTree();
       void adoptRevivedTerminals();

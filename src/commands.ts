@@ -18,6 +18,7 @@ import {
   attachTmuxPane,
   findSessionTerminal,
   findTerminalByPid,
+  isCodexRow,
   openShellTerminal,
   resumeCodexSession,
   resumeSession,
@@ -72,6 +73,9 @@ const OPEN_PANE_OR_FORK_DETAIL =
 const OTHER_WINDOW_DETAIL =
   "VS Code can't focus a terminal in another window or app, so switch to it there. Resuming it here would run two copies of the same conversation, so fork a copy with its own session ID instead.";
 const SUSPEND_ANYWAY_CHOICE = "Suspend Anyway";
+const RESUME_ANYWAY_CHOICE = "Resume Anyway";
+// Codex has no per-session process to ask, so a session written to this recently may still be open in another client.
+const CODEX_OTHER_CLIENT_RECENT_MS = 5 * 60_000;
 const DOUBLE_CLICK_WINDOW_MS = 400;
 const RECENT_DIRECTORY_LIMIT = 12;
 const USAGE_TAIL_BYTES = 64 * 1024;
@@ -307,9 +311,23 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       void vscode.window.showInformationMessage(`Overseer: "${title}" is mid-turn in another Codex window. Open it once it finishes.`);
       return;
     }
+    const wasRecentlyUsed =
+      codexSession.lastActivityMs !== undefined && Date.now() - codexSession.lastActivityMs < CODEX_OTHER_CLIENT_RECENT_MS;
+    if (findSessionTerminal(codexSession.sessionId) === undefined && wasRecentlyUsed) {
+      const choice = await vscode.window.showWarningMessage(
+        `"${title}" was used in the last few minutes and may be open in another Codex client.`,
+        { modal: true, detail: "Two clients on one session can interleave their turns." },
+        RESUME_ANYWAY_CHOICE,
+      );
+      if (choice !== RESUME_ANYWAY_CHOICE) {
+        return;
+      }
+    }
     sessionPreview.close();
     resumeCodexSession(codexSession, title, log);
   };
+
+  const isCodexRowId = (sessionId: string): boolean => isCodexRow(sessionId, liveMonitor.get(sessionId));
 
   const pickDirectory = async (groupDirectories: string[], pickTitle: string): Promise<string | undefined> => {
     const workspaceDirectories = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
@@ -338,7 +356,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
   };
 
   const suspendSessionsAfterAsking = async (pinnedSessions: PinnedSession[]): Promise<void> => {
-    const runningSessions = withoutCodexSessions(runningClaudeSessions(pinnedSessions), (sessionId) => liveMonitor.get(sessionId));
+    const runningSessions = withoutCodexSessions(runningClaudeSessions(pinnedSessions), isCodexRowId);
     const isConfirmed = await confirmStopBusySessions(
       busySessions(runningSessions, liveMonitor),
       SUSPEND_ANYWAY_CHOICE,
@@ -369,7 +387,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }
     terminal.show();
     await vscode.commands.executeCommand("workbench.action.terminal.renameWithArg", { name: newName });
-    if (pinned.terminal !== undefined || isCodexSession(liveMonitor.get(pinned.sessionId))) {
+    if (pinned.terminal !== undefined || isCodexRowId(pinned.sessionId)) {
       return;
     }
     if (liveMonitor.get(pinned.sessionId)?.status === "busy") {
@@ -383,7 +401,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
 
   // Busy sessions are skipped because Claude drops input typed while it works.
   const sendToIdleSessions = async (sessions: PinnedSession[], slashCommand: string): Promise<void> => {
-    const idleTerminals = withoutCodexSessions(sessions, (sessionId) => liveMonitor.get(sessionId))
+    const idleTerminals = withoutCodexSessions(sessions, isCodexRowId)
       .filter((pinned) => pinned.terminal === undefined)
       .filter((pinned) => liveMonitor.get(pinned.sessionId)?.status !== "busy")
       .map((pinned) => findSessionTerminal(pinned.sessionId))
@@ -688,7 +706,8 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       if (pickedModel === undefined) {
         return;
       }
-      startNewCodexSession(pickedModel, startDirectory, log);
+      const groupRef = clickedNode?.kind === "group" && clickedNode.group.kind !== "ungrouped" ? clickedNode.group.ref : undefined;
+      startNewCodexSession(pickedModel, startDirectory, groupRef, log);
     }),
     vscode.commands.registerCommand("overseer.jira.startSession", async (ticket?: TicketStartFields) => {
       if (ticket?.key === undefined) {

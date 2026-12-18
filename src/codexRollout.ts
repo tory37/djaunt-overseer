@@ -5,8 +5,13 @@ export const CODEX_SESSION_KIND = "codex";
 
 const EXEC_ORIGINATOR = "codex_exec";
 
-// An exec run writes token counts and tool items as it works, so two quiet minutes in an open turn mean its process is gone.
-export const EXEC_QUIET_MS = 2 * 60_000;
+// A tool call can run silently for minutes, so only ten quiet minutes in an open turn mean its process is gone or was interrupted.
+export const CODEX_STALLED_TURN_MS = 10 * 60_000;
+
+// The pid file and the process table round the start time differently, so they may disagree slightly.
+const DAEMON_START_TOLERANCE_MS = 5_000;
+
+const TURN_END_EVENT_PATTERN = /abort|interrupt/;
 
 // Codex has no per-session process to ask, so an idle interactive session stays a row only while it was recently used.
 export const CODEX_RECENT_MS = 2 * 60 * 60_000;
@@ -82,6 +87,8 @@ function applyRolloutLine(summary: CodexRolloutSummary, line: RolloutLine): void
     summary.isTurnOpen = true;
   } else if (line.type === "event_msg" && payload.type === "task_complete") {
     summary.isTurnOpen = false;
+  } else if (line.type === "event_msg" && typeof payload.type === "string" && TURN_END_EVENT_PATTERN.test(payload.type)) {
+    summary.isTurnOpen = false;
   }
 }
 
@@ -90,9 +97,14 @@ export function codexStatus(summary: CodexRolloutSummary, evidence: CodexLivenes
   if (!summary.isTurnOpen) {
     return "idle";
   }
+  const isStillGrowing = evidence.lastGrowthMs !== undefined && evidence.nowMs - evidence.lastGrowthMs < CODEX_STALLED_TURN_MS;
   if (summary.originator === EXEC_ORIGINATOR) {
-    const isStillGrowing = evidence.lastGrowthMs !== undefined && evidence.nowMs - evidence.lastGrowthMs < EXEC_QUIET_MS;
     return isStillGrowing ? "busy" : "idle";
+  }
+  // An interrupt may write no event we know, so a long-silent open turn reads idle even with the daemon up.
+  const hasStalled = evidence.lastGrowthMs !== undefined && !isStillGrowing;
+  if (hasStalled) {
+    return "idle";
   }
   // A daemon started after the turn's last write is a restart, so it is not running that turn.
   const daemonPredatesLastWrite =
@@ -126,6 +138,8 @@ export function codexLiveSession(summary: CodexRolloutSummary, evidence: CodexLi
     cwd: summary.cwd,
     processCount: 1,
     model: summary.model,
+    isExecRun: isExec,
+    lastActivityMs: summary.lastEventMs,
   };
 }
 
@@ -155,7 +169,7 @@ export function sessionContextValue(state: string, isTitleLocked: boolean, isCod
   return isTitleLocked ? `${prefix}.${state}.titleLocked` : `${prefix}.${state}`;
 }
 
-export function parseDaemonPidFile(pidFileText: string): CodexDaemon | undefined {
+export function parseDaemonPidFile(pidFileText: string, platform: NodeJS.Platform = process.platform): CodexDaemon | undefined {
   let pidFile: unknown;
   try {
     pidFile = JSON.parse(pidFileText);
@@ -169,7 +183,18 @@ export function parseDaemonPidFile(pidFileText: string): CodexDaemon | undefined
   if (typeof pid !== "number") {
     return undefined;
   }
-  return { pid, startedAtMs: windowsFiletimeToMs(processStartTime) };
+  return { pid, startedAtMs: platform === "win32" ? windowsFiletimeToMs(processStartTime) : undefined };
+}
+
+// The OS reuses pids, so a live pid is the daemon only when it was created when the pid file says.
+export function isSameDaemonProcess(daemonStartedAtMs: number, processCreatedAtMs: number | undefined): boolean {
+  return processCreatedAtMs !== undefined && Math.abs(processCreatedAtMs - daemonStartedAtMs) <= DAEMON_START_TOLERANCE_MS;
+}
+
+// A tail read starts mid-line, so everything up to its first newline is dropped.
+export function withoutPartialFirstLine(tailText: string): string {
+  const firstNewlineIndex = tailText.indexOf("\n");
+  return firstNewlineIndex === -1 ? "" : tailText.slice(firstNewlineIndex + 1);
 }
 
 // On Windows the daemon writes its start time as a FILETIME: 100 ns ticks since 1601.

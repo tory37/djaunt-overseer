@@ -34,6 +34,11 @@ describe("parseThreadLog", () => {
     expect(parseThreadLog("t1", header + " peer_kind=codex-other").peerKind).toBeUndefined();
   });
 
+  it("reads the header after leading blank lines and any peer kind case", () => {
+    const log = parseThreadLog("t1", "\n  \n# t1 requester=release peer=connect-peer peer_kind=Codex\n- a -> b WORKING: go");
+    expect(log).toMatchObject({ peerName: "connect-peer", peerKind: "codex" });
+  });
+
   it("leaves old logs untagged even when progress mentions peer metadata", () => {
     const log = parseThreadLog("t1", "a -> b WORKING: parsing peer_kind=codex peer_model=gpt-6-luna");
     expect(log.peerKind).toBeUndefined();

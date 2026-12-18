@@ -10,10 +10,12 @@ import {
   codexRowTitles,
   codexStatus,
   emptyRolloutSummary,
-  EXEC_QUIET_MS,
+  CODEX_STALLED_TURN_MS,
+  isSameDaemonProcess,
   parseDaemonPidFile,
   rolloutDayDirs,
   withCodexRows,
+  withoutPartialFirstLine,
 } from "../../src/codexRollout";
 import { CodexSessionScanner } from "../../src/codexSessions";
 
@@ -70,6 +72,25 @@ describe("applyRolloutLines", () => {
 
     expect(summary).toMatchObject({ sessionId: SESSION_ID, model: "gpt-6-luna", isTurnOpen: false });
   });
+
+  it("closes the turn on an abort or interrupt event", () => {
+    for (const endType of ["turn_aborted", "turn_interrupted"]) {
+      const text = rollout("codex-tui", { isFinished: false }) + rolloutLine(5, "event_msg", { type: endType }) + "\n";
+
+      expect(applyRolloutLines(emptyRolloutSummary(), text).isTurnOpen).toBe(false);
+    }
+  });
+
+  it("reads a head line plus a tail that starts mid-line", () => {
+    const [metaLine, ...turnLines] = rollout("codex-tui", { isFinished: false }).trimEnd().split("\n");
+    const cutLine = rolloutLine(1, "response_item", { type: "message" }).slice(10);
+    const tailStartingMidLine = [cutLine, ...turnLines, rolloutLine(6, "turn_context", { model: "gpt-6.3-astra" })].join("\n") + "\n";
+
+    const summary = applyRolloutLines(emptyRolloutSummary(), metaLine + "\n" + withoutPartialFirstLine(tailStartingMidLine));
+
+    expect(summary).toMatchObject({ sessionId: SESSION_ID, model: "gpt-6.3-astra", isTurnOpen: true });
+    expect(withoutPartialFirstLine("no newline yet")).toBe("");
+  });
 });
 
 describe("codexStatus", () => {
@@ -96,8 +117,19 @@ describe("codexStatus", () => {
   it("is busy for an exec run only while its rollout keeps growing", () => {
     const nowMs = TURN_START_MS + 10 * 60_000;
     expect(codexStatus(openExec, evidence({ nowMs, lastGrowthMs: nowMs - 5_000 }))).toBe("busy");
-    expect(codexStatus(openExec, evidence({ nowMs, lastGrowthMs: nowMs - EXEC_QUIET_MS - 1 }))).toBe("idle");
+    expect(codexStatus(openExec, evidence({ nowMs, lastGrowthMs: nowMs - CODEX_STALLED_TURN_MS - 1 }))).toBe("idle");
     expect(codexStatus(openExec, evidence({ nowMs, lastGrowthMs: undefined }))).toBe("idle");
+  });
+
+  it("keeps an exec run busy through a long silent tool call", () => {
+    const nowMs = TURN_START_MS + 20 * 60_000;
+    expect(codexStatus(openExec, evidence({ nowMs, lastGrowthMs: nowMs - 8 * 60_000 }))).toBe("busy");
+  });
+
+  it("is idle for an open interactive turn with no growth past the stalled window", () => {
+    const nowMs = TURN_START_MS + 30 * 60_000;
+    expect(codexStatus(openTui, evidence({ nowMs, lastGrowthMs: nowMs - 60_000 }))).toBe("busy");
+    expect(codexStatus(openTui, evidence({ nowMs, lastGrowthMs: nowMs - CODEX_STALLED_TURN_MS - 1 }))).toBe("idle");
   });
 });
 
@@ -147,10 +179,23 @@ describe("codex rows", () => {
 
 describe("parseDaemonPidFile", () => {
   it("reads the pid and the Windows FILETIME start", () => {
-    const daemon = parseDaemonPidFile(JSON.stringify({ pid: 25360, processStartTime: "134420320696496678" }));
+    const daemon = parseDaemonPidFile(JSON.stringify({ pid: 25360, processStartTime: "134420320696496678" }), "win32");
 
     expect(daemon?.pid).toBe(25360);
     expect(new Date(daemon!.startedAtMs!).toISOString()).toBe("2026-12-18T01:47:49.649Z");
+  });
+
+  it("reads the start time as a FILETIME only on Windows", () => {
+    expect(parseDaemonPidFile(JSON.stringify({ pid: 25360, processStartTime: "134420320696496678" }), "linux")).toEqual({
+      pid: 25360,
+      startedAtMs: undefined,
+    });
+  });
+
+  it("matches the daemon to its process only by creation time", () => {
+    expect(isSameDaemonProcess(1_000_000, 1_000_900)).toBe(true);
+    expect(isSameDaemonProcess(1_000_000, 1_000_000 + 60_000)).toBe(false);
+    expect(isSameDaemonProcess(1_000_000, undefined)).toBe(false);
   });
 
   it("tolerates junk", () => {
@@ -187,8 +232,8 @@ describe("CodexSessionScanner", () => {
 
     expect((await scanner.scan(nowMs)).map((session) => session.status)).toEqual(["busy"]);
     fs.appendFileSync(rolloutPath, rolloutLine(70, "event_msg", { type: "token_count" }) + "\n");
-    expect((await scanner.scan(nowMs + EXEC_QUIET_MS)).map((session) => session.status)).toEqual(["busy"]);
-    expect(await scanner.scan(nowMs + 3 * EXEC_QUIET_MS)).toEqual([]);
+    expect((await scanner.scan(nowMs + CODEX_STALLED_TURN_MS)).map((session) => session.status)).toEqual(["busy"]);
+    expect(await scanner.scan(nowMs + 3 * CODEX_STALLED_TURN_MS)).toEqual([]);
   });
 
   it("reads a half-written last line only once it ends", async () => {
@@ -202,5 +247,35 @@ describe("CodexSessionScanner", () => {
     expect((await scanner.scan(nowMs)).map((session) => session.model)).toEqual(["gpt-6-luna"]);
     fs.appendFileSync(rolloutPath, modelSwitch.slice(20) + "\n");
     expect((await scanner.scan(nowMs)).map((session) => session.model)).toEqual(["gpt-6.3-astra"]);
+  });
+
+  it("reads only the head and tail of a large rollout on first sight", async () => {
+    const nowMs = TURN_START_MS + 60_000;
+    const [metaLine, ...turnLines] = rollout("codex-tui", { isFinished: false }).trimEnd().split("\n");
+    const fillerLine = rolloutLine(1, "response_item", { type: "message", text: "x".repeat(200) });
+    const fillerLines = Array.from({ length: 8_000 }, () => fillerLine);
+    const rolloutText = [metaLine, ...fillerLines, ...turnLines, rolloutLine(5, "turn_context", { model: "gpt-6.3-astra" })].join("\n") + "\n";
+    expect(rolloutText.length).toBeGreaterThan(1024 * 1024);
+    const { codexHome } = codexHomeWithRollout(rolloutText, nowMs);
+
+    const [codexSession] = await new CodexSessionScanner(codexHome).scan(nowMs);
+
+    expect(codexSession).toMatchObject({ sessionId: SESSION_ID, cwd: "D:\\Code\\repo", model: "gpt-6.3-astra" });
+  });
+
+  it("counts a daemon pid busy only when its process was created when the pid file says", async () => {
+    const nowMs = TURN_START_MS + 60_000;
+    const daemonStartedAtMs = TURN_START_MS - 60_000;
+    const { codexHome } = codexHomeWithRollout(rollout("codex-tui", { isFinished: false }), nowMs);
+    const daemonDir = path.join(codexHome, "app-server-daemon");
+    fs.mkdirSync(daemonDir);
+    const processStartTime = String((BigInt(daemonStartedAtMs) + BigInt(11_644_473_600_000)) * BigInt(10_000));
+    fs.writeFileSync(path.join(daemonDir, "daemon.pid"), JSON.stringify({ pid: process.pid, processStartTime }));
+
+    const reusedPidScanner = new CodexSessionScanner(codexHome, "win32", async () => daemonStartedAtMs + 3_600_000);
+    const daemonScanner = new CodexSessionScanner(codexHome, "win32", async () => daemonStartedAtMs + 500);
+
+    expect((await reusedPidScanner.scan(nowMs)).map((session) => session.status)).toEqual(["idle"]);
+    expect((await daemonScanner.scan(nowMs)).map((session) => session.status)).toEqual(["busy"]);
   });
 });
