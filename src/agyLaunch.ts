@@ -23,11 +23,13 @@ export function resumeAgyCommand(agyCommand: string, conversationId: string): st
 }
 
 // agy creates the conversation only when the first prompt is sent, so a launch can precede it by as long as the user waits.
-const AGY_PAIRING_WINDOW: PairingWindow = { maxLaunchToSessionMs: 30 * 60_000, startClockSlackMs: 1_000 };
+// Its folder comes from a separate process log that can land after the transcript, so pairing waits for it.
+const AGY_PAIRING_WINDOW: PairingWindow = { maxLaunchToSessionMs: 30 * 60_000, startClockSlackMs: 1_000, waitsForFolder: true };
 
 export function pairAgyLaunches<T extends CliLaunch, S extends PairableSession>(
   launches: T[],
   agySessions: S[],
+  nowMs: number = Date.now(),
 ): { launch: T; session: S }[] {
-  return pairLaunches(launches, agySessions, AGY_PAIRING_WINDOW);
+  return pairLaunches(launches, agySessions, AGY_PAIRING_WINDOW, nowMs);
 }

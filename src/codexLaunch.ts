@@ -14,7 +14,7 @@ export function resumeCodexCommand(sessionId: string): string | undefined {
 export const NEW_CODEX_SESSION_COMMAND = "codex";
 
 // Codex shows setup screens in a new folder before it writes the rollout, so a launch can precede its session by minutes.
-const CODEX_PAIRING_WINDOW: PairingWindow = { maxLaunchToSessionMs: 10 * 60_000, startClockSlackMs: 0 };
+const CODEX_PAIRING_WINDOW: PairingWindow = { maxLaunchToSessionMs: 10 * 60_000, startClockSlackMs: 0, waitsForFolder: false };
 
 const UUID_V7_TIMESTAMP_HEX_LENGTH = 12;
 

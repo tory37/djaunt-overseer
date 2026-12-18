@@ -18,10 +18,14 @@ describe("detectInstalledClis", () => {
 });
 
 describe("aiChoice", () => {
-  it("picks the one installed AI without asking", () => {
+  it("picks Claude without asking when it is the only AI found", () => {
     expect(aiChoice({ ...NONE_INSTALLED, isClaudeInstalled: true })).toEqual({ kind: "auto", ai: "claude" });
-    expect(aiChoice({ ...NONE_INSTALLED, isCodexInstalled: true })).toEqual({ kind: "auto", ai: "codex" });
-    expect(aiChoice({ ...NONE_INSTALLED, isAntigravityInstalled: true })).toEqual({ kind: "auto", ai: "antigravity" });
+  });
+
+  it("asks, with Claude listed, when Claude isn't found but one other AI is", () => {
+    const pickedLabels = (choice: ReturnType<typeof aiChoice>) => (choice.kind === "pick" ? choice.items.map((item) => item.label) : choice.ai);
+    expect(pickedLabels(aiChoice({ ...NONE_INSTALLED, isCodexInstalled: true }))).toEqual(["Claude", "GPT"]);
+    expect(pickedLabels(aiChoice({ ...NONE_INSTALLED, isAntigravityInstalled: true }))).toEqual(["Claude", "Antigravity"]);
   });
 
   it("falls back to Claude when none is installed", () => {

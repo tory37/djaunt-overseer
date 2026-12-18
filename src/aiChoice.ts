@@ -37,20 +37,17 @@ export async function detectInstalledClis(isInstalled: (binaryName: string) => P
   return { isClaudeInstalled, isCodexInstalled, isAntigravityInstalled };
 }
 
-// With no CLI found the choice is Claude, so New Session never blocks.
+// Claude is the default, so it is picked without asking when no other AI is found, and stays in the list when
+// only another AI is found: a missed Claude detection must not start GPT or Antigravity unasked.
 export function aiChoice(installed: InstalledClis): AiChoice {
-  const installedItems = [
-    installed.isClaudeInstalled ? CLAUDE_ITEM : undefined,
+  const otherItems = [
     installed.isCodexInstalled ? CODEX_ITEM : undefined,
     installed.isAntigravityInstalled ? ANTIGRAVITY_ITEM : undefined,
   ].filter((item): item is AiPickItem => item !== undefined);
-  if (installedItems.length === 0) {
+  if (otherItems.length === 0) {
     return { kind: "auto", ai: CLAUDE_ITEM.ai };
   }
-  if (installedItems.length === 1) {
-    return { kind: "auto", ai: installedItems[0].ai };
-  }
-  return { kind: "pick", items: installedItems };
+  return { kind: "pick", items: [CLAUDE_ITEM, ...otherItems] };
 }
 
 export function cachedForMs<T>(load: () => Promise<T>, ttlMs: number, nowMs: () => number): () => Promise<T> {

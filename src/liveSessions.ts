@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { LiveSession, LiveStatus, parseAgentsJson, sessionFileShowsBackgroundShell, turnStatus } from "./liveParse";
-import { agyBrainDir, AgySessionScanner } from "./agySessions";
+import { agyBrainDir, agyPresenceDir, AgySessionScanner } from "./agySessions";
 import { CodexSessionScanner, codexSessionsDir } from "./codexSessions";
 import { executableNames, loginShellLookupCommand, resolveLoginShell } from "./loginShell";
 
@@ -15,31 +15,36 @@ interface SessionScanner {
   scan(): Promise<LiveSession[]>;
 }
 
+interface WatchedDir {
+  dir: string;
+  isRecursive: boolean;
+}
+
 // Another AI's session files, scanned on their own: a change there says nothing about Claude or the other AIs.
 class CliSessionSource implements vscode.Disposable {
   sessions: LiveSession[] = [];
   hasCompletedScan = false;
   private scanInFlight: Promise<LiveSession[]> | undefined;
   private isRescanNeeded = false;
-  private watcher: fs.FSWatcher | undefined;
-  private hasLoggedWatchFailure = false;
+  private readonly watchers = new Map<string, fs.FSWatcher>();
+  private readonly dirsWithLoggedWatchFailure = new Set<string>();
   private watchDebounceTimer: NodeJS.Timeout | undefined;
   private isDisposed = false;
 
   constructor(
     private readonly cliName: string,
     private readonly scanner: SessionScanner,
-    private readonly watchedDir: string,
+    private readonly watchedDirs: readonly WatchedDir[],
     private readonly log: vscode.OutputChannel,
     private readonly onWatchedChange: () => void,
   ) {
-    this.watch();
+    this.watchMissing();
   }
 
   // Scans finish in the order they start, so storing each result as it lands never puts an older list over a newer one.
   async update(): Promise<void> {
-    if (this.watcher === undefined && !this.isDisposed) {
-      this.watch();
+    if (!this.isDisposed) {
+      this.watchMissing();
     }
     this.sessions = await this.scan();
   }
@@ -69,27 +74,32 @@ class CliSessionSource implements vscode.Disposable {
     return this.scanInFlight;
   }
 
-  // The CLI appends to files in subfolders as it works, so the whole tree is the change signal.
-  // The folder may not exist until the CLI first runs, so each poll tries again while there is no watcher.
-  private watch(): void {
+  // A folder may not exist until the CLI first runs, so each poll tries again while it has no watcher.
+  private watchMissing(): void {
+    for (const watchedDir of this.watchedDirs.filter(({ dir }) => !this.watchers.has(dir))) {
+      this.watch(watchedDir);
+    }
+  }
+
+  private watch({ dir, isRecursive }: WatchedDir): void {
     try {
-      const watcher = fs.watch(this.watchedDir, { recursive: true }, () => {
+      const watcher = fs.watch(dir, { recursive: isRecursive }, () => {
         clearTimeout(this.watchDebounceTimer);
         this.watchDebounceTimer = setTimeout(this.onWatchedChange, WATCH_DEBOUNCE_MS);
       });
       watcher.on("error", (error) => {
-        this.log.appendLine(`Watch on ${this.watchedDir} failed, polling until it can watch again: ${String(error)}`);
+        this.log.appendLine(`Watch on ${dir} failed, polling until it can watch again: ${String(error)}`);
         watcher.close();
-        if (this.watcher === watcher) {
-          this.watcher = undefined;
+        if (this.watchers.get(dir) === watcher) {
+          this.watchers.delete(dir);
         }
       });
-      this.watcher = watcher;
-      this.hasLoggedWatchFailure = false;
+      this.watchers.set(dir, watcher);
+      this.dirsWithLoggedWatchFailure.delete(dir);
     } catch (error) {
-      if (!this.hasLoggedWatchFailure) {
-        this.log.appendLine(`Can't watch ${this.watchedDir} yet, polling only: ${String(error)}`);
-        this.hasLoggedWatchFailure = true;
+      if (!this.dirsWithLoggedWatchFailure.has(dir)) {
+        this.log.appendLine(`Can't watch ${dir} yet, polling only: ${String(error)}`);
+        this.dirsWithLoggedWatchFailure.add(dir);
       }
     }
   }
@@ -97,7 +107,7 @@ class CliSessionSource implements vscode.Disposable {
   dispose(): void {
     clearTimeout(this.watchDebounceTimer);
     this.isDisposed = true;
-    this.watcher?.close();
+    this.watchers.forEach((watcher) => watcher.close());
   }
 }
 
@@ -127,8 +137,15 @@ export class LiveSessionMonitor implements vscode.Disposable {
   ) {
     this.runClaudeAgents = runClaudeAgents ?? (() => this.runClaude(["agents", "--json"]));
     this.sessionsDir = path.join(claudeHome, "sessions");
-    this.codexSource = new CliSessionSource("Codex", codexScanner, codexSessionsDir(codexHome), log, () => void this.refreshCodex());
-    this.agySource = new CliSessionSource("Antigravity", agyScanner, agyBrainDir(agyHome), log, () => void this.refreshAgy());
+    // The CLIs append to files in subfolders as they work, so each whole tree is a change signal; agy's presence folder
+    // gets a lock file when a conversation opens.
+    const codexDirs = [{ dir: codexSessionsDir(codexHome), isRecursive: true }];
+    const agyDirs = [
+      { dir: agyBrainDir(agyHome), isRecursive: true },
+      { dir: agyPresenceDir(agyHome), isRecursive: false },
+    ];
+    this.codexSource = new CliSessionSource("Codex", codexScanner, codexDirs, log, () => void this.refreshCodex());
+    this.agySource = new CliSessionSource("Antigravity", agyScanner, agyDirs, log, () => void this.refreshAgy());
     this.pollTimer = setInterval(() => void this.refresh(), POLL_INTERVAL_MS);
     this.sessionsDirWatcher = this.watchSessionsDir();
   }
@@ -314,6 +331,7 @@ function sameLiveSessions(left: Map<string, LiveSession>, right: Map<string, Liv
       rightSession.hasBackgroundShell !== leftSession.hasBackgroundShell ||
       rightSession.pid !== leftSession.pid ||
       rightSession.model !== leftSession.model ||
+      rightSession.cwd !== leftSession.cwd ||
       rightSession.processCount !== leftSession.processCount) {
       return false;
     }
