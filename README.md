@@ -217,7 +217,7 @@ Decorative only. They read nothing and do nothing.
 - **Core**, at the bottom of the Overseer sidebar, spins a lattice globe with solid logos orbiting it and fake telemetry.
 - Every so often a scan ring sweeps the globe and repaints it the next color of a spectrum. When the sweep ends, the globe bursts and recolors the logos. The Djaunt view and your second monitor in the Office take the new color.
 - Every 15-40 seconds a creature crosses the Core, in front of or behind the globe: a purple dragon breathing fire, Moltres, Zapdos, Articuno, Celebi, Raikou, Entei, Suicune, Jirachi, Kyogre, Groudon, or a few Unown that sometimes spell a word.
-- **Djaunt**, above Session, draws the dragon mask logo as a 3D point cloud that assembles, spins, ripples, glitches, and scatters.
+- **Djaunt**, above Session, shows the dragon helmet floating around the view. It talks while the agent you're focused on works, or any agent when none is focused.
 - A strip along its bottom shows one line of fake hacker status at a time. Each line decrypts in and scrambles out.
 - `overseer.views.core`, `overseer.views.dragon`, and `overseer.views.ticker` turn each off.
 

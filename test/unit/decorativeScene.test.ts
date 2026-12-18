@@ -161,3 +161,46 @@ describe("scene events", () => {
     });
   }
 });
+
+type HelmetPose = { jaw: number; position: number[] };
+
+function fakeHelmetViewer(poses: HelmetPose[], options: { fails?: boolean } = {}) {
+  const viewer = { draw: (pose: HelmetPose) => poses.push(pose) };
+  return { HelmetViewer: { create: () => (options.fails ? Promise.reject(new Error("WebGL 2 is unavailable")) : Promise.resolve(viewer)) } };
+}
+
+describe("Djaunt helmet", () => {
+  const widestJaw = (poses: HelmetPose[]) => Math.max(...poses.map((pose) => pose.jaw));
+
+  it("talks while an agent works and stops once it is idle", async () => {
+    const poses: HelmetPose[] = [];
+    const scene = djauntScene({ windowProperties: fakeHelmetViewer(poses) });
+    await settle();
+    scene.play(1);
+    expect(poses.length).toBeGreaterThan(20);
+    const idleJaw = widestJaw(poses);
+    poses.length = 0;
+    scene.send({ type: "working", isWorking: true });
+    scene.play(2);
+    expect(widestJaw(poses)).toBeGreaterThan(idleJaw + 0.3);
+    scene.send({ type: "working", isWorking: false });
+    scene.play(2);
+    poses.length = 0;
+    scene.play(1);
+    expect(widestJaw(poses)).toBeLessThan(idleJaw + 0.02);
+  });
+
+  it("keeps the view running when the helmet can't load", async () => {
+    const scene = djauntScene({ windowProperties: fakeHelmetViewer([], { fails: true }) });
+    await settle();
+    expectFramesPerSecond(scene, 30);
+  });
+
+  it("stays under the canvas budget with the helmet drawing", async () => {
+    const scene = djauntScene({ windowProperties: fakeHelmetViewer([]) });
+    await settle();
+    scene.send({ type: "working", isWorking: true });
+    const busiestFrame = Math.max(...Array.from({ length: 40 }, () => scene.callsPerFrame(0.1)));
+    expect(busiestFrame).toBeLessThan(50);
+  });
+});
