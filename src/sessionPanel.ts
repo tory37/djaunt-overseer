@@ -17,7 +17,7 @@ import { acceptedOrder, linkStatusColor, ResourceRow, resourceRow } from "./reso
 import { readLinkSettings, SessionLinkService } from "./sessionLinks";
 import { SessionAnalyzer } from "./sessionAnalyzer";
 import { SessionFocusTracker } from "./sessionFocus";
-import { linkRowTitle, metaLine, metaTitle, shortLinkStatus, stateSentence } from "./sessionSidebarText";
+import { linkRowTitle, metaLine, metaTitle, shortLinkStatus } from "./sessionSidebarText";
 import { SessionPreview } from "./sessionPreview";
 import { previewRunState, SidebarRunKind, sidebarRunKind } from "./sessionPreviewModel";
 import { statusColorId } from "./sessionStatuses";
@@ -68,13 +68,11 @@ interface SessionDetails {
   runKind: SidebarRunKind;
   stateLabel: string;
   resumeLabel: string;
-  lastActive: string | undefined;
   cwd: string | undefined;
   branch: string | undefined;
   otherRepos: string[];
   metaLine: string;
   metaTitle: string;
-  stateSentence: string;
   status: HeaderStatus | undefined;
   hasTranscript: boolean;
 }
@@ -316,11 +314,9 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
     const runKind = sidebarRunKind(sessionFocus.focusSource() === "terminal", liveSession);
     const isLive = runKind === "idle" || runKind === "busy";
     const { stateLabel, resumeLabel } = previewRunState(isLive ? undefined : liveSession);
-    const lastActive = meta === undefined ? undefined : formatAge(meta.lastActivityMs);
     const cwd = meta === undefined ? undefined : tildePath(meta.resumeCwd ?? meta.startCwd);
     const branch = meta?.gitBranch || undefined;
     const otherRepos = (meta?.otherReposTouched ?? []).map((repoRoot) => path.basename(repoRoot));
-    const isBackgroundAgent = !isLive && liveSession?.kind === "background" && liveSession.agentId !== undefined;
     return {
       sessionId,
       title: sessionTitle(sessionId),
@@ -328,13 +324,11 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
       runKind,
       stateLabel: isLive ? (runKind === "busy" ? "Working" : "Idle") : stateLabel,
       resumeLabel,
-      lastActive,
       cwd,
       branch,
       otherRepos,
       metaLine: metaLine(cwd, branch, otherRepos),
       metaTitle: metaTitle(cwd, branch),
-      stateSentence: stateSentence({ runKind, lastActive, isBackgroundAgent }),
       status: this.headerStatus(sessionId, analysis),
       hasTranscript: meta !== undefined,
     };
@@ -528,8 +522,6 @@ function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string, 
   .where-caption { display: flex; align-items: center; gap: var(--s1); margin: var(--s1) var(--s4) 0; font-size: 11px; color: var(--muted); }
   .where-caption .codicon { font-size: 12px; }
   .next { margin: var(--s4) var(--s4) 0; }
-  .state-sentence { margin: 0 0 var(--s2); font-size: 11px; color: var(--muted); }
-  .state-sentence.elsewhere { color: var(--vscode-charts-orange); }
   .muted { display: flex; align-items: center; gap: var(--s2); margin: 0; font-size: 12px; color: var(--muted); }
   .main-actions { display: flex; gap: var(--s2); margin-top: var(--s3); }
   .button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); height: 32px; padding: 0 var(--s3); border-radius: 2px; font-size: 13px; font-weight: 500; transition: background-color 80ms linear; }
@@ -1243,11 +1235,7 @@ ${comicCss}
 
   function nextStep(session) {
     const block = element("section", "next");
-    const sentence = element("p", session.runKind === "elsewhere" ? "state-sentence elsewhere" : "state-sentence", session.stateSentence);
-    if (session.runKind === "elsewhere") {
-      sentence.title = session.stateLabel;
-    }
-    block.append(sentence, mainActions(session));
+    block.append(mainActions(session));
     return block;
   }
 
