@@ -19,8 +19,9 @@ import {
   attachTmuxPane,
   findSessionTerminal,
   findTerminalByPid,
-  isCodexRow,
+  isNonClaudeRow,
   openShellTerminal,
+  resumeAgySession,
   resumeCodexSession,
   resumeSession,
   sendSlashCommand,
@@ -28,8 +29,9 @@ import {
   startNewCodexSession,
   startNewSession,
 } from "./terminals";
-import { withoutCodexSessions } from "./codexLaunch";
+import { withoutNonClaudeSessions } from "./codexLaunch";
 import { agyWindowsInstallPath, newAgySessionCommand } from "./agyLaunch";
+import { isAgySession } from "./agyTranscript";
 import { isCodexSession } from "./codexRollout";
 import { LiveSession } from "./liveParse";
 import { RepoTreeNode } from "./repoTree";
@@ -341,7 +343,26 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     resumeCodexSession(codexSession, title, log);
   };
 
-  const isCodexRowId = (sessionId: string): boolean => isCodexRow(sessionId, liveMonitor.get(sessionId));
+  // An Antigravity row exists only while some agy process holds the conversation, so with no terminal here it is open elsewhere.
+  const openAgySession = async (agySession: LiveSession, pinned: PinnedSession | undefined): Promise<void> => {
+    const title = pinned === undefined ? "Antigravity" : pinnedSessionTitle(pinned);
+    if (agySession.status === "busy") {
+      void vscode.window.showInformationMessage(`Overseer: "${title}" is mid-turn in another Antigravity window. Open it once it finishes.`);
+      return;
+    }
+    const choice = await vscode.window.showWarningMessage(
+      `"${title}" is open in another Antigravity window.`,
+      { modal: true, detail: "Switch to it there. Two windows on one conversation can interleave their turns." },
+      RESUME_ANYWAY_CHOICE,
+    );
+    if (choice !== RESUME_ANYWAY_CHOICE) {
+      return;
+    }
+    sessionPreview.close();
+    resumeAgySession(agySession, (await agyCommand()) ?? newAgySessionCommand(undefined), title, log);
+  };
+
+  const isNonClaudeRowId = (sessionId: string): boolean => isNonClaudeRow(sessionId, liveMonitor.get(sessionId));
 
   const pickDirectory = async (groupDirectories: string[], pickTitle: string): Promise<string | undefined> => {
     const workspaceDirectories = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
@@ -370,7 +391,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
   };
 
   const suspendSessionsAfterAsking = async (pinnedSessions: PinnedSession[]): Promise<void> => {
-    const runningSessions = withoutCodexSessions(runningClaudeSessions(pinnedSessions), isCodexRowId);
+    const runningSessions = withoutNonClaudeSessions(runningClaudeSessions(pinnedSessions), isNonClaudeRowId);
     const isConfirmed = await confirmStopBusySessions(
       busySessions(runningSessions, liveMonitor),
       SUSPEND_ANYWAY_CHOICE,
@@ -401,7 +422,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }
     terminal.show();
     await vscode.commands.executeCommand("workbench.action.terminal.renameWithArg", { name: newName });
-    if (pinned.terminal !== undefined || isCodexRowId(pinned.sessionId)) {
+    if (pinned.terminal !== undefined || isNonClaudeRowId(pinned.sessionId)) {
       return;
     }
     if (liveMonitor.get(pinned.sessionId)?.status === "busy") {
@@ -415,7 +436,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
 
   // Busy sessions are skipped because Claude drops input typed while it works.
   const sendToIdleSessions = async (sessions: PinnedSession[], slashCommand: string): Promise<void> => {
-    const idleTerminals = withoutCodexSessions(sessions, isCodexRowId)
+    const idleTerminals = withoutNonClaudeSessions(sessions, isNonClaudeRowId)
       .filter((pinned) => pinned.terminal === undefined)
       .filter((pinned) => liveMonitor.get(pinned.sessionId)?.status !== "busy")
       .map((pinned) => findSessionTerminal(pinned.sessionId))
@@ -676,6 +697,10 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
         await openCodexSession(liveSession, pinned);
         return;
       }
+      if (liveSession !== undefined && isAgySession(liveSession)) {
+        await openAgySession(liveSession, pinned);
+        return;
+      }
       if (pinned !== undefined && pinned.terminal === undefined && pinned.pending === undefined) {
         sessionPreview.show(sessionId);
       }
@@ -701,8 +726,8 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       if (sessionName === undefined) {
         return;
       }
+      const groupRef = clickedNode?.kind === "group" && clickedNode.group.kind !== "ungrouped" ? clickedNode.group.ref : undefined;
       if (sessionAi === "codex") {
-        const groupRef = clickedNode?.kind === "group" && clickedNode.group.kind !== "ungrouped" ? clickedNode.group.ref : undefined;
         startNewCodexSession(startDirectory, groupRef, sessionName === "" ? undefined : sessionName, log);
         return;
       }
@@ -710,6 +735,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
         startNewAgySession(
           (await agyCommand()) ?? newAgySessionCommand(undefined),
           startDirectory,
+          groupRef,
           sessionName === "" ? undefined : sessionName,
           log,
         );

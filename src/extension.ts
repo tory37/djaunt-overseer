@@ -31,14 +31,15 @@ import { SettingsPanel } from "./settingsPanel";
 import { jiraProjectRefresher, registerStatusCommands } from "./statusCommands";
 import { StatusConfig } from "./statusConfig";
 import {
-  AdoptedCodexLaunch,
-  adoptCodexTerminals,
+  AdoptedCliLaunch,
+  adoptCliTerminals,
   findSessionTerminal,
   matchTerminalsToSessions,
   sessionIdOfTerminal,
-  useCodexAdoptionStore,
+  useCliAdoptionStore,
 } from "./terminals";
-import { isCodexSession } from "./codexRollout";
+import { defaultAgyHome } from "./agySessions";
+import { isNonClaudeSession } from "./cliSessions";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
 import { RepoService } from "./repoService";
@@ -71,8 +72,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const configuredClaudeHome = vscode.workspace.getConfiguration("overseer").get<string>("claudeHome");
   const claudeHome = configuredClaudeHome || defaultClaudeHome();
   const sessionIndex = new SessionIndex(claudeHome, context.globalStorageUri.fsPath, log);
-  useCodexAdoptionStore(context.workspaceState);
-  const liveMonitor = new LiveSessionMonitor(claudeHome, defaultCodexHome(), log);
+  useCliAdoptionStore(context.workspaceState);
+  const liveMonitor = new LiveSessionMonitor(claudeHome, defaultCodexHome(), defaultAgyHome(), log);
   const registry = new Registry(context.globalState);
   const findIndexedSession = (sessionId: string) =>
     sessionIndex.currentSessions.find((session) => session.sessionId === sessionId);
@@ -185,9 +186,9 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   // Unsaved sessions sort by recency, so each one gets a saved place once; otherwise a finished turn moves it to the top.
   const saveUnorderedSessions = async (): Promise<void> => {
-    // Codex rows come and go with their rollouts, so they never take a saved place.
+    // Other AIs' rows come and go with their session files, so they never take a saved place.
     const shownSessionIds = pinnedSessions()
-      .filter((pinned) => !isCodexSession(liveMonitor.get(pinned.sessionId)))
+      .filter((pinned) => !isNonClaudeSession(liveMonitor.get(pinned.sessionId)))
       .map((pinned) => pinned.sessionId);
     const savedOrder = registry.sessionOrder();
     const completedOrder = withUnorderedIdsFirst(savedOrder, shownSessionIds);
@@ -195,8 +196,8 @@ export function activate(context: vscode.ExtensionContext): void {
       await registry.setSessionOrder(completedOrder);
     }
   };
-  // Codex picks its own session id, so the group and name chosen at launch are applied once the session is adopted.
-  const recordAdoptedCodexSessions = async (adoptedLaunches: AdoptedCodexLaunch[]): Promise<void> => {
+  // Codex and agy pick their own session ids, so the group and name chosen at launch are applied once the session is adopted.
+  const recordAdoptedCliSessions = async (adoptedLaunches: AdoptedCliLaunch[]): Promise<void> => {
     for (const { sessionId, groupRef, sessionName } of adoptedLaunches) {
       if (groupRef !== undefined) {
         await registry.assign([sessionId], groupRef);
@@ -210,14 +211,14 @@ export function activate(context: vscode.ExtensionContext): void {
       refreshTree();
     }
   };
-  // Before the first Codex scan no Codex session looks live, so pruning then would drop every Codex group place.
-  const pruneGoneCodexAssignments = async (): Promise<void> => {
-    if (!liveMonitor.hasScannedCodex()) {
+  // Before the first scans no other AI's session looks live, so pruning then would drop every such group place.
+  const pruneGoneCliAssignments = async (): Promise<void> => {
+    if (!liveMonitor.hasScannedCliSessions()) {
       return;
     }
-    const liveCodexIds = liveMonitor.all().filter(isCodexSession).map((codexSession) => codexSession.sessionId);
+    const liveCliIds = liveMonitor.all().filter(isNonClaudeSession).map((cliSession) => cliSession.sessionId);
     const isShownByTerminal = (sessionId: string): boolean => findSessionTerminal(sessionId) !== undefined;
-    if (await registry.pruneCodexAssignments(liveCodexIds, isShownByTerminal)) {
+    if (await registry.pruneCliAssignments(liveCliIds, isShownByTerminal)) {
       refreshTree();
     }
   };
@@ -452,7 +453,7 @@ export function activate(context: vscode.ExtensionContext): void {
     new ConversationPanels(context.extensionUri, commsMonitor, liveMonitor),
     ...registerConnectNotifications(commsMonitor, liveMonitor),
     liveMonitor.onDidChange(() => {
-      void recordAdoptedCodexSessions(adoptCodexTerminals(liveMonitor.all())).then(pruneGoneCodexAssignments);
+      void recordAdoptedCliSessions(adoptCliTerminals(liveMonitor.all())).then(pruneGoneCliAssignments);
       updateReadySessions();
       refreshTree();
       void adoptRevivedTerminals();

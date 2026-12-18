@@ -29,8 +29,9 @@ describe("parseThreadLog", () => {
       peerModel: "gpt-6-luna",
     });
     const gemini = parseThreadLog("t1", header + " peer_kind=gemini");
-    expect(gemini.peerKind).toBe("gemini");
+    expect(gemini.peerKind).toBe("antigravity");
     expect(gemini.peerModel).toBeUndefined();
+    expect(parseThreadLog("t1", header + " peer_kind=antigravity").peerKind).toBe("antigravity");
     expect(parseThreadLog("t1", header + " peer_kind=codex-other").peerKind).toBeUndefined();
   });
 

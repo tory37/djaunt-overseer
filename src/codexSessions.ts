@@ -227,7 +227,7 @@ async function readTurnMarkerLines(
 }
 
 // A line still being written has no newline yet, so reading stops at the last one and picks the rest up next scan.
-async function readCompleteLines(filePath: string, fromByte: number, toByte: number): Promise<{ text: string; consumedBytes: number }> {
+export async function readCompleteLines(filePath: string, fromByte: number, toByte: number): Promise<{ text: string; consumedBytes: number }> {
   if (toByte <= fromByte) {
     return { text: "", consumedBytes: 0 };
   }

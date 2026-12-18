@@ -5,6 +5,7 @@ import {
   MERGE_SYSTEM_PROMPT,
   REPLY_END_SENTINEL,
   DEFAULT_TIMEOUT_MINUTES,
+  SKIP_REASON_AGY,
   SKIP_REASON_BACKGROUND,
   SKIP_REASON_CODEX,
   SKIP_REASON_NOT_LIVE,
@@ -320,6 +321,12 @@ describe("checkTarget", () => {
       sendWhenIdle: [],
       skipped: [{ sessionId: "codex-1", reason: SKIP_REASON_CODEX }],
     });
+  });
+
+  it("never types a Claude prompt into an Antigravity session", () => {
+    const agySession: LiveSession = { ...liveSession("agy-1", "idle"), kind: "antigravity" };
+    expect(checkTarget(agySession, true)).toEqual({ action: "skip", reason: SKIP_REASON_AGY });
+    expect(pickTargets([agySession], () => true).skipped).toEqual([{ sessionId: "agy-1", reason: SKIP_REASON_AGY }]);
   });
 });
 

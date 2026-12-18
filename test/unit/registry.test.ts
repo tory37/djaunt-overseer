@@ -29,14 +29,14 @@ describe("Registry", () => {
     const registry = new Registry(memoryStore());
     const groupRef = userGroupRef("g1");
     await registry.assign(["codex-gone", "codex-terminal", "codex-live", "claude-1"], groupRef);
-    await registry.pruneCodexAssignments(["codex-gone", "codex-terminal", "codex-live"], () => false);
+    await registry.pruneCliAssignments(["codex-gone", "codex-terminal", "codex-live"], () => false);
 
-    const hasPruned = await registry.pruneCodexAssignments(["codex-live"], (sessionId) => sessionId === "codex-terminal");
+    const hasPruned = await registry.pruneCliAssignments(["codex-live"], (sessionId) => sessionId === "codex-terminal");
 
     expect(hasPruned).toBe(true);
     expect(registry.assignments()).toEqual({ "codex-terminal": groupRef, "codex-live": groupRef, "claude-1": groupRef });
-    expect(registry.codexSessionIds()).toEqual(["codex-terminal", "codex-live"]);
-    expect(await registry.pruneCodexAssignments(["codex-live"], (sessionId) => sessionId === "codex-terminal")).toBe(false);
+    expect(registry.cliSessionIds()).toEqual(["codex-terminal", "codex-live"]);
+    expect(await registry.pruneCliAssignments(["codex-live"], (sessionId) => sessionId === "codex-terminal")).toBe(false);
   });
 
   it("copies only ticket marks to a new session and keeps the target's own marks", async () => {

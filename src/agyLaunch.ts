@@ -1,6 +1,8 @@
 import * as path from "path";
 import { AGY_BINARY_NAME } from "./aiChoice";
+import { isAgyConversationId } from "./agyTranscript";
 import { quoteForShell } from "./claudeLaunch";
+import { CliLaunch, PairableSession, pairLaunches, PairingWindow } from "./launchPairing";
 import { Environment } from "./loginShell";
 
 // The Windows installer puts agy under %LOCALAPPDATA% and may not add it to the PATH VS Code sees.
@@ -14,4 +16,18 @@ export function agyWindowsInstallPath(platform: NodeJS.Platform, environment: En
 // Git Bash runs the launch, and it takes a Windows path only with forward slashes.
 export function newAgySessionCommand(agyInstallPath: string | undefined): string {
   return agyInstallPath === undefined ? AGY_BINARY_NAME : quoteForShell(agyInstallPath.replace(/\\/g, "/"));
+}
+
+export function resumeAgyCommand(agyCommand: string, conversationId: string): string | undefined {
+  return isAgyConversationId(conversationId) ? `${agyCommand} --conversation ${conversationId}` : undefined;
+}
+
+// agy creates the conversation only when the first prompt is sent, so a launch can precede it by as long as the user waits.
+const AGY_PAIRING_WINDOW: PairingWindow = { maxLaunchToSessionMs: 30 * 60_000, startClockSlackMs: 1_000 };
+
+export function pairAgyLaunches<T extends CliLaunch, S extends PairableSession>(
+  launches: T[],
+  agySessions: S[],
+): { launch: T; session: S }[] {
+  return pairLaunches(launches, agySessions, AGY_PAIRING_WINDOW);
 }

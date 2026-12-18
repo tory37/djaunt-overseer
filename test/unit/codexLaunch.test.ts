@@ -6,9 +6,9 @@ import {
   NEW_CODEX_SESSION_COMMAND,
   pairCodexLaunches,
   resumeCodexCommand,
-  withoutCodexSessions,
+  withoutNonClaudeSessions,
 } from "../../src/codexLaunch";
-import { sessionContextValue } from "../../src/codexRollout";
+import { sessionContextValue } from "../../src/cliSessions";
 import { LiveSession } from "../../src/liveParse";
 
 const CODEX_ID = "01a286cb-7454-7061-a506-da49d62d2de1";
@@ -119,7 +119,7 @@ describe("pairCodexLaunches", () => {
   });
 });
 
-describe("withoutCodexSessions", () => {
+describe("withoutNonClaudeSessions", () => {
   it("keeps Claude-only actions off Codex sessions", () => {
     const liveSessions = new Map([
       [CODEX_ID, liveSession(CODEX_ID, "codex")],
@@ -127,7 +127,7 @@ describe("withoutCodexSessions", () => {
     ]);
     const targets = [{ sessionId: CODEX_ID }, { sessionId: "claude-1" }, { sessionId: "suspended-claude" }];
 
-    expect(withoutCodexSessions(targets, (sessionId) => liveSessions.get(sessionId)?.kind === "codex")).toEqual([
+    expect(withoutNonClaudeSessions(targets, (sessionId) => liveSessions.get(sessionId)?.kind === "codex")).toEqual([
       { sessionId: "claude-1" },
       { sessionId: "suspended-claude" },
     ]);
@@ -135,9 +135,11 @@ describe("withoutCodexSessions", () => {
 });
 
 describe("sessionContextValue", () => {
-  it("gives Codex rows a prefix no Claude row menu matches", () => {
-    expect(sessionContextValue("working", false, true)).toBe("codexSession.working");
-    expect(sessionContextValue("running", true, false)).toBe("session.running.titleLocked");
-    expect(/^session\./.test(sessionContextValue("elsewhere", false, true))).toBe(false);
+  it("gives Codex and Antigravity rows a prefix no Claude row menu matches", () => {
+    expect(sessionContextValue("working", false, "codex")).toBe("codexSession.working");
+    expect(sessionContextValue("working", false, "antigravity")).toBe("agySession.working");
+    expect(sessionContextValue("running", true, "interactive")).toBe("session.running.titleLocked");
+    expect(sessionContextValue("running", false, undefined)).toBe("session.running");
+    expect(/^session\./.test(sessionContextValue("elsewhere", false, "codex"))).toBe(false);
   });
 });

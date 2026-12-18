@@ -3,7 +3,14 @@ import * as path from "path";
 
 export const THREAD_STATES = ["WORKING", "INPUT_REQUIRED", "DONE", "BLOCKED", "DECLINED", "STOPPED"] as const;
 export type ThreadState = (typeof THREAD_STATES)[number];
-export type AgentKind = "claude" | "codex" | "gemini";
+export type AgentKind = "claude" | "codex" | "antigravity";
+// Older threads name Antigravity by its model family.
+const AGENT_KINDS_BY_PEER_KIND: Record<string, AgentKind> = {
+  claude: "claude",
+  codex: "codex",
+  antigravity: "antigravity",
+  gemini: "antigravity",
+};
 const CLOSED_THREAD_STATES: ReadonlySet<ThreadState> = new Set(["DONE", "DECLINED", "STOPPED"]);
 // /djt-connect writes "stop" to the state file when the user stops a thread.
 const STATE_ALIASES: Record<string, ThreadState> = { STOP: "STOPPED" };
@@ -107,9 +114,13 @@ export function parseThreadLog(threadId: string, logText: string): ThreadLog {
     summary: summarySection(logText),
     peerName: PEER_PATTERN.exec(header)?.[1],
     peerDisplayName: PEER_DISPLAY_NAME_PATTERN.exec(header)?.[1]?.trim() || undefined,
-    peerKind: peerKind === "claude" || peerKind === "codex" || peerKind === "gemini" ? peerKind : undefined,
+    peerKind: agentKindOf(peerKind),
     peerModel: PEER_MODEL_PATTERN.exec(header)?.[1],
   };
+}
+
+function agentKindOf(peerKind: string | undefined): AgentKind | undefined {
+  return peerKind !== undefined && Object.hasOwn(AGENT_KINDS_BY_PEER_KIND, peerKind) ? AGENT_KINDS_BY_PEER_KIND[peerKind] : undefined;
 }
 
 function parseMessageLine(line: string): LoggedMessage | undefined {

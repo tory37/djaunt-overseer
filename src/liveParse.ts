@@ -14,6 +14,7 @@ export interface LiveSession {
   model?: string;
   isExecRun?: boolean;
   lastActivityMs?: number;
+  startedAtMs?: number;
 }
 
 const BACKGROUND_SHELL_SESSION_STATUS = "shell";

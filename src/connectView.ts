@@ -1,4 +1,6 @@
 import { CommsConversation, CommsFeedItem, CommsModel, CommsParticipant, CommsThread, ConversationState, sessionNameSlug } from "./commsModel";
+import { isAgySession } from "./agyTranscript";
+import { isCodexSession } from "./codexRollout";
 import { AgentKind } from "./inboxThreads";
 import { relativeAge } from "./jiraTicketsView";
 import { LiveSession } from "./liveParse";
@@ -85,7 +87,7 @@ const NO_SESSION_LOOKUPS: SessionLookups = { hasTerminalHere: () => false, overs
 const BACKGROUND_SESSION_KIND = "background";
 // SendMessage to a subagent names it by its agent id, an "a" and 16 hex digits.
 const SUBAGENT_ID_PATTERN = /^a[0-9a-f]{16}$/;
-const AGENT_KIND_LABELS: Record<AgentKind, string> = { claude: "Claude", codex: "GPT", gemini: "Antigravity" };
+const AGENT_KIND_LABELS: Record<AgentKind, string> = { claude: "Claude", codex: "GPT", antigravity: "Antigravity" };
 
 export type StopCheck = { canStop: true } | { canStop: false; reason: string };
 
@@ -166,7 +168,7 @@ export function switchboardNodes(
     const liveSession = participant.sessionId === undefined ? undefined : liveById.get(participant.sessionId);
     let agentKind = participant.agentKind ?? "claude";
     if (liveSession !== undefined) {
-      agentKind = liveSession.kind === "codex" ? "codex" : "claude";
+      agentKind = liveAgentKind(liveSession);
     }
     const isLinked = linkedKeys.has(participant.key);
     if (!isShownSession(participant, liveSession, agentKind, isLinked, lookups)) {
@@ -244,6 +246,13 @@ function isSessionIdText(name: string, sessionId: string | undefined): boolean {
 
 function participantKeys(conversation: CommsConversation): string[] {
   return conversation.participants.map((participant) => participant.key);
+}
+
+function liveAgentKind(liveSession: LiveSession): AgentKind {
+  if (isCodexSession(liveSession)) {
+    return "codex";
+  }
+  return isAgySession(liveSession) ? "antigravity" : "claude";
 }
 
 // A session waiting for input with a background shell reads as busy, but it takes typed input.
@@ -339,15 +348,15 @@ export function stopCheck(
   hasTerminalHere: boolean,
   requesterName: string,
   threadId: string,
-  isCodexRequester = false,
+  isNonClaudeRequester = false,
 ): StopCheck {
   if (!TYPABLE_THREAD_ID_PATTERN.test(threadId)) {
     return { canStop: false, reason: "Its thread id has characters that can't be typed safely. Stop it from the requester's own terminal." };
   }
-  if (isCodexRequester) {
+  if (isNonClaudeRequester) {
     return {
       canStop: false,
-      reason: `${requesterName} is a Codex session, which can't run Claude slash commands. Stop the thread through its djt-connect state file.`,
+      reason: `${requesterName} isn't a Claude session, so it can't run Claude slash commands. Stop the thread through its djt-connect state file.`,
     };
   }
   if (liveSession === undefined) {

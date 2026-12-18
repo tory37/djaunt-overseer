@@ -149,11 +149,13 @@ describe("switchboardNodes", () => {
 
   it("uses the live kind and model over the header, including when the live model is unknown", () => {
     const pair = thread("t1", "WORKING", NOW_MS, [message(1, "release", "p1", "WORKING", NOW_MS)]);
-    const { conversations } = commsModel({ threads: [{ ...pair, peerKind: "gemini", peerModel: "gemini-pro" }] });
+    const { conversations } = commsModel({ threads: [{ ...pair, peerKind: "antigravity", peerModel: "gemini-pro" }] });
     const codex = { ...PEER, kind: "codex" };
-    expect(switchboardNodes(conversations, [])[0]).toMatchObject({ agentKind: "gemini", model: "gemini-pro" });
+    expect(switchboardNodes(conversations, [])[0]).toMatchObject({ agentKind: "antigravity", model: "gemini-pro" });
     expect(switchboardNodes(conversations, [{ ...codex, model: "gpt-6-luna" }])[0]).toMatchObject({ agentKind: "codex", model: "gpt-6-luna" });
     expect(switchboardNodes(conversations, [codex])[0]).toMatchObject({ agentKind: "codex", model: undefined });
+    const agy = { ...PEER, kind: "antigravity", model: "gemini-4-hydrogen-high" };
+    expect(switchboardNodes(conversations, [agy])[0]).toMatchObject({ agentKind: "antigravity", model: "gemini-4-hydrogen-high" });
     expect(switchboardNodes(conversations, [PEER])[0]).toMatchObject({ agentKind: "claude", model: undefined });
   });
 
@@ -301,7 +303,7 @@ describe("stopCheck", () => {
     expect(refusal(stopCheck(undefined, true, "release", "t1"))).toMatch(/isn't running/);
     expect(refusal(stopCheck(RELEASE, false, "release", "20261217-auth"))).toContain("Run /djt-connect stop 20261217-auth in its own terminal");
     expect(refusal(stopCheck(liveSession("s", "release", { status: "busy" }), true, "release", "t1"))).toMatch(/is busy/);
-    expect(refusal(stopCheck(RELEASE, true, "release", "t1", true))).toMatch(/is a Codex session/);
+    expect(refusal(stopCheck(RELEASE, true, "release", "t1", true))).toMatch(/isn't a Claude session/);
   });
 
   it("refuses a thread id that can't be typed safely", () => {
