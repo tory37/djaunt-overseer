@@ -6,13 +6,17 @@ import {
   HostedSession,
   HostMessage,
   HostRequest,
+  HostStatus,
   LineDecoder,
   parseHostMessage,
   PROTOCOL_VERSION,
 } from "./protocol";
+import { isSameProof, newNonce, signInProof } from "./signIn";
 
 const MAX_HOST_MESSAGE_CHARS = 64 * 1024 * 1024;
+const SIGN_IN_TIMEOUT_MS = 5_000;
 const CLOSED_MESSAGE = "The host closed the connection";
+const IMPOSTOR_MESSAGE = "Another program is answering in place of the host";
 
 type HostReply = Extract<HostMessage, { type: "reply" }>;
 
@@ -34,13 +38,29 @@ export class HostConnection {
       const connection = new HostConnection(socket);
       const decoder = new LineDecoder(MAX_HOST_MESSAGE_CHARS);
       socket.setEncoding("utf8");
-      socket.setTimeout(idleTimeoutMs, () => socket.destroy());
-      socket.on("connect", () =>
-        connection.send({ type: "hello", token: endpoint.token, protocolVersion: PROTOCOL_VERSION, clientPid }),
-      );
+      const clientNonce = newNonce();
+      const signIn = (proof: string, hostNonce: string): void => {
+        const nonces = { clientNonce, hostNonce };
+        if (!isSameProof(proof, signInProof(endpoint.token, "host", nonces))) {
+          reject(new Error(IMPOSTOR_MESSAGE));
+          socket.destroy();
+          return;
+        }
+        connection.send({
+          type: "hello",
+          proof: signInProof(endpoint.token, "client", nonces),
+          protocolVersion: PROTOCOL_VERSION,
+          clientPid,
+        });
+      };
+      socket.setTimeout(idleTimeoutMs || SIGN_IN_TIMEOUT_MS, () => socket.destroy());
+      socket.on("connect", () => connection.send({ type: "challenge", clientNonce }));
       socket.on("data", (chunk: string) => {
         for (const message of decoder.push(chunk).map(parseHostMessage)) {
-          if (message?.type === "welcome") {
+          if (message?.type === "proof") {
+            signIn(message.proof, message.hostNonce);
+          } else if (message?.type === "welcome") {
+            socket.setTimeout(idleTimeoutMs);
             resolve(connection);
           } else if (message !== undefined) {
             connection.receive(message);
@@ -77,6 +97,14 @@ export class HostConnection {
 
   async listSessions(): Promise<HostedSession[]> {
     return (await this.request({ type: "list" })).sessions ?? [];
+  }
+
+  async status(): Promise<HostStatus> {
+    const { status } = await this.request({ type: "status" });
+    if (status === undefined) {
+      throw new Error("The host did not report its status");
+    }
+    return status;
   }
 
   close(): void {

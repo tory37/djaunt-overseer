@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostConnection } from "../src/hostConnection";
 import { HostEndpoint, newHostEndpoint } from "../src/hostEndpoint";
 import { encodeMessage, HostMessage, PROTOCOL_VERSION, SessionLaunch, TerminalSize } from "../src/protocol";
-import { SessionHost } from "../src/sessionHost";
+import { HostEndReason, SessionHost } from "../src/sessionHost";
+import { newNonce, signInProof } from "../src/signIn";
 import { TestTerminal, waitUntil } from "./testTerminal";
 
 const SAMPLE_PROGRAM = path.join(__dirname, "fixtures", "sampleProgram.js");
+const HELPER_SCRIPT = path.join(__dirname, "..", "dist", "cli.js");
 const SIZE = { cols: 100, rows: 30 };
 const FLOOD_ROUNDS = 12;
 const BACKLOG_CEILING_BYTES = 12 * 1024 * 1024;
@@ -17,6 +19,7 @@ const BACKLOG_CEILING_BYTES = 12 * 1024 * 1024;
 let workDir: string;
 let endpoint: HostEndpoint;
 let host: SessionHost;
+let endReasons: HostEndReason[];
 const openConnections: HostConnection[] = [];
 
 async function connect(clientPid?: number): Promise<HostConnection> {
@@ -89,7 +92,8 @@ async function startSample(sessionId: string, changes: Partial<SessionLaunch> = 
 beforeEach(async () => {
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "overseer-host-"));
   endpoint = newHostEndpoint(workDir);
-  host = new SessionHost(endpoint.token);
+  endReasons = [];
+  host = new SessionHost({ token: endpoint.token, helperScript: HELPER_SCRIPT, onFinished: (reason) => endReasons.push(reason) });
   await host.listen(endpoint.pipePath);
 });
 
@@ -129,6 +133,14 @@ describe("sessions", () => {
     await control.request({ type: "end", sessionId: "one" });
     await waitUntil(() => client.exitCode !== undefined, "exit");
     await waitUntil(() => !isAlive(pid), "the process to stop");
+  });
+
+  it("ends a program that is still starting", async () => {
+    const control = await startSample("one");
+    const [{ pid }] = await control.listSessions();
+    await control.request({ type: "end", sessionId: "one" });
+    await waitUntil(async () => (await control.status()).sessionCount === 0, "the session to end");
+    expect(isAlive(pid)).toBe(false);
   });
 
   it("refuses a duplicate id, an unknown session, a missing folder and a missing program, and keeps running", async () => {
@@ -210,25 +222,35 @@ describe("several clients", () => {
 });
 
 describe("bad and slow clients", () => {
-  async function bytesUntilClosed(firstText: string): Promise<number> {
+  async function messagesUntilClosed(firstText: string, onMessage: (socket: net.Socket) => void = () => undefined): Promise<string[]> {
     const socket = net.connect(endpoint.pipePath);
-    let receivedBytes = 0;
+    const messageTypes: string[] = [];
     socket.on("error", () => undefined);
-    socket.on("data", (chunk) => (receivedBytes += chunk.length));
+    socket.on("data", (chunk) => {
+      messageTypes.push(...chunk.toString().trim().split("\n").map((line) => (JSON.parse(line) as HostMessage).type));
+      onMessage(socket);
+    });
     socket.write(firstText);
     await new Promise((resolve) => socket.on("close", resolve));
-    return receivedBytes;
+    return messageTypes;
   }
 
-  it("closes a client with no token, a wrong token or garbage, and tells it nothing", async () => {
-    const hello = { type: "hello", protocolVersion: PROTOCOL_VERSION, clientPid: 1 } as const;
-    expect(await bytesUntilClosed(encodeMessage({ ...hello, token: "wrong" }))).toBe(0);
-    expect(await bytesUntilClosed('{"type":"list","requestId":1}\n')).toBe(0);
-    expect(await bytesUntilClosed("garbage\n")).toBe(0);
-    expect(await bytesUntilClosed("x".repeat(100_000))).toBe(0);
+  it("closes a client with no proof, a wrong proof or garbage, and lets it do nothing", async () => {
+    const challenge = encodeMessage({ type: "challenge", clientNonce: newNonce() });
+    const wrongHello = encodeMessage({ type: "hello", proof: "wrong", protocolVersion: PROTOCOL_VERSION, clientPid: 1 });
+    expect(await messagesUntilClosed(wrongHello)).toEqual([]);
+    expect(await messagesUntilClosed('{"type":"list","requestId":1}\n')).toEqual([]);
+    expect(await messagesUntilClosed("garbage\n")).toEqual([]);
+    expect(await messagesUntilClosed("x".repeat(100_000))).toEqual([]);
+    expect(await messagesUntilClosed(challenge, (socket) => socket.write(wrongHello))).toEqual(["proof"]);
+    expect(await messagesUntilClosed(challenge, (socket) => socket.write('{"type":"list","requestId":1}\n'))).toEqual(["proof"]);
     await connect();
   });
 
+  it("does not accept the host's own proof as a client's", () => {
+    const nonces = { clientNonce: newNonce(), hostNonce: newNonce() };
+    expect(signInProof("token", "host", nonces)).not.toBe(signInProof("token", "client", nonces));
+  });
   it("survives bad messages from a signed-in client", async () => {
     const control = await startSample("one");
     const client = await AttachedClient.attach("one");
@@ -262,5 +284,74 @@ describe("bad and slow clients", () => {
     await reader.sees('got "after"');
     expect((await stalled.terminal.lines()).slice(-5)).toEqual((await reader.terminal.lines()).slice(-5));
     expect(stalled.messages.filter((message) => message.type === "screen").length).toBeGreaterThan(1);
+  });
+});
+
+describe("an impostor on the host's pipe", () => {
+  it.each([
+    ["answers with a wrong proof", '{"type":"proof","proof":"00","hostNonce":"00"}\n'],
+    ["skips the proof", '{"type":"nonsense"}\n'],
+  ])("never gets the token when it %s", async (_name, answer) => {
+    const impostorEndpoint = newHostEndpoint(workDir);
+    let received = "";
+    const impostor = net.createServer((socket) => {
+      socket.on("error", () => undefined);
+      socket.on("data", (chunk) => {
+        received += chunk.toString();
+        socket.write(answer);
+      });
+    });
+    await new Promise<void>((resolve) => impostor.listen(impostorEndpoint.pipePath, resolve));
+    await expect(HostConnection.open(impostorEndpoint, 1, 500)).rejects.toThrow();
+    impostor.close();
+    expect(received).toContain("challenge");
+    expect(received).not.toContain(impostorEndpoint.token);
+    expect(received).not.toContain("hello");
+  });
+});
+
+describe("turning off and replacing", () => {
+  it("keeps running sessions while draining, refuses new ones, and finishes after the last", async () => {
+    const control = await startSample("one");
+    await control.request({ type: "drain" });
+    expect(await control.status()).toMatchObject({ isDraining: true, sessionCount: 1 });
+    await expect(control.request({ type: "start", launch: sampleLaunch("two") })).rejects.toThrow(/off/);
+    const client = await AttachedClient.attach("one");
+    await client.sees("ready");
+    expect(endReasons).toEqual([]);
+    client.type("q");
+    await waitUntil(() => endReasons.length > 0, "the host to finish");
+    expect(endReasons).toEqual(["drained"]);
+    await expect(control.request({ type: "cancelDrain" })).rejects.toThrow(/stopping/);
+  });
+
+  it("takes sessions again after the drain is cancelled, and keeps the running one", async () => {
+    const control = await startSample("one");
+    await control.request({ type: "drain" });
+    await control.request({ type: "cancelDrain" });
+    await control.request({ type: "start", launch: sampleLaunch("two") });
+    expect((await control.listSessions()).map((session) => session.sessionId)).toEqual(["one", "two"]);
+    await control.request({ type: "end", sessionId: "one" });
+    await control.request({ type: "end", sessionId: "two" });
+    await waitUntil(async () => (await control.status()).sessionCount === 0, "the sessions to end");
+    expect(endReasons).toEqual([]);
+  });
+
+  it("finishes at once when drained with no sessions", async () => {
+    const control = await connect();
+    await control.request({ type: "drain" });
+    expect(endReasons).toEqual(["drained"]);
+  });
+
+  it("takes new sessions until it is idle when a newer host waits", async () => {
+    const control = await startSample("one");
+    await control.request({ type: "replaceWhenIdle" });
+    await control.request({ type: "start", launch: sampleLaunch("two") });
+    await control.request({ type: "end", sessionId: "one" });
+    await waitUntil(async () => (await control.status()).sessionCount === 1, "the first session to end");
+    expect(endReasons).toEqual([]);
+    await control.request({ type: "end", sessionId: "two" });
+    await waitUntil(() => endReasons.length > 0, "the host to finish");
+    expect(endReasons).toEqual(["replaced"]);
   });
 });

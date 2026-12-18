@@ -1,6 +1,10 @@
+import * as fs from "fs";
+import { startHostHidden } from "./hiddenStart";
 import { HostConnection } from "./hostConnection";
 import { createHostDir, HostEndpoint, newHostEndpoint, readHostEndpoint, removeHostEndpoint, writeHostEndpoint } from "./hostEndpoint";
-import { SessionHost } from "./sessionHost";
+import { hostLogPath, readHostBuild, startScriptPath } from "./hostFiles";
+import { lockHostDir } from "./hostLock";
+import { HostEndReason, SessionHost } from "./sessionHost";
 
 async function isHostAnswering(endpoint: HostEndpoint): Promise<boolean> {
   try {
@@ -11,31 +15,54 @@ async function isHostAnswering(endpoint: HostEndpoint): Promise<boolean> {
   }
 }
 
-export async function serve(directory: string): Promise<void> {
+export async function serve(directory: string, hostScript: string, buildDir: string): Promise<void> {
   createHostDir(directory);
   const previousEndpoint = await readHostEndpoint(directory);
   if (previousEndpoint !== undefined && (await isHostAnswering(previousEndpoint))) {
     throw new Error(`The host is already running as process ${previousEndpoint.pid}`);
   }
-  removeHostEndpoint(directory);
+  const unlockHostDir = await lockHostDir(directory);
+  const logPath = hostLogPath(directory);
+  fs.writeFileSync(logPath, "");
+  const log = (message: string): void => {
+    console.error(`[overseer-host] ${message}`);
+    fs.appendFileSync(logPath, `${new Date().toISOString()} ${message}\n`);
+  };
 
   const endpoint = newHostEndpoint(directory);
   let isStopping = false;
-  const stop = async (): Promise<void> => {
+  const stop = async (reason: HostEndReason): Promise<void> => {
     if (isStopping) {
       return;
     }
     isStopping = true;
     removeHostEndpoint(directory);
     await host.close();
+    log(`stopped: ${reason}`);
+    unlockHostDir();
+    if (reason === "replaced" && fs.existsSync(startScriptPath(directory))) {
+      await startHostHidden(directory).catch((error: Error) => log(error.message));
+    }
     process.exit(0);
   };
-  const host = new SessionHost(endpoint.token, () => void stop());
-  await host.listen(endpoint.pipePath);
-  writeHostEndpoint(directory, endpoint);
-  process.on("SIGINT", () => void stop());
-  process.on("SIGTERM", () => void stop());
-  // node-pty reports a failed write to a closing terminal as an uncaught error, and exiting would end every session.
-  process.on("uncaughtException", (error) => console.error("[overseer-host]", error));
-  console.error(`[overseer-host] running as process ${process.pid}`);
+  const host = new SessionHost({
+    token: endpoint.token,
+    helperScript: hostScript,
+    buildHash: readHostBuild(buildDir)?.contentHash,
+    onFinished: (reason) => void stop(reason),
+    onProblem: log,
+  });
+  try {
+    removeHostEndpoint(directory);
+    await host.listen(endpoint.pipePath);
+    writeHostEndpoint(directory, endpoint);
+  } catch (error) {
+    log(`failed to start: ${(error as Error).message}`);
+    throw error;
+  }
+  process.on("SIGINT", () => void stop("shutdown"));
+  process.on("SIGTERM", () => void stop("shutdown"));
+  // Exiting on an unexpected error would end every session.
+  process.on("uncaughtException", (error) => log(String(error.stack ?? error)));
+  log(`running as process ${process.pid}`);
 }

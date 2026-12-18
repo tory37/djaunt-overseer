@@ -1,22 +1,30 @@
-import * as pty from "node-pty";
+import { ChildProcess, fork } from "child_process";
 import { HostedSession, HostMessage, SessionLaunch, TerminalSize } from "./protocol";
 import { ScreenMirror } from "./screenMirror";
+import { HelperReport, HelperRequest, SESSION_HELPER_COMMAND } from "./sessionHelper";
 import { withoutTerminalReplies } from "./terminalReplies";
 
 const CLIENT_BACKLOG_LIMIT_BYTES = 4 * 1024 * 1024;
-const PAUSE_AT_UNPARSED_CHARS = 1024 * 1024;
-const RESUME_AT_UNPARSED_CHARS = 256 * 1024;
-const TERMINAL_NAME = "xterm-256color";
+const PROGRAM_EXIT_WAIT_MS = 6_000;
+const PROGRAM_EXIT_POLL_MS = 50;
+const LOST_HELPER_EXIT_CODE = 1;
 
-interface WindowsPtyInternals {
-  _agent?: { _conoutSocketWorker?: { dispose(): void } };
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-// node-pty stops this worker only in kill(), so a program that exits by itself would leave a thread behind.
-function releaseOutputWorker(terminal: pty.IPty): void {
-  (terminal as unknown as WindowsPtyInternals)._agent?._conoutSocketWorker?.dispose();
+// Windows gives a program 5 seconds to close, and its transcript is not free until then.
+async function waitForProgramExit(pid: number): Promise<void> {
+  const deadlineMs = Date.now() + PROGRAM_EXIT_WAIT_MS;
+  while (isAlive(pid) && Date.now() < deadlineMs) {
+    await new Promise((resolve) => setTimeout(resolve, PROGRAM_EXIT_POLL_MS));
+  }
 }
-
 export interface SessionClient {
   readonly pid: number;
   size: TerminalSize;
@@ -33,48 +41,62 @@ function isSameSize(first: TerminalSize, second: TerminalSize): boolean {
   return first.cols === second.cols && first.rows === second.rows;
 }
 
+export interface HostSessionEvents {
+  onEnded: () => void;
+  onProblem: (message: string) => void;
+}
+
 export class HostSession {
-  private readonly terminal: pty.IPty;
+  readonly started: Promise<void>;
+  private readonly helper: ChildProcess;
   private readonly mirror: ScreenMirror;
   private readonly feeds = new Map<SessionClient, ClientFeed>();
   private sizeOwner: SessionClient | undefined;
   private size: TerminalSize;
-  private unparsedChars = 0;
-  private isPaused = false;
+  private programPid: number | undefined;
+  private exitCode = LOST_HELPER_EXIT_CODE;
   private hasExited = false;
 
-  constructor(private readonly launch: SessionLaunch, onEnded: () => void) {
+  constructor(private readonly launch: SessionLaunch, helperScript: string, private readonly events: HostSessionEvents) {
     this.size = { cols: launch.cols, rows: launch.rows };
-    this.terminal = pty.spawn(launch.file, launch.args, {
-      name: TERMINAL_NAME,
-      cwd: launch.cwd,
-      env: { ...process.env, ...launch.env },
-      ...this.size,
-    });
     this.mirror = new ScreenMirror(this.size, (reply) => this.replyWhenAlone(reply));
-    this.terminal.onData((output) => this.receiveOutput(output));
-    this.terminal.onExit(({ exitCode }) => {
-      this.hasExited = true;
-      releaseOutputWorker(this.terminal);
-      this.mirror.snapshot((screen) => {
-        this.feeds.forEach((feed, client) => {
-          if (feed.state === "lagging") {
-            client.send({ type: "screen", data: screen });
-          }
-          client.send({ type: "exit", exitCode });
-        });
-        this.feeds.clear();
-        this.mirror.dispose();
-        onEnded();
+    this.helper = fork(helperScript, [SESSION_HELPER_COMMAND], {
+      execArgv: [],
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      windowsHide: true,
+    });
+    this.started = new Promise((resolve, reject) => {
+      this.helper.on("message", (helperReport: HelperReport) => {
+        if (helperReport.type === "started") {
+          this.programPid = helperReport.pid;
+          resolve();
+        } else if (helperReport.type === "failed") {
+          reject(new Error(helperReport.message));
+        } else {
+          this.receiveReport(helperReport);
+        }
+      });
+      this.helper.on("error", (error) => {
+        reject(error);
+        void this.finish();
+      });
+      this.helper.on("disconnect", () => {
+        reject(new Error("The session's helper process stopped"));
+        void this.finish();
       });
     });
+    this.started.catch(() => undefined);
+    this.tellHelper({ type: "launch", launch });
   }
 
-  describe(): HostedSession {
+  describe(): HostedSession | undefined {
+    if (this.programPid === undefined) {
+      return undefined;
+    }
     return {
       sessionId: this.launch.sessionId,
       cli: this.launch.cli,
-      pid: this.terminal.pid,
+      pid: this.programPid,
       cwd: this.launch.cwd,
       clientPids: [...this.feeds.keys()].map((client) => client.pid),
       ...this.size,
@@ -82,11 +104,8 @@ export class HostSession {
   }
 
   end(): void {
-    if (!this.hasExited) {
-      this.terminal.kill();
-    }
+    this.tellHelper({ type: "end" });
   }
-
   attach(client: SessionClient): void {
     this.feeds.set(client, { state: "lagging", outputAfterScreen: [] });
     if (this.sizeOwner === undefined) {
@@ -113,8 +132,8 @@ export class HostSession {
       this.giveSizeTo(client);
     }
     const acceptedInput = this.sizeOwner === client ? input : typed;
-    if (acceptedInput !== "" && !this.hasExited) {
-      this.terminal.write(acceptedInput);
+    if (acceptedInput !== "") {
+      this.tellHelper({ type: "input", data: acceptedInput });
     }
   }
 
@@ -148,7 +167,7 @@ export class HostSession {
     }
     this.size = { ...size };
     this.mirror.resize(size);
-    this.terminal.resize(size.cols, size.rows);
+    this.tellHelper({ type: "resize", ...size });
   }
 
   private redraw(client: SessionClient): void {
@@ -178,27 +197,49 @@ export class HostSession {
         client.send({ type: "output", data: output });
       }
     });
-    this.unparsedChars += output.length;
-    this.mirror.write(output, () => {
-      this.unparsedChars -= output.length;
-      this.pauseOrResume();
-    });
-    this.pauseOrResume();
+    this.mirror.write(output, () => this.tellHelper({ type: "parsed", chars: output.length }));
   }
 
-  private pauseOrResume(): void {
-    if (!this.isPaused && this.unparsedChars > PAUSE_AT_UNPARSED_CHARS) {
-      this.isPaused = true;
-      this.terminal.pause();
-    } else if (this.isPaused && this.unparsedChars < RESUME_AT_UNPARSED_CHARS) {
-      this.isPaused = false;
-      this.terminal.resume();
+  private receiveReport(helperReport: Exclude<HelperReport, { type: "started" | "failed" }>): void {
+    if (helperReport.type === "output") {
+      this.receiveOutput(helperReport.data);
+    } else if (helperReport.type === "exited") {
+      this.exitCode = helperReport.exitCode;
+    } else {
+      this.events.onProblem(helperReport.message);
     }
   }
 
+  private async finish(): Promise<void> {
+    if (this.hasExited) {
+      return;
+    }
+    this.hasExited = true;
+    if (this.programPid !== undefined) {
+      await waitForProgramExit(this.programPid);
+    }
+    this.mirror.snapshot((screen) => {
+      this.feeds.forEach((feed, client) => {
+        if (feed.state === "lagging") {
+          client.send({ type: "screen", data: screen });
+        }
+        client.send({ type: "exit", exitCode: this.exitCode });
+      });
+      this.feeds.clear();
+      this.mirror.dispose();
+      this.events.onEnded();
+    });
+  }
+
   private replyWhenAlone(reply: string): void {
-    if (this.feeds.size === 0 && !this.hasExited) {
-      this.terminal.write(reply);
+    if (this.feeds.size === 0) {
+      this.tellHelper({ type: "input", data: reply });
+    }
+  }
+
+  private tellHelper(request: HelperRequest): void {
+    if (this.helper.connected) {
+      this.helper.send(request, () => undefined);
     }
   }
 }

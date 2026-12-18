@@ -44,9 +44,14 @@ export class Uri {
 }
 
 export const ConfigurationTarget = { Global: 1 };
+export const ProgressLocation = { Window: 10 };
 export const StatusBarAlignment = { Left: 1, Right: 2 };
 
 export class ThemeColor {
+  constructor(readonly id: string) {}
+}
+
+export class ThemeIcon {
   constructor(readonly id: string) {}
 }
 
@@ -90,6 +95,9 @@ export const fake = {
   commands: [] as { command: string; args: unknown[] }[],
   registered: new Map<string, (...args: unknown[]) => unknown>(),
   warned: [] as string[],
+  errors: [] as string[],
+  warningAnswer: undefined as string | undefined,
+  createdTerminals: [] as unknown[],
   statusBarItems: [] as FakeStatusBarItem[],
   setSetting(key: string, value: unknown): void {
     this.settings.set(key, value);
@@ -103,6 +111,9 @@ export const fake = {
     this.commands = [];
     this.registered.clear();
     this.warned = [];
+    this.errors = [];
+    this.warningAnswer = undefined;
+    this.createdTerminals = [];
     this.statusBarItems = [];
   },
 };
@@ -146,7 +157,20 @@ export const window = {
   },
   showWarningMessage: async (message: string) => {
     fake.warned.push(message);
+    return fake.warningAnswer;
+  },
+  showErrorMessage: async (message: string) => {
+    fake.errors.push(message);
     return undefined;
+  },
+  state: { focused: true },
+  withProgress: async <T>(_options: unknown, work: () => Promise<T>) => work(),
+  activeTextEditor: undefined as unknown,
+  tabGroups: { activeTabGroup: { viewColumn: 2 }, all: [] as unknown[] },
+  createTerminal: (options: unknown) => {
+    const terminal = { creationOptions: options, show: () => undefined };
+    fake.createdTerminals.push(options);
+    return terminal;
   },
   createStatusBarItem: () => {
     const statusBarItem = new FakeStatusBarItem();

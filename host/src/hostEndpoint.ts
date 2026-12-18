@@ -24,7 +24,6 @@ export function hostDir(environment: NodeJS.ProcessEnv = process.env, platform: 
     : path.join(os.homedir(), ".overseer-host");
 }
 
-// The random name stops another local user from creating the pipe first and posing as the host.
 export function newHostEndpoint(directory: string, platform: NodeJS.Platform = process.platform): HostEndpoint {
   const randomName = randomBytes(16).toString("hex");
   return {

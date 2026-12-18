@@ -6,6 +6,7 @@ import * as pty from "node-pty";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostConnection } from "../src/hostConnection";
 import { HOST_DIR_ENV_VAR, HostEndpoint, readHostEndpoint } from "../src/hostEndpoint";
+import { descendantNames } from "./processTree";
 import { TestTerminal, waitUntil } from "./testTerminal";
 
 const CLI = path.join(__dirname, "..", "dist", "cli.js");
@@ -56,8 +57,8 @@ class Tab {
   }
 }
 
-function startSample(): void {
-  expect(runCli("start", "one", "--cwd", workDir, "--", process.execPath, SAMPLE_PROGRAM)).toMatchObject({ status: 0 });
+function startSample(sessionId = "one"): void {
+  expect(runCli("start", sessionId, "--cwd", workDir, "--", process.execPath, SAMPLE_PROGRAM)).toMatchObject({ status: 0 });
 }
 
 beforeEach(async () => {
@@ -69,17 +70,21 @@ beforeEach(async () => {
   endpoint = (await readHostEndpoint(hostDir)) as HostEndpoint;
 });
 
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 afterEach(async () => {
   openTabs.splice(0).forEach((tab) => tab.kill());
-  expect(runCli("stop")).toMatchObject({ status: 0 });
-  await waitUntil(() => {
-    try {
-      process.kill(endpoint.pid, 0);
-      return false;
-    } catch {
-      return true;
-    }
-  }, "the host to stop");
+  if (isAlive(endpoint.pid)) {
+    expect(runCli("stop")).toMatchObject({ status: 0 });
+  }
+  await waitUntil(() => !isAlive(endpoint.pid), "the host to stop");
   fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
@@ -137,5 +142,36 @@ describe("attach in a terminal tab", () => {
 describe("serve", () => {
   it("refuses to start a second host", () => {
     expect(runCli("serve")).toMatchObject({ status: 1, output: expect.stringContaining("already running") });
+  });
+});
+
+describe.runIf(process.platform === "win32")("helper processes", () => {
+  function startProgram(sessionId: string, code: string): void {
+    expect(runCli("start", sessionId, "--cwd", workDir, "--", process.execPath, "-e", code)).toMatchObject({ status: 0 });
+  }
+
+  it("leaves no helper or conhost behind when sessions exit by themselves or are ended", async () => {
+    for (const sessionId of ["one", "two", "three"]) {
+      startProgram(sessionId, "setTimeout(() => {}, 3000)");
+    }
+    startSample("ended");
+    const control = await HostConnection.open(endpoint);
+    expect(descendantNames(endpoint.pid).filter((name) => name === "conhost.exe").length).toBeGreaterThanOrEqual(4);
+    await control.request({ type: "end", sessionId: "ended" });
+    await waitUntil(async () => (await control.status()).sessionCount === 0, "the sessions to end");
+    control.close();
+    expect(descendantNames(endpoint.pid)).toEqual([]);
+    expect(fs.readFileSync(path.join(workDir, "host", "host.log"), "utf8")).not.toMatch(/AttachConsole|Error/);
+  });
+
+  it("ends its sessions and helpers when the host crashes", async () => {
+    startProgram("stubborn", 'for (const signal of ["SIGINT", "SIGHUP", "SIGBREAK"]) process.on(signal, () => {}); setInterval(() => {}, 1000)');
+    startSample("one");
+    const control = await HostConnection.open(endpoint);
+    const programPids = (await control.listSessions()).map((session) => session.pid);
+    expect(programPids).toHaveLength(2);
+    process.kill(endpoint.pid, "SIGKILL");
+    await waitUntil(() => !programPids.some(isAlive), "the programs to end");
+    await waitUntil(() => descendantNames(endpoint.pid).length === 0, "the helpers to end");
   });
 });

@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MAX_CLIENT_MESSAGE_CHARS = 1024 * 1024;
 const MAX_TERMINAL_DIMENSION = 1000;
 const SESSION_ID_PATTERN = /^[\w.-]{1,128}$/;
@@ -25,22 +25,34 @@ export interface HostedSession extends TerminalSize {
   clientPids: number[];
 }
 
+export interface HostStatus {
+  buildHash?: string;
+  sessionCount: number;
+  isDraining: boolean;
+}
+
 export type HostRequest =
   | { type: "start"; launch: SessionLaunch }
   | { type: "list" }
+  | { type: "status" }
+  | { type: "drain" }
+  | { type: "cancelDrain" }
+  | { type: "replaceWhenIdle" }
   | { type: "shutdown" }
   | { type: "end"; sessionId: string }
   | ({ type: "attach"; sessionId: string } & TerminalSize);
 
 export type ClientMessage =
-  | { type: "hello"; token: string; protocolVersion: number; clientPid: number }
+  | { type: "challenge"; clientNonce: string }
+  | { type: "hello"; proof: string; protocolVersion: number; clientPid: number }
   | (HostRequest & { requestId: number })
   | { type: "input"; data: string }
   | ({ type: "resize" } & TerminalSize);
 
 export type HostMessage =
+  | { type: "proof"; proof: string; hostNonce: string }
   | { type: "welcome" }
-  | { type: "reply"; requestId: number; sessions?: HostedSession[] }
+  | { type: "reply"; requestId: number; sessions?: HostedSession[]; status?: HostStatus }
   | { type: "error"; requestId?: number; message: string }
   | { type: "screen"; data: string }
   | { type: "output"; data: string }
@@ -109,8 +121,10 @@ function isLaunch(value: unknown): boolean {
 
 function isClientMessage(message: Record<string, unknown>): boolean {
   switch (message.type) {
+    case "challenge":
+      return typeof message.clientNonce === "string";
     case "hello":
-      return typeof message.token === "string" && Number.isInteger(message.clientPid) && Number.isInteger(message.protocolVersion);
+      return typeof message.proof === "string" && Number.isInteger(message.clientPid) && Number.isInteger(message.protocolVersion);
     case "input":
       return typeof message.data === "string";
     case "resize":
@@ -118,6 +132,10 @@ function isClientMessage(message: Record<string, unknown>): boolean {
     case "start":
       return Number.isInteger(message.requestId) && isLaunch(message.launch);
     case "list":
+    case "status":
+    case "drain":
+    case "cancelDrain":
+    case "replaceWhenIdle":
     case "shutdown":
       return Number.isInteger(message.requestId);
     case "end":

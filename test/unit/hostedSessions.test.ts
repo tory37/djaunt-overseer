@@ -5,9 +5,16 @@ import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHostDir, HOST_DIR_ENV_VAR, HostEndpoint, newHostEndpoint, writeHostEndpoint } from "../../host/src/hostEndpoint";
 import { HostedSession, HostMessage } from "../../host/src/protocol";
+import { newNonce, signInProof } from "../../host/src/signIn";
 import { readHostedSessions } from "../../src/hostedSessions";
 import { matchTerminalsToSessions, sessionIdOfTerminal } from "../../src/terminals";
 import * as fakeVscode from "../fakes/vscode";
+
+interface HostTestRequest {
+  type: string;
+  requestId: number;
+  clientNonce: string;
+}
 
 const HOSTED: HostedSession = { sessionId: "a", cli: "codex", pid: 10, cwd: "/work", clientPids: [process.pid], cols: 80, rows: 24 };
 
@@ -15,7 +22,7 @@ let directory: string;
 let endpoint: HostEndpoint;
 let server: net.Server | undefined;
 
-function serveFakeHost(answer: (request: { type: string; requestId: number }) => HostMessage | undefined): Promise<void> {
+function serveFakeHost(answer: (request: HostTestRequest) => HostMessage | undefined): Promise<void> {
   server = net.createServer((socket) => {
     socket.on("error", () => undefined);
     socket.on("data", (chunk) => {
@@ -30,7 +37,11 @@ function serveFakeHost(answer: (request: { type: string; requestId: number }) =>
   return new Promise((resolve) => server?.listen(endpoint.pipePath, resolve));
 }
 
-function answerAsHost(request: { type: string; requestId: number }): HostMessage {
+function answerAsHost(request: HostTestRequest): HostMessage {
+  if (request.type === "challenge") {
+    const hostNonce = newNonce();
+    return { type: "proof", hostNonce, proof: signInProof(endpoint.token, "host", { clientNonce: request.clientNonce, hostNonce }) };
+  }
   return request.type === "hello" ? { type: "welcome" } : { type: "reply", requestId: request.requestId, sessions: [HOSTED] };
 }
 

@@ -41,8 +41,12 @@ import {
 } from "./terminals";
 import { defaultAgyHome } from "./agySessions";
 import { isNonClaudeSession } from "./cliSessions";
+import { hostDir } from "../host/src/hostEndpoint";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
+import { HostLifecycle } from "./hostLifecycle";
+import { LOGIN_ENTRY_NAME } from "./hostLoginEntry";
+import { MobileSwitch } from "./mobileSwitch";
 import { RepoService } from "./repoService";
 import { resolveRepos } from "./repoSet";
 import { COMMIT_DOCUMENT_SCHEME, CommitDocumentProvider, RepoRowDecorations, RepoTreeProvider } from "./repoTree";
@@ -379,12 +383,21 @@ export function activate(context: vscode.ExtensionContext): void {
     refreshTree();
     SettingsPanel.notifyConfigChanged();
   });
+  const mobileSwitch = new MobileSwitch(
+    new HostLifecycle({
+      directory: hostDir(),
+      shippedDir: vscode.Uri.joinPath(context.extensionUri, "dist", "host").fsPath,
+      loginEntryName: LOGIN_ENTRY_NAME,
+      log: (message) => log.appendLine(`[mobile] ${message}`),
+    }),
+  );
   const jiraPanelProvider = new JiraPanelProvider(context.extensionUri, jiraService);
   const indexRefreshTimer = setInterval(() => void sessionIndex.refresh(), INDEX_REFRESH_INTERVAL_MS);
 
   context.subscriptions.push(
     log,
     registerTabSpotlightSync(log),
+    mobileSwitch,
     sessionIndex,
     liveMonitor,
     linkService,
@@ -543,6 +556,7 @@ export function activate(context: vscode.ExtensionContext): void {
       extensionUri: context.extensionUri,
       statusConfig,
       refreshProjects: jiraProjectRefresher(linkStatusService, statusConfig),
+      mobileSwitch,
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("overseer")) {

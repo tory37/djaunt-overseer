@@ -2,6 +2,8 @@ import * as crypto from "crypto";
 import * as vscode from "vscode";
 import { ANALYZER_GATE_CONFIG_KEYS, AnalyzerGateSettings } from "./analyzerGates";
 import { comicSettingsCss } from "./comicWebviewStyles";
+import { mobileStateText } from "./mobileState";
+import { MobileSwitch } from "./mobileSwitch";
 import { PR_STATUS_KEYS, PrStatusKey, statusGlyph, ticketStatus } from "./linkStatus";
 import {
   customSessionColor,
@@ -20,12 +22,13 @@ import { prColorId, StatusConfig, themeColorVariable } from "./statusConfig";
 import { statusGlyphMarkup } from "./statusIcons";
 import { activeEditorColumn } from "./terminals";
 
-export type SettingsSection = "sessions" | "statuses" | "jira" | "github" | "analyzer" | "general";
+export type SettingsSection = "sessions" | "statuses" | "jira" | "github" | "analyzer" | "mobile" | "general";
 
 export interface SettingsPanelDependencies {
   extensionUri: vscode.Uri;
   statusConfig: StatusConfig;
   refreshProjects: () => Promise<void>;
+  mobileSwitch: MobileSwitch;
 }
 
 interface StatusRow {
@@ -71,6 +74,8 @@ type PanelMessage =
   | { type: "setLinkSetting"; settingKey: keyof LinkSettings; value: boolean }
   | { type: "setViewVisible"; view: OverseerView; isVisible: boolean }
   | { type: "setAnalyzerSetting"; settingName: keyof AnalyzerGateSettings; value: unknown }
+  | { type: "setMobileEnabled"; isEnabled: boolean }
+  | { type: "removeMobile" }
   | { type: "setSessionStatuses"; statuses: unknown }
   | { type: "resetSessionStatuses" }
   | { type: "setSessionIcon"; state: SessionIconState; iconName: string }
@@ -96,6 +101,7 @@ const LINK_SETTING_KEYS: Array<keyof LinkSettings> = [
 const OVERSEER_VIEWS: OverseerView[] = ["sessions", "terminals", "repos"];
 const CODICON_REFERENCE_URL = "https://microsoft.github.io/vscode-codicons/dist/codicon.html";
 const EXTENSION_SETTINGS_QUERY = "@ext:djaunt.djaunt-overseer";
+const MOBILE_STATE_REFRESH_MS = 5_000;
 
 // One panel per window; a second open command brings the first one forward at the asked section.
 export class SettingsPanel {
@@ -139,8 +145,12 @@ export class SettingsPanel {
           this.postState();
         }
       }),
+      dependencies.mobileSwitch.onDidChangeState(() => void this.postMobileState()),
+      panel.onDidChangeViewState(() => void this.postMobileState()),
     );
+    const mobileStateTimer = setInterval(() => void this.postMobileState(), MOBILE_STATE_REFRESH_MS);
     panel.onDidDispose(() => {
+      clearInterval(mobileStateTimer);
       SettingsPanel.openPanel = undefined;
       this.disposables.forEach((disposable) => disposable.dispose());
     });
@@ -154,6 +164,18 @@ export class SettingsPanel {
 
   private postState(): void {
     void this.panel.webview.postMessage({ type: "state", state: this.panelState() });
+    void this.postMobileState();
+  }
+
+  private async postMobileState(): Promise<void> {
+    if (!this.panel.visible) {
+      return;
+    }
+    const { mobileSwitch } = this.dependencies;
+    const stateText = mobileStateText(await mobileSwitch.readState());
+    if (SettingsPanel.openPanel === this) {
+      void this.panel.webview.postMessage({ type: "mobileState", isEnabled: mobileSwitch.isEnabled, stateText });
+    }
   }
 
   private panelState(): PanelState {
@@ -230,6 +252,14 @@ export class SettingsPanel {
         return;
       case "setAnalyzerSetting":
         await updateAnalyzerSetting(message.settingName, message.value);
+        return;
+      case "setMobileEnabled":
+        if (typeof message.isEnabled === "boolean") {
+          await this.dependencies.mobileSwitch.setEnabled(message.isEnabled);
+        }
+        return;
+      case "removeMobile":
+        await this.dependencies.mobileSwitch.remove();
         return;
       case "setSessionStatuses":
         await saveStatuses(parseSessionStatuses(message.statuses));
@@ -474,6 +504,7 @@ ${comicCss}
     <a href="#jira" data-section="jira">Jira</a>
     <a href="#github" data-section="github">GitHub</a>
     <a href="#analyzer" data-section="analyzer">Analyzer</a>
+    <a href="#mobile" data-section="mobile">Mobile</a>
     <a href="#general" data-section="general">General</a>
   </nav>
   <main>
@@ -536,6 +567,16 @@ ${comicCss}
         <label class="general-row"><input type="number" min="0" step="1" id="analyzer-minNewKb"> KB of new transcript, or a new link</label>
         <label class="general-row"><input type="number" min="0" step="1" id="analyzer-cooldownMinutes"> Minutes since the last pass</label>
       </div>
+    </section>
+
+    <section id="mobile">
+      <div class="section-head">
+        <h2>Mobile</h2>
+        <button id="remove-mobile">Remove from this computer…</button>
+      </div>
+      <label class="switch"><input type="checkbox" id="mobile-enabled"> Run the Overseer host on this computer</label>
+      <p class="note muted">The host keeps sessions running without VS Code and starts at login. Settings Sync never copies this switch. It needs Windows and Node.js 22 or later.</p>
+      <div class="general-row" role="status">Host: <span id="mobile-state"></span></div>
     </section>
 
     <section id="general">
@@ -838,6 +879,15 @@ ${comicCss}
     setSectionEnabled("analyzer-body", analyzerSettings.isAutoEnabled);
   }
 
+  const mobileBox = document.getElementById("mobile-enabled");
+  mobileBox.addEventListener("change", () => vscodeApi.postMessage({ type: "setMobileEnabled", isEnabled: mobileBox.checked }));
+  document.getElementById("remove-mobile").addEventListener("click", () => vscodeApi.postMessage({ type: "removeMobile" }));
+
+  function renderMobileState(isEnabled, stateText) {
+    mobileBox.checked = isEnabled;
+    document.getElementById("mobile-state").textContent = stateText;
+  }
+
   let shownStatuses = [];
   let statusColors = [];
 
@@ -1016,6 +1066,10 @@ ${comicCss}
   window.addEventListener("message", (event) => {
     if (event.data.type === "reveal") {
       revealSection(event.data.section);
+      return;
+    }
+    if (event.data.type === "mobileState") {
+      renderMobileState(event.data.isEnabled, event.data.stateText);
       return;
     }
     if (event.data.type !== "state") {

@@ -3,10 +3,12 @@ import { attachTerminal } from "./attachClient";
 import { HostConnection } from "./hostConnection";
 import { hostDir, readHostEndpoint } from "./hostEndpoint";
 import { serve } from "./serve";
+import { checkTerminalStarts, runSessionHelper, SESSION_HELPER_COMMAND } from "./sessionHelper";
 
 const DEFAULT_SIZE = { cols: 120, rows: 30 };
 const USAGE = `Usage:
-  cli.js serve
+  cli.js serve [host-folder]
+  cli.js check
   cli.js start <session-id> [--cwd <folder>] [--cli <name>] -- <program> [arguments]
   cli.js attach <session-id>
   cli.js list
@@ -51,7 +53,11 @@ async function startSession(args: string[]): Promise<void> {
 async function run([command, ...args]: string[]): Promise<void> {
   const [sessionId] = args;
   if (command === "serve") {
-    await serve(hostDir());
+    await serve(args[0] ?? hostDir(), __filename, __dirname);
+  } else if (command === "check") {
+    process.exit(await checkTerminalStarts());
+  } else if (command === SESSION_HELPER_COMMAND) {
+    runSessionHelper();
   } else if (command === "start") {
     await startSession(args);
   } else if (command === "attach" && sessionId !== undefined) {
