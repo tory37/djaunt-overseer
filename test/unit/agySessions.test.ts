@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { afterEach, describe, expect, it } from "vitest";
-import { pairAgyLaunches, resumeAgyCommand } from "../../src/agyLaunch";
+import { nextAgyFolderWaitEndMs, pairAgyLaunches, resumeAgyCommand } from "../../src/agyLaunch";
 import { AgySessionScanner, PresenceCheck, PresenceState, presenceStateOnWindows } from "../../src/agySessions";
 
 const OPEN_ID = "468cbcaf-7c2d-4ad6-be2a-35ffc4334c4d";
@@ -124,24 +124,44 @@ describe("AgySessionScanner", () => {
     expect(await scanner.scan(NOW_MS + 2_000)).toEqual([]);
   });
 
-  it("checks only locks of known rows, recent process logs, or recently changed transcripts", async () => {
+  it("finds a held lock whose transcript and process log are old, as after a reload with agy open for weeks", async () => {
+    const home = agyHome();
+    const oldTranscriptPath = writeConversation(home, OPEN_ID, USER_INPUT("2026-11-01T10:00:00Z") + PLANNER_REPLY("2026-11-01T10:00:05Z"));
+    setModifiedMs(oldTranscriptPath, NOW_MS - 30 * DAY_MS);
+
+    const sessions = await new AgySessionScanner(home, HOLDS_EVERY_LOCK).scan(NOW_MS);
+
+    expect(sessions.map((liveSession) => liveSession.sessionId)).toEqual([OPEN_ID]);
+  });
+
+  it("rechecks an old closed lock only every few minutes, and a recent one every scan", async () => {
     const home = agyHome();
     writeConversation(home, OPEN_ID, USER_INPUT("2026-12-18T14:20:00Z"));
     const oldTranscriptPath = writeConversation(home, CLOSED_ID, USER_INPUT("2026-11-01T10:00:00Z"));
     setModifiedMs(oldTranscriptPath, NOW_MS - 30 * DAY_MS);
     const checkedIds: string[] = [];
     const scanner = new AgySessionScanner(home, async (lockPath) => {
-      checkedIds.push(path.basename(lockPath, ".lock"));
-      return "held";
+      const conversationId = path.basename(lockPath, ".lock");
+      checkedIds.push(conversationId);
+      return conversationId === OPEN_ID ? "held" : "free";
     });
+    const checkedIdsOfScanAt = async (scanMs: number): Promise<string[]> => {
+      checkedIds.length = 0;
+      await scanner.scan(scanMs);
+      return [...checkedIds].sort();
+    };
 
-    await scanner.scan(NOW_MS);
+    expect(await checkedIdsOfScanAt(NOW_MS)).toEqual([OPEN_ID, CLOSED_ID].sort());
+    expect(await checkedIdsOfScanAt(NOW_MS + 60_000)).toEqual([OPEN_ID]);
+    expect(await checkedIdsOfScanAt(NOW_MS + 5 * 60_000)).toEqual([OPEN_ID, CLOSED_ID].sort());
+  });
 
-    expect(checkedIds).toEqual([OPEN_ID]);
-    writeProcessLog(home, "D:\\Code\\repo", CLOSED_ID);
-    checkedIds.length = 0;
-    await scanner.scan(NOW_MS + 1_000);
-    expect(checkedIds.sort()).toEqual([OPEN_ID, CLOSED_ID].sort());
+  it("never shows an old lock whose state can't be read", async () => {
+    const home = agyHome();
+    const oldTranscriptPath = writeConversation(home, OPEN_ID, USER_INPUT("2026-11-01T10:00:00Z"));
+    setModifiedMs(oldTranscriptPath, NOW_MS - 30 * DAY_MS);
+
+    expect(await new AgySessionScanner(home, async () => "unsupported").scan(NOW_MS)).toEqual([]);
   });
 
   it("reads the folder from the head of a process log over 1 MiB", async () => {
@@ -214,6 +234,18 @@ describe("pairAgyLaunches", () => {
     expect(pairAgyLaunches(launches, folderless, launchedAtMs + 60_000)).toEqual([]);
     expect(pairAgyLaunches(launches, [session(OPEN_ID, "2026-12-18T14:28:00Z", "/repo")], launchedAtMs + 60_000)).toHaveLength(1);
     expect(pairAgyLaunches(launches, folderless, launchedAtMs + 30 * 60_000)).toHaveLength(1);
+  });
+
+  it("names when the earliest folder wait ends, so pairing is retried then with nothing else changing", () => {
+    const launches = [
+      { cwd: "/repo", launchedAtMs: launchedAtMs + 60_000 },
+      { cwd: "/repo", launchedAtMs },
+    ];
+
+    expect(nextAgyFolderWaitEndMs(launches, launchedAtMs + 1_000)).toBe(launchedAtMs + 30 * 60_000);
+    expect(nextAgyFolderWaitEndMs(launches, launchedAtMs + 30 * 60_000)).toBe(launchedAtMs + 31 * 60_000);
+    expect(nextAgyFolderWaitEndMs(launches, launchedAtMs + 31 * 60_000)).toBeUndefined();
+    expect(nextAgyFolderWaitEndMs([], launchedAtMs)).toBeUndefined();
   });
 });
 

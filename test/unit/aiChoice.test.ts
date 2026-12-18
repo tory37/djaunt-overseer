@@ -2,46 +2,41 @@ import { describe, expect, it } from "vitest";
 import { aiChoice, cachedForMs, detectInstalledClis, InstalledClis, sessionAiName } from "../../src/aiChoice";
 import { agyWindowsInstallPath, newAgySessionCommand } from "../../src/agyLaunch";
 
-const NONE_INSTALLED: InstalledClis = { isClaudeInstalled: false, isCodexInstalled: false, isAntigravityInstalled: false };
+const NONE_INSTALLED: InstalledClis = { isCodexInstalled: false, isAntigravityInstalled: false };
 
 describe("detectInstalledClis", () => {
-  it("reports each CLI found", async () => {
-    const found = new Set(["codex", "agy"]);
-    const installed = await detectInstalledClis(async (binaryName) => found.has(binaryName));
-    expect(installed).toEqual({ isClaudeInstalled: false, isCodexInstalled: true, isAntigravityInstalled: true });
-  });
-
-  it("reports all three when all are found", async () => {
-    const installed = await detectInstalledClis(async () => true);
-    expect(installed).toEqual({ isClaudeInstalled: true, isCodexInstalled: true, isAntigravityInstalled: true });
+  it("reports each other CLI found and never probes for Claude", async () => {
+    const probedNames: string[] = [];
+    const installed = await detectInstalledClis(async (binaryName) => {
+      probedNames.push(binaryName);
+      return binaryName === "agy";
+    });
+    expect(installed).toEqual({ isCodexInstalled: false, isAntigravityInstalled: true });
+    expect(probedNames.sort()).toEqual(["agy", "codex"]);
   });
 });
 
 describe("aiChoice", () => {
-  it("picks Claude without asking when it is the only AI found", () => {
-    expect(aiChoice({ ...NONE_INSTALLED, isClaudeInstalled: true })).toEqual({ kind: "auto", ai: "claude" });
+  it("picks Claude without asking when no other AI is found", () => {
+    expect(aiChoice(NONE_INSTALLED)).toEqual({ kind: "auto", ai: "claude" });
   });
 
-  it("asks, with Claude listed, when Claude isn't found but one other AI is", () => {
+  it("asks, with Claude listed, when one other AI is found", () => {
     const pickedLabels = (choice: ReturnType<typeof aiChoice>) => (choice.kind === "pick" ? choice.items.map((item) => item.label) : choice.ai);
     expect(pickedLabels(aiChoice({ ...NONE_INSTALLED, isCodexInstalled: true }))).toEqual(["Claude", "GPT"]);
     expect(pickedLabels(aiChoice({ ...NONE_INSTALLED, isAntigravityInstalled: true }))).toEqual(["Claude", "Antigravity"]);
   });
 
-  it("falls back to Claude when none is installed", () => {
-    expect(aiChoice(NONE_INSTALLED)).toEqual({ kind: "auto", ai: "claude" });
-  });
-
-  it("offers the two installed AIs by name only", () => {
-    const choice = aiChoice({ ...NONE_INSTALLED, isClaudeInstalled: true, isAntigravityInstalled: true });
+  it("offers the two AIs by name only", () => {
+    const choice = aiChoice({ ...NONE_INSTALLED, isAntigravityInstalled: true });
     expect(choice.kind === "pick" ? choice.items.map((item) => [item.label, item.ai]) : []).toEqual([
       ["Claude", "claude"],
       ["Antigravity", "antigravity"],
     ]);
   });
 
-  it("offers Claude, GPT, and Antigravity when all three are installed", () => {
-    const choice = aiChoice({ isClaudeInstalled: true, isCodexInstalled: true, isAntigravityInstalled: true });
+  it("offers Claude, GPT, and Antigravity when both other AIs are found", () => {
+    const choice = aiChoice({ isCodexInstalled: true, isAntigravityInstalled: true });
     expect(choice.kind === "pick" ? choice.items.map((item) => item.label) : []).toEqual(["Claude", "GPT", "Antigravity"]);
     expect(choice.kind === "pick" ? choice.items[1] : undefined).toEqual({ label: "GPT", description: "OpenAI Codex CLI", ai: "codex" });
   });

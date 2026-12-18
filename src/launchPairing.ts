@@ -45,6 +45,15 @@ export function launchOfSession<T extends CliLaunch>(
   return candidates.sort((left, right) => left.launchedAtMs - right.launchedAtMs)[0];
 }
 
+// A launch waiting on a folder may pair on time alone when its window ends, and nothing else may change then to retry it.
+export function nextFolderWaitEndMs(launches: CliLaunch[], window: PairingWindow, nowMs: number): number | undefined {
+  if (!window.waitsForFolder) {
+    return undefined;
+  }
+  const upcomingEndsMs = launches.map((launch) => launch.launchedAtMs + window.maxLaunchToSessionMs).filter((endMs) => endMs > nowMs);
+  return upcomingEndsMs.length === 0 ? undefined : Math.min(...upcomingEndsMs);
+}
+
 // Sessions take launches in start order, each the oldest one left, so two launches in one folder each get their own session.
 export function pairLaunches<T extends CliLaunch, S extends PairableSession>(
   launches: T[],

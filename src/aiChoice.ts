@@ -1,7 +1,6 @@
 export type SessionAi = "claude" | "codex" | "antigravity";
 
 export interface InstalledClis {
-  isClaudeInstalled: boolean;
   isCodexInstalled: boolean;
   isAntigravityInstalled: boolean;
 }
@@ -14,7 +13,6 @@ export interface AiPickItem {
 
 export type AiChoice = { kind: "auto"; ai: SessionAi } | { kind: "pick"; items: AiPickItem[] };
 
-export const CLAUDE_BINARY_NAME = "claude";
 export const CODEX_BINARY_NAME = "codex";
 export const AGY_BINARY_NAME = "agy";
 
@@ -29,16 +27,12 @@ export function sessionAiName(ai: SessionAi): string {
 }
 
 export async function detectInstalledClis(isInstalled: (binaryName: string) => Promise<boolean>): Promise<InstalledClis> {
-  const [isClaudeInstalled, isCodexInstalled, isAntigravityInstalled] = await Promise.all([
-    isInstalled(CLAUDE_BINARY_NAME),
-    isInstalled(CODEX_BINARY_NAME),
-    isInstalled(AGY_BINARY_NAME),
-  ]);
-  return { isClaudeInstalled, isCodexInstalled, isAntigravityInstalled };
+  const [isCodexInstalled, isAntigravityInstalled] = await Promise.all([isInstalled(CODEX_BINARY_NAME), isInstalled(AGY_BINARY_NAME)]);
+  return { isCodexInstalled, isAntigravityInstalled };
 }
 
-// Claude is the default, so it is picked without asking when no other AI is found, and stays in the list when
-// only another AI is found: a missed Claude detection must not start GPT or Antigravity unasked.
+// Claude is the default, so it is picked without asking when no other AI is found and is always in the list, unprobed:
+// a missed Claude detection must not start GPT or Antigravity unasked.
 export function aiChoice(installed: InstalledClis): AiChoice {
   const otherItems = [
     installed.isCodexInstalled ? CODEX_ITEM : undefined,

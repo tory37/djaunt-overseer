@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import { launchShellCommand, newSessionCommand } from "./claudeLaunch";
 import { randomUUID } from "crypto";
 import { AGY_BINARY_NAME, CODEX_BINARY_NAME } from "./aiChoice";
-import { pairAgyLaunches, resumeAgyCommand } from "./agyLaunch";
+import { nextAgyFolderWaitEndMs, pairAgyLaunches, resumeAgyCommand } from "./agyLaunch";
 import { isAgySession } from "./agyTranscript";
 import { isNonClaudeSession } from "./cliSessions";
 import { NEW_CODEX_SESSION_COMMAND, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
@@ -167,6 +167,11 @@ export function adoptCliTerminals(liveSessions: LiveSession[]): AdoptedCliLaunch
     void persistCliAdoptions(adoptedSessionIdsByLaunchId);
   }
   return adoptedLaunches;
+}
+
+export function nextCliAdoptionRetryMs(): number | undefined {
+  const agyLaunches = [...pendingCliLaunches.values()].filter((launch) => launch.cliName === AGY_BINARY_NAME);
+  return nextAgyFolderWaitEndMs(agyLaunches);
 }
 
 export function findSessionTerminal(sessionId: string): vscode.Terminal | undefined {

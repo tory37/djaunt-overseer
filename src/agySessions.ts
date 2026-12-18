@@ -19,6 +19,7 @@ const LOCK_FILE_SUFFIX = ".lock";
 const PROCESS_LOG_PATTERN = /^cli-(\d{4})(\d{2})(\d{2})_\d{6}\.log$/;
 // A conversation reopened after this long starts a new process log, so older logs can't hold its folder.
 const PROCESS_LOG_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+const CLOSED_OLD_LOCK_RECHECK_MS = 5 * 60_000;
 const LARGE_FILE_BYTES = 1024 * 1024;
 const LARGE_FILE_TAIL_BYTES = 512 * 1024;
 const PROCESS_LOG_HEAD_BYTES = 64 * 1024;
@@ -28,6 +29,7 @@ const MISSING_FILE_ERROR_CODE = "ENOENT";
 // unreadable: the check failed for another reason, so the last known state stands; unsupported: this platform can't tell.
 export type PresenceState = "held" | "free" | "unreadable" | "unsupported";
 export type PresenceCheck = (lockPath: string) => Promise<PresenceState>;
+type ConversationAge = "recent" | "old" | "skip";
 
 const PRESENCE_HELD_BY_STATE: Record<Exclude<PresenceState, "unreadable">, boolean | undefined> = {
   held: true,
@@ -97,6 +99,7 @@ export class AgySessionScanner {
   private readonly transcripts = new Map<string, TrackedFile<AgyTranscriptSummary>>();
   private readonly processLogs = new Map<string, TrackedFile<AgyProcessLog>>();
   private readonly lastPresenceHeld = new Map<string, boolean | undefined>();
+  private readonly closedOldLockCheckedAtMs = new Map<string, number>();
 
   constructor(
     private readonly agyHome: string,
@@ -112,13 +115,23 @@ export class AgySessionScanner {
     const folders = lockedIds.length === 0 ? new Map() : await this.readConversationFolders(nowMs);
     const openConversations: { conversationId: string; isPresenceHeld: boolean | undefined }[] = [];
     for (const conversationId of lockedIds) {
-      if (!(await this.isRecentConversation(conversationId, folders, nowMs))) {
+      const conversationAge = await this.conversationAge(conversationId, folders, nowMs);
+      if (conversationAge === "skip") {
         continue;
       }
       const isPresenceHeld = await this.checkPresence(conversationId);
-      if (isPresenceHeld !== false) {
+      // An old lock shows only when it reads held, so a platform that can't read locks never lists every old conversation.
+      const isOpen = conversationAge === "recent" ? isPresenceHeld !== false : isPresenceHeld === true;
+      if (conversationAge === "old" && !isOpen) {
+        this.closedOldLockCheckedAtMs.set(conversationId, nowMs);
+      }
+      if (isOpen) {
         openConversations.push({ conversationId, isPresenceHeld });
       }
+    }
+    const lockedIdSet = new Set(lockedIds);
+    for (const removedId of [...this.closedOldLockCheckedAtMs.keys()].filter((conversationId) => !lockedIdSet.has(conversationId))) {
+      this.closedOldLockCheckedAtMs.delete(removedId);
     }
     const liveSessions: LiveSession[] = [];
     const seenIds = new Set<string>();
@@ -153,17 +166,24 @@ export class AgySessionScanner {
     return isPresenceHeld;
   }
 
-  // Lock files outlive their conversations, so only a known row, a conversation a recent process opened, or one whose
-  // transcript changed in that window is worth a presence check.
-  private async isRecentConversation(conversationId: string, folders: Map<string, unknown>, nowMs: number): Promise<boolean> {
+  // Lock files outlive their conversations, so a lock that is neither a known row nor recently active is checked only
+  // now and then once it reads closed. Windows keeps a growing transcript's mtime, so a long-open one still looks old.
+  private async conversationAge(conversationId: string, folders: Map<string, unknown>, nowMs: number): Promise<ConversationAge> {
     if (this.transcripts.has(conversationId) || folders.has(conversationId)) {
-      return true;
+      return "recent";
+    }
+    const closedCheckedAtMs = this.closedOldLockCheckedAtMs.get(conversationId);
+    if (closedCheckedAtMs !== undefined && nowMs - closedCheckedAtMs < CLOSED_OLD_LOCK_RECHECK_MS) {
+      return "skip";
     }
     const transcriptModifiedMs = await fs.promises
       .stat(this.transcriptPath(conversationId))
       .then((stats) => stats.mtimeMs)
       .catch(() => undefined);
-    return transcriptModifiedMs !== undefined && nowMs - transcriptModifiedMs < PROCESS_LOG_MAX_AGE_MS;
+    if (transcriptModifiedMs === undefined) {
+      return "skip";
+    }
+    return nowMs - transcriptModifiedMs < PROCESS_LOG_MAX_AGE_MS ? "recent" : "old";
   }
 
   private transcriptPath(conversationId: string): string {

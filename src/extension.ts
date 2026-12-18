@@ -35,6 +35,7 @@ import {
   adoptCliTerminals,
   findSessionTerminal,
   matchTerminalsToSessions,
+  nextCliAdoptionRetryMs,
   sessionIdOfTerminal,
   useCliAdoptionStore,
 } from "./terminals";
@@ -66,6 +67,8 @@ import { registerWhereAreWeCommands } from "./whereAreWeCommands";
 import { registerWorkspaceCommands } from "./workspaceCommands";
 
 const INDEX_REFRESH_INTERVAL_MS = 60_000;
+// A timer can fire a moment early, and pairing on time alone needs the window fully passed.
+const CLI_ADOPTION_RETRY_SLACK_MS = 1_000;
 
 export function activate(context: vscode.ExtensionContext): void {
   const log = vscode.window.createOutputChannel("Overseer");
@@ -221,6 +224,17 @@ export function activate(context: vscode.ExtensionContext): void {
     if (await registry.pruneCliAssignments(liveCliIds, isShownByTerminal)) {
       refreshTree();
     }
+  };
+  let cliAdoptionRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleCliAdoptionRetry = (): void => {
+    clearTimeout(cliAdoptionRetryTimer);
+    const retryAtMs = nextCliAdoptionRetryMs();
+    cliAdoptionRetryTimer =
+      retryAtMs === undefined ? undefined : setTimeout(adoptLiveCliSessions, retryAtMs - Date.now() + CLI_ADOPTION_RETRY_SLACK_MS);
+  };
+  const adoptLiveCliSessions = (): void => {
+    void recordAdoptedCliSessions(adoptCliTerminals(liveMonitor.all())).then(pruneGoneCliAssignments);
+    scheduleCliAdoptionRetry();
   };
   const refreshTree = (): void => {
     void saveUnorderedSessions();
@@ -386,6 +400,7 @@ export function activate(context: vscode.ExtensionContext): void {
     statusDecorations,
     vscode.window.registerFileDecorationProvider(statusDecorations),
     { dispose: () => clearInterval(indexRefreshTimer) },
+    { dispose: () => clearTimeout(cliAdoptionRetryTimer) },
     repoService,
     repoTreeProvider,
     repoTreeView,
@@ -453,12 +468,13 @@ export function activate(context: vscode.ExtensionContext): void {
     new ConversationPanels(context.extensionUri, commsMonitor, liveMonitor),
     ...registerConnectNotifications(commsMonitor, liveMonitor),
     liveMonitor.onDidChange(() => {
-      void recordAdoptedCliSessions(adoptCliTerminals(liveMonitor.all())).then(pruneGoneCliAssignments);
+      adoptLiveCliSessions();
       updateReadySessions();
       refreshTree();
       void adoptRevivedTerminals();
     }),
     vscode.window.onDidOpenTerminal((openedTerminal) => {
+      scheduleCliAdoptionRetry();
       refreshTree();
       refreshTerminalDecoration(openedTerminal);
       void adoptRevivedTerminals();
