@@ -177,7 +177,7 @@ describe("codex rows", () => {
 
   it("titles an Antigravity row with its folder and model", () => {
     const agySession = { ...codexSession, kind: "antigravity", cwd: "/home/me/repo", model: "gemini-4-hydrogen-high" };
-    expect(cliRowTitles([agySession])).toEqual({ [SESSION_ID]: "Antigravity · repo · gemini-4-hydrogen-high" });
+    expect(cliRowTitles([agySession])).toEqual({ [SESSION_ID]: "repo · gemini-4-hydrogen-high" });
   });
 
   it("titles a codex row with its folder and model", () => {
