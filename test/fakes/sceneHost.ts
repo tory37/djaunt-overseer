@@ -20,6 +20,7 @@ export interface SceneHostOptions {
   getBattery?: () => Promise<unknown>;
   createCanvas?: (width: number, height: number) => unknown;
   globals?: Record<string, unknown>;
+  windowProperties?: Record<string, unknown>;
 }
 
 export class FakeBattery {
@@ -63,7 +64,7 @@ export class SceneHost {
       documentElement: {},
       getElementById: (id: string) => {
         if (id === "scene") return this.canvas;
-        if (!labels.has(id)) labels.set(id, {});
+        if (!labels.has(id)) labels.set(id, { style: {}, addEventListener: () => undefined });
         return labels.get(id);
       },
       createElement: () => createCanvas(1, 1),
@@ -71,7 +72,7 @@ export class SceneHost {
     };
     const globals: Record<string, unknown> = {
       document: this.document,
-      window: { devicePixelRatio, addEventListener: (_type: string, listener: Handler) => this.windowListeners.push(listener) },
+      window: { devicePixelRatio, addEventListener: (_type: string, listener: Handler) => this.windowListeners.push(listener), ...options.windowProperties },
       navigator: getBattery === undefined ? {} : { getBattery },
       performance: { now: () => this.now },
       getComputedStyle: () => ({ getPropertyValue: () => "" }),

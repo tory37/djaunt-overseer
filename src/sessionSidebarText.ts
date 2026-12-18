@@ -1,6 +1,5 @@
 import * as path from "path";
 import type { ResourceRow } from "./resourceRows";
-import type { SidebarRunKind } from "./sessionPreviewModel";
 
 const OPEN_STATE_PREFIX = "open · ";
 
@@ -12,27 +11,6 @@ export function metaLine(cwd: string | undefined, branch: string | undefined, ot
 
 export function metaTitle(cwd: string | undefined, branch: string | undefined): string {
   return [cwd, branch].filter((part) => part !== undefined && part !== "").join(" · ");
-}
-
-export interface StateSentenceInput {
-  runKind: SidebarRunKind;
-  lastActive: string | undefined;
-  isBackgroundAgent: boolean;
-}
-
-export function stateSentence({ runKind, lastActive, isBackgroundAgent }: StateSentenceInput): string {
-  switch (runKind) {
-    case "idle":
-      return "Idle in this window";
-    case "busy":
-      return "Working in this window";
-    case "paused":
-      return lastActive === undefined ? "Paused" : `Paused · last active ${lastActive}`;
-    case "elsewhere":
-      return isBackgroundAgent
-        ? "Running as a background agent · attach or fork to work on it here"
-        : "Running in another terminal · fork to work on it here";
-  }
 }
 
 // The row is one line, so an open PR shows only its review state.
