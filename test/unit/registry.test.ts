@@ -25,6 +25,20 @@ describe("Registry", () => {
     expect(registry.titleLocks()).toEqual(["b"]);
   });
 
+  it("drops a Codex session's group place once it is neither live nor in a terminal", async () => {
+    const registry = new Registry(memoryStore());
+    const groupRef = userGroupRef("g1");
+    await registry.assign(["codex-gone", "codex-terminal", "codex-live", "claude-1"], groupRef);
+    await registry.pruneCodexAssignments(["codex-gone", "codex-terminal", "codex-live"], () => false);
+
+    const hasPruned = await registry.pruneCodexAssignments(["codex-live"], (sessionId) => sessionId === "codex-terminal");
+
+    expect(hasPruned).toBe(true);
+    expect(registry.assignments()).toEqual({ "codex-terminal": groupRef, "codex-live": groupRef, "claude-1": groupRef });
+    expect(registry.codexSessionIds()).toEqual(["codex-terminal", "codex-live"]);
+    expect(await registry.pruneCodexAssignments(["codex-live"], (sessionId) => sessionId === "codex-terminal")).toBe(false);
+  });
+
   it("copies only ticket marks to a new session and keeps the target's own marks", async () => {
     const registry = new Registry(memoryStore());
     await registry.setLinkMark("old", ["ticket:PROJ-1", "pr:9"], "pinned");

@@ -1,5 +1,6 @@
 import * as path from "path";
 import { quoteForShell } from "./claudeLaunch";
+import { isCodexSession } from "./codexRollout";
 import { LiveSession } from "./liveParse";
 
 const OVERSEER_DIR_NAME = "overseer";
@@ -25,6 +26,7 @@ export const SKIP_REASON_NO_TERMINAL = "no terminal in this window";
 export const SKIP_REASON_BACKGROUND = "background agent, no terminal to type into";
 export const SKIP_REASON_NOT_LIVE = "stopped running";
 export const SKIP_REASON_TERMINAL_CLOSED = "terminal closed";
+export const SKIP_REASON_CODEX = "Codex session, can't take Claude prompts";
 
 export const DEFAULT_TIMEOUT_MINUTES = 10;
 export const DEFAULT_MERGE_MODEL = "sonnet";
@@ -273,7 +275,9 @@ export function replyBody(replyText: string): string {
 export function pickTargets(liveSessions: LiveSession[], hasTerminalHere: (sessionId: string) => boolean): WhereAreWeTargets {
   const targets: WhereAreWeTargets = { sendNow: [], sendWhenIdle: [], skipped: [] };
   for (const session of liveSessions) {
-    if (session.status === "background") {
+    if (isCodexSession(session)) {
+      targets.skipped.push({ sessionId: session.sessionId, reason: SKIP_REASON_CODEX });
+    } else if (session.status === "background") {
       targets.skipped.push({ sessionId: session.sessionId, reason: SKIP_REASON_BACKGROUND });
     } else if (!hasTerminalHere(session.sessionId)) {
       targets.skipped.push({ sessionId: session.sessionId, reason: SKIP_REASON_NO_TERMINAL });
@@ -290,6 +294,9 @@ export function pickTargets(liveSessions: LiveSession[], hasTerminalHere: (sessi
 export function checkTarget(liveSession: LiveSession | undefined, hasTerminalHere: boolean): TargetCheck {
   if (liveSession === undefined) {
     return { action: "skip", reason: SKIP_REASON_NOT_LIVE };
+  }
+  if (isCodexSession(liveSession)) {
+    return { action: "skip", reason: SKIP_REASON_CODEX };
   }
   if (liveSession.status === "background") {
     return { action: "skip", reason: SKIP_REASON_BACKGROUND };

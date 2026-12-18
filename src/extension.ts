@@ -33,6 +33,7 @@ import { StatusConfig } from "./statusConfig";
 import {
   AdoptedCodexLaunch,
   adoptCodexTerminals,
+  findSessionTerminal,
   matchTerminalsToSessions,
   sessionIdOfTerminal,
   useCodexAdoptionStore,
@@ -196,6 +197,17 @@ export function activate(context: vscode.ExtensionContext): void {
       await registry.assign([sessionId], groupRef!);
     }
     if (groupedLaunches.length > 0) {
+      refreshTree();
+    }
+  };
+  // Before the first Codex scan no Codex session looks live, so pruning then would drop every Codex group place.
+  const pruneGoneCodexAssignments = async (): Promise<void> => {
+    if (!liveMonitor.hasScannedCodex()) {
+      return;
+    }
+    const liveCodexIds = liveMonitor.all().filter(isCodexSession).map((codexSession) => codexSession.sessionId);
+    const isShownByTerminal = (sessionId: string): boolean => findSessionTerminal(sessionId) !== undefined;
+    if (await registry.pruneCodexAssignments(liveCodexIds, isShownByTerminal)) {
       refreshTree();
     }
   };
@@ -430,7 +442,7 @@ export function activate(context: vscode.ExtensionContext): void {
     new ConversationPanels(context.extensionUri, commsMonitor, liveMonitor),
     ...registerConnectNotifications(commsMonitor, liveMonitor),
     liveMonitor.onDidChange(() => {
-      void assignAdoptedCodexSessions(adoptCodexTerminals(liveMonitor.all()));
+      void assignAdoptedCodexSessions(adoptCodexTerminals(liveMonitor.all())).then(pruneGoneCodexAssignments);
       updateReadySessions();
       refreshTree();
       void adoptRevivedTerminals();

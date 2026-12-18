@@ -4,7 +4,7 @@ import { CommsModel } from "./commsModel";
 import { escapeNotificationText } from "./connectStatus";
 import { stopCheck, stopSlashCommand, threadRequester } from "./connectView";
 import { LiveSession } from "./liveParse";
-import { findSessionTerminal, sendSlashCommand } from "./terminals";
+import { findSessionTerminal, isCodexRow, sendSlashCommand } from "./terminals";
 
 const LOG_FILE_NAME = "log.md";
 export const OPEN_CONVERSATION_COMMAND = "overseer.openConversation";
@@ -42,7 +42,8 @@ export async function stopThread(sources: ConnectActionSources, threadId: string
   const sessionId = requester?.sessionId;
   const terminal = sessionId === undefined ? undefined : findSessionTerminal(sessionId);
   const liveRequester = sessionId === undefined ? undefined : sources.liveSession(sessionId);
-  const check = stopCheck(liveRequester, terminal !== undefined, requesterName, threadId);
+  const isCodexRequester = sessionId !== undefined && isCodexRow(sessionId, liveRequester);
+  const check = stopCheck(liveRequester, terminal !== undefined, requesterName, threadId, isCodexRequester);
   if (!check.canStop || terminal === undefined) {
     const reason = check.canStop ? "" : check.reason;
     void vscode.window.showInformationMessage(escapeNotificationText(`Overseer: can't stop ${threadId}. ${reason}`.trim()));

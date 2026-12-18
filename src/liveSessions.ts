@@ -17,6 +17,8 @@ export class LiveSessionMonitor implements vscode.Disposable {
   private codexSessions: LiveSession[] = [];
   private refreshInFlight: Promise<Map<string, LiveSession>> | undefined;
   private codexScanInFlight: Promise<LiveSession[]> | undefined;
+  private isCodexRescanNeeded = false;
+  private hasCompletedCodexScan = false;
   private readonly sessionsDirWatcher: fs.FSWatcher | undefined;
   private codexSessionsDirWatcher: fs.FSWatcher | undefined;
   private hasLoggedCodexWatchFailure = false;
@@ -71,14 +73,13 @@ export class LiveSessionMonitor implements vscode.Disposable {
   }
 
   // A Codex rollout change says nothing about Claude, so it rescans Codex only and keeps the last Claude sessions.
-  refreshCodex(): Promise<Map<string, LiveSession>> {
-    if (this.refreshInFlight !== undefined) {
-      return this.refreshInFlight;
-    }
-    return this.scanCodexSessions().then((codexSessions) => {
-      this.codexSessions = codexSessions;
-      return this.publish();
-    });
+  async refreshCodex(): Promise<Map<string, LiveSession>> {
+    await this.updateCodexSessions();
+    return this.publish();
+  }
+
+  hasScannedCodex(): boolean {
+    return this.hasCompletedCodexScan;
   }
 
   // A missing or failing claude CLI keeps the last Claude sessions, so Codex rows still update.
@@ -86,16 +87,18 @@ export class LiveSessionMonitor implements vscode.Disposable {
     if (this.codexSessionsDirWatcher === undefined && !this.isDisposed) {
       this.watchCodexSessionsDir();
     }
-    const [claudeResult, codexResult] = await Promise.allSettled([this.readClaudeSessions(), this.scanCodexSessions()]);
+    const [claudeResult] = await Promise.allSettled([this.readClaudeSessions(), this.updateCodexSessions()]);
     if (claudeResult.status === "fulfilled") {
       this.claudeSessions = claudeResult.value;
     } else {
       this.log.appendLine(`Live session refresh failed: ${String(claudeResult.reason)}`);
     }
-    if (codexResult.status === "fulfilled") {
-      this.codexSessions = codexResult.value;
-    }
     return this.publish();
+  }
+
+  // Scans finish in the order they start, so storing each result as it lands never puts an older list over a newer one.
+  private async updateCodexSessions(): Promise<void> {
+    this.codexSessions = await this.scanCodexSessions();
   }
 
   private async readClaudeSessions(): Promise<Map<string, LiveSession>> {
@@ -118,16 +121,28 @@ export class LiveSessionMonitor implements vscode.Disposable {
     return this.liveSessions;
   }
 
+  // A scan already running may have read the rollouts before the write that asked for this one, so it runs once more after.
+  // A failed scan keeps the last Codex sessions, so one bad read doesn't drop every Codex row.
   private scanCodexSessions(): Promise<LiveSession[]> {
-    this.codexScanInFlight ??= this.codexScanner
-      .scan()
-      .catch((error: unknown) => {
-        this.log.appendLine(`Codex session scan failed: ${String(error)}`);
-        return [];
-      })
-      .finally(() => {
-        this.codexScanInFlight = undefined;
-      });
+    if (this.codexScanInFlight !== undefined) {
+      this.isCodexRescanNeeded = true;
+      return this.codexScanInFlight;
+    }
+    this.codexScanInFlight = (async () => {
+      let codexSessions = this.codexSessions;
+      do {
+        this.isCodexRescanNeeded = false;
+        try {
+          codexSessions = await this.codexScanner.scan();
+          this.hasCompletedCodexScan = true;
+        } catch (error) {
+          this.log.appendLine(`Codex session scan failed: ${String(error)}`);
+        }
+      } while (this.isCodexRescanNeeded && !this.isDisposed);
+      return codexSessions;
+    })().finally(() => {
+      this.codexScanInFlight = undefined;
+    });
     return this.codexScanInFlight;
   }
 

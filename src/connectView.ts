@@ -277,9 +277,16 @@ export function stopCheck(
   hasTerminalHere: boolean,
   requesterName: string,
   threadId: string,
+  isCodexRequester = false,
 ): StopCheck {
   if (!TYPABLE_THREAD_ID_PATTERN.test(threadId)) {
     return { canStop: false, reason: "Its thread id has characters that can't be typed safely. Stop it from the requester's own terminal." };
+  }
+  if (isCodexRequester) {
+    return {
+      canStop: false,
+      reason: `${requesterName} is a Codex session, which can't run Claude slash commands. Stop the thread through its djt-connect state file.`,
+    };
   }
   if (liveSession === undefined) {
     return { canStop: false, reason: `${requesterName} isn't running, so nothing can type the stop.` };

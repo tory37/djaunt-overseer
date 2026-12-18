@@ -191,12 +191,6 @@ export function isSameDaemonProcess(daemonStartedAtMs: number, processCreatedAtM
   return processCreatedAtMs !== undefined && Math.abs(processCreatedAtMs - daemonStartedAtMs) <= DAEMON_START_TOLERANCE_MS;
 }
 
-// A tail read starts mid-line, so everything up to its first newline is dropped.
-export function withoutPartialFirstLine(tailText: string): string {
-  const firstNewlineIndex = tailText.indexOf("\n");
-  return firstNewlineIndex === -1 ? "" : tailText.slice(firstNewlineIndex + 1);
-}
-
 // On Windows the daemon writes its start time as a FILETIME: 100 ns ticks since 1601.
 function windowsFiletimeToMs(filetime: unknown): number | undefined {
   if (typeof filetime !== "string" || !/^\d+$/.test(filetime)) {

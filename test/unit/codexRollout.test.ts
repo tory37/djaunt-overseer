@@ -15,7 +15,6 @@ import {
   parseDaemonPidFile,
   rolloutDayDirs,
   withCodexRows,
-  withoutPartialFirstLine,
 } from "../../src/codexRollout";
 import { CodexSessionScanner } from "../../src/codexSessions";
 
@@ -79,17 +78,6 @@ describe("applyRolloutLines", () => {
 
       expect(applyRolloutLines(emptyRolloutSummary(), text).isTurnOpen).toBe(false);
     }
-  });
-
-  it("reads a head line plus a tail that starts mid-line", () => {
-    const [metaLine, ...turnLines] = rollout("codex-tui", { isFinished: false }).trimEnd().split("\n");
-    const cutLine = rolloutLine(1, "response_item", { type: "message" }).slice(10);
-    const tailStartingMidLine = [cutLine, ...turnLines, rolloutLine(6, "turn_context", { model: "gpt-6.3-astra" })].join("\n") + "\n";
-
-    const summary = applyRolloutLines(emptyRolloutSummary(), metaLine + "\n" + withoutPartialFirstLine(tailStartingMidLine));
-
-    expect(summary).toMatchObject({ sessionId: SESSION_ID, model: "gpt-6.3-astra", isTurnOpen: true });
-    expect(withoutPartialFirstLine("no newline yet")).toBe("");
   });
 });
 
@@ -261,6 +249,60 @@ describe("CodexSessionScanner", () => {
     const [codexSession] = await new CodexSessionScanner(codexHome).scan(nowMs);
 
     expect(codexSession).toMatchObject({ sessionId: SESSION_ID, cwd: "D:\\Code\\repo", model: "gpt-6.3-astra" });
+  });
+
+  it("keeps a turn start and model written only in the skipped middle of a large rollout", async () => {
+    const nowMs = TURN_START_MS + 60_000;
+    const [metaLine, turnStartLine, modelLine] = rollout("codex_exec", { isFinished: false }).trimEnd().split("\n");
+    const fillerLine = rolloutLine(1, "response_item", { type: "message", text: "x".repeat(200) });
+    const fillerLines = Array.from({ length: 8_000 }, () => fillerLine);
+    const tokenLines = Array.from({ length: 4_000 }, () => rolloutLine(3, "event_msg", { type: "token_count", text: "y".repeat(200) }));
+    const rolloutText = [metaLine, ...fillerLines, turnStartLine, modelLine, ...fillerLines, ...tokenLines].join("\n") + "\n";
+    expect(rolloutText.length - rolloutText.lastIndexOf(modelLine)).toBeGreaterThan(512 * 1024);
+    const { codexHome } = codexHomeWithRollout(rolloutText, nowMs);
+
+    const sessions = await new CodexSessionScanner(codexHome).scan(nowMs);
+
+    expect(sessions).toMatchObject([{ sessionId: SESSION_ID, status: "busy", model: "gpt-6-luna" }]);
+  });
+
+  it("finds session_meta in a large rollout whose first line is longer than one read", async () => {
+    const nowMs = TURN_START_MS + 60_000;
+    const longMetaLine = rolloutLine(0, "session_meta", {
+      id: SESSION_ID,
+      cwd: "D:\\Code\\repo",
+      originator: "codex-tui",
+      base_instructions: "z".repeat(600 * 1024),
+    });
+    const [, ...turnLines] = rollout("codex-tui", { isFinished: true }).trimEnd().split("\n");
+    const fillerLine = rolloutLine(1, "response_item", { type: "message", text: "x".repeat(200) });
+    const rolloutText = [longMetaLine, ...Array.from({ length: 4_000 }, () => fillerLine), ...turnLines].join("\n") + "\n";
+    const { codexHome } = codexHomeWithRollout(rolloutText, nowMs);
+
+    const sessions = await new CodexSessionScanner(codexHome).scan(nowMs);
+
+    expect(sessions).toMatchObject([{ sessionId: SESSION_ID, cwd: "D:\\Code\\repo" }]);
+  });
+
+  it("falls back to the daemon pid when its start time can't be read, and retries only after a cooldown", async () => {
+    const nowMs = TURN_START_MS + 60_000;
+    const daemonStartedAtMs = TURN_START_MS - 60_000;
+    const { codexHome } = codexHomeWithRollout(rollout("codex-tui", { isFinished: false }), nowMs);
+    const daemonDir = path.join(codexHome, "app-server-daemon");
+    fs.mkdirSync(daemonDir);
+    const processStartTime = String((BigInt(daemonStartedAtMs) + BigInt(11_644_473_600_000)) * BigInt(10_000));
+    fs.writeFileSync(path.join(daemonDir, "daemon.pid"), JSON.stringify({ pid: process.pid, processStartTime }));
+    let creationQueryCount = 0;
+    const scanner = new CodexSessionScanner(codexHome, "win32", async () => {
+      creationQueryCount++;
+      return undefined;
+    });
+
+    expect((await scanner.scan(nowMs)).map((session) => session.status)).toEqual(["busy"]);
+    await scanner.scan(nowMs + 1_000);
+    expect(creationQueryCount).toBe(1);
+    await scanner.scan(nowMs + 31_000);
+    expect(creationQueryCount).toBe(2);
   });
 
   it("counts a daemon pid busy only when its process was created when the pid file says", async () => {

@@ -2,7 +2,7 @@ import { execFile } from "child_process";
 import { launchShellPidsOf, parseProcessTable, ProcessEntry } from "./processAncestry";
 
 const PROCESS_TABLE_TIMEOUT_MS = 10_000;
-const RETRY_COOLDOWN_MS = 30_000;
+export const RETRY_COOLDOWN_MS = 30_000;
 const PROCESS_TABLE_SCRIPT =
   "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, " +
   "$(if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }), $_.Name }";

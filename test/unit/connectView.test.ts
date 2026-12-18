@@ -225,6 +225,7 @@ describe("stopCheck", () => {
     expect(refusal(stopCheck(undefined, true, "release", "t1"))).toMatch(/isn't running/);
     expect(refusal(stopCheck(RELEASE, false, "release", "20261217-auth"))).toContain("Run /djt-connect stop 20261217-auth in its own terminal");
     expect(refusal(stopCheck(liveSession("s", "release", { status: "busy" }), true, "release", "t1"))).toMatch(/is busy/);
+    expect(refusal(stopCheck(RELEASE, true, "release", "t1", true))).toMatch(/is a Codex session/);
   });
 
   it("refuses a thread id that can't be typed safely", () => {

@@ -32,6 +32,7 @@ export function userGroupRef(groupId: string): GroupRef {
 const PINNED_KEY = "overseer.pinnedSessionIds";
 const GROUPS_KEY = "overseer.userGroups";
 const ASSIGNMENTS_KEY = "overseer.groupAssignments";
+const CODEX_SESSIONS_KEY = "overseer.codexSessionIds";
 const LABELS_KEY = "overseer.sessionLabels";
 const TITLE_LOCKS_KEY = "overseer.titleLocks";
 const PENDING_KEY = "overseer.pendingSessions";
@@ -172,6 +173,30 @@ export class Registry {
       updatedAssignments[sessionId] = groupRef;
     }
     await this.write(ASSIGNMENTS_KEY, updatedAssignments);
+  }
+
+  codexSessionIds(): string[] {
+    return this.store.get<string[]>(CODEX_SESSIONS_KEY) ?? [];
+  }
+
+  // A Codex id looks like a Claude id, so ids seen live as Codex are kept to know whose group place to drop once nothing shows them.
+  async pruneCodexAssignments(liveCodexIds: string[], isShownByTerminal: (sessionId: string) => boolean): Promise<boolean> {
+    const knownCodexIds = [...new Set([...this.codexSessionIds(), ...liveCodexIds])];
+    const liveIds = new Set(liveCodexIds);
+    const goneIds = new Set(knownCodexIds.filter((sessionId) => !liveIds.has(sessionId) && !isShownByTerminal(sessionId)));
+    const keptIds = knownCodexIds.filter((sessionId) => !goneIds.has(sessionId));
+    if (keptIds.length !== this.codexSessionIds().length || goneIds.size > 0) {
+      await this.write(CODEX_SESSIONS_KEY, keptIds);
+    }
+    const assignments = this.assignments();
+    const hasGoneAssignment = Object.keys(assignments).some((sessionId) => goneIds.has(sessionId));
+    if (hasGoneAssignment) {
+      await this.write(
+        ASSIGNMENTS_KEY,
+        Object.fromEntries(Object.entries(assignments).filter(([sessionId]) => !goneIds.has(sessionId))),
+      );
+    }
+    return hasGoneAssignment;
   }
 
   groupOrder(): GroupRef[] {

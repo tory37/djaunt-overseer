@@ -63,4 +63,51 @@ describe("LiveSessionMonitor", () => {
     expect(claudeRunCount).toBe(1);
     expect([...liveSessions.keys()].sort()).toEqual([CODEX_ID, "claude-1"].sort());
   });
+
+  it("keeps the last Codex sessions when a scan fails", async () => {
+    let scanCount = 0;
+    const flakyScanner = {
+      scan: async () => {
+        scanCount++;
+        if (scanCount > 1) {
+          throw new Error("rollout read failed");
+        }
+        return [codexSession()];
+      },
+    } as unknown as CodexSessionScanner;
+    const monitor = new LiveSessionMonitor(MISSING_HOME, MISSING_HOME, silentLog, async () => "[]", flakyScanner);
+    monitors.push(monitor);
+    await monitor.refresh();
+
+    expect([...(await monitor.refresh()).keys()]).toEqual([CODEX_ID]);
+    expect([...(await monitor.refreshCodex()).keys()]).toEqual([CODEX_ID]);
+  });
+
+  it("scans Codex again when a rollout changes during a scan", async () => {
+    let releaseFirstScan: () => void = () => undefined;
+    const firstScanGate = new Promise<void>((resolve) => {
+      releaseFirstScan = resolve;
+    });
+    let scanCount = 0;
+    const gatedScanner = {
+      scan: async () => {
+        scanCount++;
+        if (scanCount === 1) {
+          await firstScanGate;
+          return [];
+        }
+        return [codexSession()];
+      },
+    } as unknown as CodexSessionScanner;
+    const monitor = new LiveSessionMonitor(MISSING_HOME, MISSING_HOME, silentLog, async () => "[]", gatedScanner);
+    monitors.push(monitor);
+
+    const refreshing = monitor.refresh();
+    const codexRefreshing = monitor.refreshCodex();
+    releaseFirstScan();
+
+    expect([...(await codexRefreshing).keys()]).toEqual([CODEX_ID]);
+    expect([...(await refreshing).keys()]).toEqual([CODEX_ID]);
+    expect(scanCount).toBe(2);
+  });
 });

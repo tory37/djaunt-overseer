@@ -11,10 +11,9 @@ import {
   isSameDaemonProcess,
   parseDaemonPidFile,
   rolloutDayDirs,
-  withoutPartialFirstLine,
 } from "./codexRollout";
 import { LiveSession } from "./liveParse";
-import { isProcessAlive, readWindowsProcessCreatedAtMs } from "./processTable";
+import { isProcessAlive, readWindowsProcessCreatedAtMs, RETRY_COOLDOWN_MS } from "./processTable";
 
 // A resumed session appends to its first day's rollout, so a week of day folders is watched for growth.
 const WATCHED_DAY_COUNT = 7;
@@ -23,12 +22,15 @@ const READ_ON_SIGHT_DAY_COUNT = 2;
 const NEWLINE_BYTE = 0x0a;
 const LARGE_ROLLOUT_BYTES = 1024 * 1024;
 const ROLLOUT_TAIL_BYTES = 512 * 1024;
-const SESSION_META_MAX_BYTES = 256 * 1024;
+const READ_CHUNK_BYTES = 256 * 1024;
+const SESSION_META_MAX_BYTES = 8 * 1024 * 1024;
+const TURN_MARKERS = ["turn_context", "task_started", "task_complete", "abort", "interrupt"];
 
-interface VerifiedDaemon {
+interface DaemonCheck {
   pid: number;
   startedAtMs: number;
-  isSameProcess: boolean;
+  isSameProcess: boolean | undefined;
+  retryAtMs: number;
 }
 
 interface TrackedRollout {
@@ -49,7 +51,7 @@ export function codexSessionsDir(codexHome: string): string {
 export class CodexSessionScanner {
   private readonly rollouts = new Map<string, TrackedRollout>();
 
-  private verifiedDaemon: VerifiedDaemon | undefined;
+  private daemonCheck: DaemonCheck | undefined;
 
   constructor(
     private readonly codexHome: string,
@@ -59,7 +61,7 @@ export class CodexSessionScanner {
 
   async scan(nowMs: number = Date.now()): Promise<LiveSession[]> {
     const daemon = await this.readDaemon();
-    const isDaemonAlive = await this.isDaemonAlive(daemon);
+    const isDaemonAlive = await this.isDaemonAlive(daemon, nowMs);
     const seenPaths = new Set<string>();
     const liveSessions: LiveSession[] = [];
     const dayDirs = rolloutDayDirs(nowMs, WATCHED_DAY_COUNT);
@@ -129,34 +131,99 @@ export class CodexSessionScanner {
   }
 
   // Off Windows the pid file has no start time to check, so a reused pid passes and the stalled-turn backstop covers it.
-  private async isDaemonAlive(daemon: CodexDaemon | undefined): Promise<boolean> {
+  // A start time that can't be read is not proof of death, so the pid alone decides until a retry can check it.
+  private async isDaemonAlive(daemon: CodexDaemon | undefined, nowMs: number): Promise<boolean> {
     if (daemon === undefined || !isProcessAlive(daemon.pid)) {
       return false;
     }
     if (this.platform !== "win32" || daemon.startedAtMs === undefined) {
       return true;
     }
-    const cached = this.verifiedDaemon;
-    if (cached !== undefined && cached.pid === daemon.pid && cached.startedAtMs === daemon.startedAtMs) {
+    const cached = this.daemonCheck;
+    const isCachedDaemon = cached !== undefined && cached.pid === daemon.pid && cached.startedAtMs === daemon.startedAtMs;
+    if (isCachedDaemon && cached.isSameProcess !== undefined) {
       return cached.isSameProcess;
     }
-    const processCreatedAtMs = await this.readProcessCreatedAtMs(daemon.pid);
-    if (processCreatedAtMs === undefined) {
-      return false;
+    if (isCachedDaemon && nowMs < cached.retryAtMs) {
+      return true;
     }
-    const isSameProcess = isSameDaemonProcess(daemon.startedAtMs, processCreatedAtMs);
-    this.verifiedDaemon = { pid: daemon.pid, startedAtMs: daemon.startedAtMs, isSameProcess };
-    return isSameProcess;
+    const processCreatedAtMs = await this.readProcessCreatedAtMs(daemon.pid);
+    const isSameProcess =
+      processCreatedAtMs === undefined ? undefined : isSameDaemonProcess(daemon.startedAtMs, processCreatedAtMs);
+    this.daemonCheck = { pid: daemon.pid, startedAtMs: daemon.startedAtMs, isSameProcess, retryAtMs: nowMs + RETRY_COOLDOWN_MS };
+    return isSameProcess ?? true;
   }
 }
 
-// A long rollout is mostly old turns, so its first read takes session_meta from the head and the current state from the tail.
+// A long rollout is mostly old turns, so its first read parses only session_meta, the turn markers, and the tail.
 async function readHeadAndTail(filePath: string, sizeBytes: number): Promise<{ text: string; consumedBytes: number }> {
-  const head = await readCompleteLines(filePath, 0, Math.min(SESSION_META_MAX_BYTES, sizeBytes));
-  const firstLine = head.text.slice(0, head.text.indexOf("\n") + 1);
-  const tailFromByte = sizeBytes - ROLLOUT_TAIL_BYTES;
-  const tail = await readCompleteLines(filePath, tailFromByte, sizeBytes);
-  return { text: firstLine + withoutPartialFirstLine(tail.text), consumedBytes: tailFromByte + tail.consumedBytes };
+  const fileHandle = await fs.promises.open(filePath, "r").catch(() => undefined);
+  if (fileHandle === undefined) {
+    return { text: "", consumedBytes: 0 };
+  }
+  try {
+    const firstLine = await readFirstLine(fileHandle, Math.min(SESSION_META_MAX_BYTES, sizeBytes));
+    if (firstLine === undefined) {
+      return { text: "", consumedBytes: 0 };
+    }
+    const middle = await readTurnMarkerLines(fileHandle, firstLine.length, sizeBytes - ROLLOUT_TAIL_BYTES);
+    const tail = await readCompleteLines(filePath, middle.nextLineByte, sizeBytes);
+    return { text: firstLine.toString("utf8") + middle.text + tail.text, consumedBytes: middle.nextLineByte + tail.consumedBytes };
+  } finally {
+    await fileHandle.close();
+  }
+}
+
+async function readFirstLine(fileHandle: fs.promises.FileHandle, maxBytes: number): Promise<Buffer | undefined> {
+  const chunks: Buffer[] = [];
+  let readBytes = 0;
+  while (readBytes < maxBytes) {
+    const chunk = Buffer.alloc(Math.min(READ_CHUNK_BYTES, maxBytes - readBytes));
+    const { bytesRead } = await fileHandle.read(chunk, 0, chunk.length, readBytes);
+    if (bytesRead === 0) {
+      return undefined;
+    }
+    const newlineIndex = chunk.subarray(0, bytesRead).indexOf(NEWLINE_BYTE);
+    if (newlineIndex !== -1) {
+      return Buffer.concat([...chunks, chunk.subarray(0, newlineIndex + 1)]);
+    }
+    chunks.push(chunk.subarray(0, bytesRead));
+    readBytes += bytesRead;
+  }
+  return undefined;
+}
+
+// Reads whole lines that start before stopByte, keeping only the few that can change the summary's turn state or model.
+async function readTurnMarkerLines(
+  fileHandle: fs.promises.FileHandle,
+  fromByte: number,
+  stopByte: number,
+): Promise<{ text: string; nextLineByte: number }> {
+  const markerLines: string[] = [];
+  let nextLineByte = fromByte;
+  let chunkFromByte = fromByte;
+  let unfinishedLine = Buffer.alloc(0);
+  while (nextLineByte < stopByte) {
+    const chunk = Buffer.alloc(READ_CHUNK_BYTES);
+    const { bytesRead } = await fileHandle.read(chunk, 0, chunk.length, chunkFromByte);
+    if (bytesRead === 0) {
+      break;
+    }
+    chunkFromByte += bytesRead;
+    let pending = Buffer.concat([unfinishedLine, chunk.subarray(0, bytesRead)]);
+    let newlineIndex = pending.indexOf(NEWLINE_BYTE);
+    while (newlineIndex !== -1 && nextLineByte < stopByte) {
+      const line = pending.subarray(0, newlineIndex + 1);
+      if (TURN_MARKERS.some((marker) => line.includes(marker))) {
+        markerLines.push(line.toString("utf8"));
+      }
+      nextLineByte += line.length;
+      pending = pending.subarray(newlineIndex + 1);
+      newlineIndex = pending.indexOf(NEWLINE_BYTE);
+    }
+    unfinishedLine = pending;
+  }
+  return { text: markerLines.join(""), nextLineByte };
 }
 
 // A line still being written has no newline yet, so reading stops at the last one and picks the rest up next scan.
