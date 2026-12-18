@@ -1,11 +1,18 @@
 import { execFile } from "child_process";
+import { createHash } from "crypto";
 import * as path from "path";
 import { promisify } from "util";
 
 const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const MAX_RUN_COMMAND_CHARS = 260;
 
-export const LOGIN_ENTRY_NAME = "Overseer Mobile Host";
+const LOGIN_ENTRY_NAME = "Overseer Mobile Host";
+
+// A host in another folder, as in a test, gets its own entry, so it never replaces or removes the real one.
+export function loginEntryNameFor(directory: string, usualDirectory: string): string {
+  const folderHash = createHash("sha256").update(directory.toLowerCase()).digest("hex").slice(0, 8);
+  return directory === usualDirectory ? LOGIN_ENTRY_NAME : `${LOGIN_ENTRY_NAME} ${folderHash}`;
+}
 
 function runReg(...args: string[]): Promise<unknown> {
   const regPath = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "reg.exe");

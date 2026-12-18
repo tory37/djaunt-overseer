@@ -1,11 +1,11 @@
 import * as vscode from "vscode";
 import { PinnedSession, pinnedSessionTitle } from "./grouping";
 import { LiveSessionMonitor } from "./liveSessions";
-import { findSessionTerminal, suspendTerminal } from "./terminals";
+import { isSessionRunningHere, suspendSession } from "./terminals";
 
-// Terminal rows are plain shells, so only Claude rows with a terminal in this window can be suspended.
+// Terminal rows are plain shells, so only Claude rows running in a terminal here or in the host can be suspended.
 export function runningClaudeSessions(pinnedSessions: PinnedSession[]): PinnedSession[] {
-  return pinnedSessions.filter((pinned) => pinned.terminal === undefined && findSessionTerminal(pinned.sessionId) !== undefined);
+  return pinnedSessions.filter((pinned) => pinned.terminal === undefined && isSessionRunningHere(pinned.sessionId));
 }
 
 export function busySessions(pinnedSessions: PinnedSession[], liveMonitor: LiveSessionMonitor): PinnedSession[] {
@@ -27,10 +27,5 @@ export async function confirmStopBusySessions(
 }
 
 export async function suspendSessions(runningSessions: PinnedSession[]): Promise<void> {
-  await Promise.all(
-    runningSessions.map((pinned) => {
-      const terminal = findSessionTerminal(pinned.sessionId);
-      return terminal ? suspendTerminal(terminal) : Promise.resolve();
-    }),
-  );
+  await Promise.all(runningSessions.map((pinned) => suspendSession(pinned.sessionId, pinnedSessionTitle(pinned))));
 }

@@ -8,7 +8,7 @@ import { OPEN_CONVERSATION_COMMAND, openThreadLog, stopThread } from "./connectA
 import { connectViewState } from "./connectView";
 import { readSettings } from "./hookInstall";
 import { LiveSessionMonitor } from "./liveSessions";
-import { findSessionTerminal } from "./terminals";
+import { isSessionRunningHere } from "./terminals";
 
 export const CONNECT_PANEL_VIEW_ID = "overseer.connect";
 // Thread ages are relative, so the view reposts now and then while it is visible.
@@ -102,7 +102,7 @@ export class ConnectPanelProvider implements vscode.WebviewViewProvider, vscode.
     const state = connectViewState({
       model: this.commsMonitor.model,
       liveSessions: this.liveMonitor.all(),
-      hasTerminalHere: (sessionId) => findSessionTerminal(sessionId) !== undefined,
+      hasTerminalHere: isSessionRunningHere,
       overseerTitle: this.overseerTitle,
       isHookInstalled: this.isHookInstalled,
       nowMs: Date.now(),

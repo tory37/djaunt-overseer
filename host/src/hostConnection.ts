@@ -10,6 +10,7 @@ import {
   LineDecoder,
   parseHostMessage,
   PROTOCOL_VERSION,
+  RefusalReason,
 } from "./protocol";
 import { isSameProof, newNonce, signInProof } from "./signIn";
 
@@ -17,6 +18,13 @@ const MAX_HOST_MESSAGE_CHARS = 64 * 1024 * 1024;
 const SIGN_IN_TIMEOUT_MS = 5_000;
 const CLOSED_MESSAGE = "The host closed the connection";
 const IMPOSTOR_MESSAGE = "Another program is answering in place of the host";
+
+// An error the host answered with. Any other error means its answer is unknown.
+export class HostRefusal extends Error {
+  constructor(message: string, readonly reason: RefusalReason | undefined) {
+    super(message);
+  }
+}
 
 type HostReply = Extract<HostMessage, { type: "reply" }>;
 
@@ -120,7 +128,7 @@ export class HostConnection {
     }
     this.pendingRequests.delete(requestId);
     if (message.type === "error") {
-      pending.reject(new Error(message.message));
+      pending.reject(new HostRefusal(message.message, message.reason));
     } else if (message.type === "reply") {
       pending.resolve(message);
     }

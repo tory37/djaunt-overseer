@@ -1,5 +1,6 @@
 import { HostStatus } from "../host/src/protocol";
 
+export const ENABLED_SETTING = "overseer.mobile.enabled";
 export const MOBILE_UNSUPPORTED_REASON = "Overseer Mobile isn't supported on macOS or Linux yet. It runs on Windows only.";
 const HOST_STOPPED_REASON = "The host is not running. Run Overseer: Turn On Overseer Mobile to start it.";
 

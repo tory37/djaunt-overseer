@@ -1,4 +1,5 @@
 import * as pty from "node-pty";
+import { endLaunchChain } from "./launchChain";
 import { SessionLaunch, TerminalSize } from "./protocol";
 
 const PAUSE_AT_UNPARSED_CHARS = 1024 * 1024;
@@ -27,7 +28,16 @@ export type HelperReport =
 function report(helperReport: HelperReport, onSent: () => void = () => undefined): void {
   if (process.connected) {
     process.send?.(helperReport, undefined, undefined, onSent);
+  } else {
+    onSent();
   }
+}
+
+// Windows ignores the case of a name, but two spellings would both reach the program.
+function mergedEnv(hostEnv: NodeJS.ProcessEnv, launchEnv: Record<string, string>): NodeJS.ProcessEnv {
+  const launchNames = new Set(Object.keys(launchEnv).map((name) => name.toUpperCase()));
+  const isReplaced = (name: string): boolean => process.platform === "win32" && launchNames.has(name.toUpperCase());
+  return { ...Object.fromEntries(Object.entries(hostEnv).filter(([name]) => !isReplaced(name))), ...launchEnv };
 }
 
 interface WindowsPtyInternals {
@@ -51,15 +61,18 @@ class HelperTerminal {
   private hasExited = false;
   private isEnding = false;
 
-  constructor({ file, args, cwd, env, cols, rows }: SessionLaunch) {
-    this.terminal = pty.spawn(file, args, { name: TERMINAL_NAME, cwd, env: { ...process.env, ...env }, cols, rows });
+  constructor({ file, args, cwd, env, cols, rows, cli }: SessionLaunch) {
+    this.terminal = pty.spawn(file, args, { name: TERMINAL_NAME, cwd, env: mergedEnv(process.env, env), cols, rows });
     this.terminal.onData((output) => {
       report({ type: "output", data: output });
       this.countUnparsed(output.length);
     });
     this.terminal.onExit(({ exitCode }) => {
       this.hasExited = true;
-      report({ type: "exited", exitCode }, () => process.exit());
+      const launchChainEnd = this.isEnding ? endLaunchChain(this.terminal.pid, cli) : Promise.resolve();
+      void launchChainEnd
+        .catch((error: unknown) => report({ type: "problem", message: String(error) }))
+        .then(() => report({ type: "exited", exitCode }, () => process.exit()));
     });
     report({ type: "started", pid: this.terminal.pid });
   }
@@ -71,7 +84,11 @@ class HelperTerminal {
     this.isEnding = true;
     closePseudoConsole(this.terminal);
     // A program that was still starting misses the close. node-pty holds its handle until it exits, so its pid is still its own.
-    setTimeout(() => process.kill(this.terminal.pid), CLOSE_TIMEOUT_MS);
+    setTimeout(() => {
+      if (!this.hasExited) {
+        process.kill(this.terminal.pid);
+      }
+    }, CLOSE_TIMEOUT_MS);
   }
 
   receive(request: Exclude<HelperRequest, { type: "launch" | "end" }>): void {
@@ -113,10 +130,10 @@ export function checkTerminalStarts(): Promise<number> {
   });
 }
 
-// Windows closes the pseudo-console when this process exits, which frees its conhost.exe and ends the program if the host is lost.
+// Windows closes the pseudo-console when this process exits, which frees its conhost.exe.
 export function runSessionHelper(): void {
   let terminal: HelperTerminal | undefined;
-  process.on("disconnect", () => process.exit());
+  process.on("disconnect", () => (terminal === undefined ? process.exit() : terminal.end()));
   // node-pty reports a failed write to a closing terminal as an uncaught error.
   process.on("uncaughtException", (error) => report({ type: "problem", message: String(error.stack ?? error) }));
   process.on("message", (request: HelperRequest) => {

@@ -74,6 +74,22 @@ export class FakeStatusBarItem {
 }
 export const QuickPickItemKind = { Separator: -1 };
 
+const terminalClose = new EventEmitter<unknown>();
+
+export class FakeTerminal {
+  readonly typed: string[] = [];
+  readonly processId = Promise.resolve(undefined);
+  constructor(readonly creationOptions: unknown) {}
+  show(): void {}
+  sendText(text: string): void {
+    this.typed.push(text);
+  }
+  dispose(): void {
+    window.terminals = window.terminals.filter((terminal) => terminal !== this);
+    terminalClose.fire(this);
+  }
+}
+
 const configChange = new EventEmitter<{ affectsConfiguration: (key: string) => boolean }>();
 
 const extensionsChange = new EventEmitter<void>();
@@ -114,6 +130,7 @@ export const fake = {
     this.errors = [];
     this.warningAnswer = undefined;
     this.createdTerminals = [];
+    window.terminals = [];
     this.statusBarItems = [];
   },
 };
@@ -168,10 +185,12 @@ export const window = {
   activeTextEditor: undefined as unknown,
   tabGroups: { activeTabGroup: { viewColumn: 2 }, all: [] as unknown[] },
   createTerminal: (options: unknown) => {
-    const terminal = { creationOptions: options, show: () => undefined };
+    const terminal = new FakeTerminal(options);
     fake.createdTerminals.push(options);
+    window.terminals.push(terminal);
     return terminal;
   },
+  onDidCloseTerminal: terminalClose.event,
   createStatusBarItem: () => {
     const statusBarItem = new FakeStatusBarItem();
     fake.statusBarItems.push(statusBarItem);

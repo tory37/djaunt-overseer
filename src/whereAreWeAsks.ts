@@ -2,7 +2,8 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { LiveSessionMonitor } from "./liveSessions";
-import { findSessionTerminal, sendSlashCommand } from "./terminals";
+import { onDidChangeHostedSessions } from "./hostedSessions";
+import { isSessionRunningHere, sendSlashCommand, sessionKeyboard } from "./terminals";
 import {
   AskFile,
   askReplyFile,
@@ -16,6 +17,7 @@ import {
 
 export interface AskChannelRequest {
   runDir: string;
+  coordinatorSessionId: string;
   coordinatorTerminal: vscode.Terminal;
   liveMonitor: LiveSessionMonitor;
   log: vscode.OutputChannel;
@@ -45,7 +47,7 @@ function delay(ms: number): Promise<void> {
 }
 
 export async function startAskChannel(request: AskChannelRequest): Promise<vscode.Disposable> {
-  const { runDir, coordinatorTerminal, liveMonitor, log } = request;
+  const { runDir, coordinatorSessionId, coordinatorTerminal, liveMonitor, log } = request;
   const askFolder = asksDir(runDir);
   await fs.promises.mkdir(askFolder, { recursive: true });
 
@@ -117,20 +119,20 @@ export async function startAskChannel(request: AskChannelRequest): Promise<vscod
       if (await isAwaitingReply(ask.sessionId)) {
         continue;
       }
-      const terminal = findSessionTerminal(ask.sessionId);
-      const check = checkTarget(liveMonitor.get(ask.sessionId), terminal !== undefined);
+      const keyboard = sessionKeyboard(ask.sessionId);
+      const check = checkTarget(liveMonitor.get(ask.sessionId), keyboard !== undefined);
       if (check.action === "skip") {
         queuedAsks.splice(queuedAsks.indexOf(ask), 1);
         await answerUnreachable(ask, check.reason);
         continue;
       }
-      if (check.action === "wait" || terminal === undefined) {
+      if (check.action === "wait" || keyboard === undefined) {
         continue;
       }
       queuedAsks.splice(queuedAsks.indexOf(ask), 1);
       const replyPath = askReplyFile(runDir, ask.sessionId, ask.askNumber);
       sentAsksBySessionId.set(ask.sessionId, { replyPath, sentAtMs: Date.now() });
-      await sendSlashCommand(terminal, followUpPrompt(ask.question, replyPath));
+      await sendSlashCommand(keyboard, followUpPrompt(ask.question, replyPath));
       log.appendLine(`${LOG_PREFIX} asked ${ask.sessionId} follow-up ${ask.askNumber}`);
     }
   };
@@ -205,6 +207,15 @@ export async function startAskChannel(request: AskChannelRequest): Promise<vscod
     log.appendLine(`${LOG_PREFIX} stopped the ask channel for ${runDir}`);
   };
 
+  const stopWithCoordinator = (): void => {
+    const hasCoordinatorTab = vscode.window.terminals.includes(coordinatorTerminal);
+    if (hasCoordinatorTab || isSessionRunningHere(coordinatorSessionId)) {
+      void deliverQueuedAsks();
+    } else {
+      dispose();
+    }
+  };
+
   try {
     const watcher = fs.watch(askFolder, (_event, changedFileName) => void onAskFolderChange(changedFileName));
     watcher.on("error", (error) => log.appendLine(`${LOG_PREFIX} watcher error on ${askFolder}: ${String(error)}`));
@@ -215,13 +226,8 @@ export async function startAskChannel(request: AskChannelRequest): Promise<vscod
   }
   disposables.push(
     liveMonitor.onDidChange(() => void deliverQueuedAsks()),
-    vscode.window.onDidCloseTerminal((closedTerminal) => {
-      if (closedTerminal === coordinatorTerminal) {
-        dispose();
-      } else {
-        void deliverQueuedAsks();
-      }
-    }),
+    vscode.window.onDidCloseTerminal(stopWithCoordinator),
+    onDidChangeHostedSessions(stopWithCoordinator),
   );
   log.appendLine(`${LOG_PREFIX} watching ${askFolder} for asks`);
   return { dispose };

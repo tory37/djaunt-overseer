@@ -23,7 +23,7 @@ import { previewRunState, SidebarRunKind, sidebarRunKind } from "./sessionPrevie
 import { statusColorId } from "./sessionStatuses";
 import { shownSessionStatus } from "./sessionStatusView";
 import { StatusConfig } from "./statusConfig";
-import { sessionIdOfTerminal } from "./terminals";
+import { isSessionHosted, sessionIdOfTerminal } from "./terminals";
 import { buildWorkstreamDisplay, DisplayGroup, ReferenceGroup, resolveItemDrop } from "./workstreamDisplay";
 import {
   applyUserEdits,
@@ -311,7 +311,7 @@ export class SessionPanelProvider implements vscode.WebviewViewProvider, vscode.
   private sessionDetails(sessionId: string, meta: SessionMeta | undefined, analysis: SessionAnalysis | undefined): SessionDetails {
     const { registry, liveMonitor, sessionFocus, sessionTitle } = this.dependencies;
     const liveSession = liveMonitor.get(sessionId);
-    const runKind = sidebarRunKind(sessionFocus.focusSource() === "terminal", liveSession);
+    const runKind = sidebarRunKind(sessionFocus.focusSource() === "terminal" || isSessionHosted(sessionId), liveSession);
     const isLive = runKind === "idle" || runKind === "busy";
     const { stateLabel, resumeLabel } = previewRunState(isLive ? undefined : liveSession);
     const cwd = meta === undefined ? undefined : tildePath(meta.resumeCwd ?? meta.startCwd);

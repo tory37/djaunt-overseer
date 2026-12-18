@@ -12,13 +12,16 @@ export interface HostEndpoint {
   pipePath: string;
   token: string;
   pid: number;
+  // What a tab runs to show a session.
+  client?: { nodePath: string; scriptPath: string };
 }
 
 export function hostDir(environment: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   const overrideDir = environment[HOST_DIR_ENV_VAR];
-  if (overrideDir) {
-    return overrideDir;
-  }
+  return overrideDir || usualHostDir(environment, platform);
+}
+
+export function usualHostDir(environment: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   return platform === "win32" && environment.LOCALAPPDATA
     ? path.join(environment.LOCALAPPDATA, "OverseerHost")
     : path.join(os.homedir(), ".overseer-host");
@@ -45,13 +48,24 @@ export function removeHostEndpoint(directory: string): void {
   fs.rmSync(path.join(directory, ENDPOINT_FILE_NAME), { force: true });
 }
 
+function parseEndpoint(endpointText: string): HostEndpoint | undefined {
+  const endpoint = JSON.parse(endpointText) as Partial<HostEndpoint> | null;
+  return typeof endpoint?.pipePath === "string" && typeof endpoint.token === "string" && typeof endpoint.pid === "number"
+    ? (endpoint as HostEndpoint)
+    : undefined;
+}
+
 export async function readHostEndpoint(directory: string): Promise<HostEndpoint | undefined> {
   try {
-    const endpointText = await fs.promises.readFile(path.join(directory, ENDPOINT_FILE_NAME), "utf8");
-    const endpoint = JSON.parse(endpointText) as Partial<HostEndpoint> | null;
-    return typeof endpoint?.pipePath === "string" && typeof endpoint.token === "string" && typeof endpoint.pid === "number"
-      ? (endpoint as HostEndpoint)
-      : undefined;
+    return parseEndpoint(await fs.promises.readFile(path.join(directory, ENDPOINT_FILE_NAME), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+export function readHostEndpointSync(directory: string): HostEndpoint | undefined {
+  try {
+    return parseEndpoint(fs.readFileSync(path.join(directory, ENDPOINT_FILE_NAME), "utf8"));
   } catch {
     return undefined;
   }

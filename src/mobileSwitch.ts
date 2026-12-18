@@ -1,8 +1,7 @@
 import * as vscode from "vscode";
 import { HostLifecycle } from "./hostLifecycle";
-import { MOBILE_UNSUPPORTED_REASON, MobileState, mobileStateOf, mobileStateText, sessionCountText } from "./mobileState";
+import { ENABLED_SETTING, MOBILE_UNSUPPORTED_REASON, MobileState, mobileStateOf, mobileStateText, sessionCountText } from "./mobileState";
 
-const ENABLED_SETTING = "overseer.mobile.enabled";
 const REMOVE_ANSWER = "End Sessions and Remove";
 
 type HostControl = Pick<HostLifecycle, "apply" | "remove" | "status" | "isTurnOffNeeded">;

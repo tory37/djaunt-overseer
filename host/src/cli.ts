@@ -1,5 +1,5 @@
 import { parseArgs } from "util";
-import { attachTerminal } from "./attachClient";
+import { attachTerminal, showSessionInTab } from "./attachClient";
 import { HostConnection } from "./hostConnection";
 import { hostDir, readHostEndpoint } from "./hostEndpoint";
 import { serve } from "./serve";
@@ -11,6 +11,7 @@ const USAGE = `Usage:
   cli.js check
   cli.js start <session-id> [--cwd <folder>] [--cli <name>] -- <program> [arguments]
   cli.js attach <session-id>
+  cli.js tab <session-id>
   cli.js list
   cli.js end <session-id>
   cli.js stop`;
@@ -62,6 +63,8 @@ async function run([command, ...args]: string[]): Promise<void> {
     await startSession(args);
   } else if (command === "attach" && sessionId !== undefined) {
     process.exit(await attachTerminal(await connectToHost(), sessionId));
+  } else if (command === "tab" && sessionId !== undefined) {
+    process.exit(await showSessionInTab(sessionId));
   } else if (command === "list") {
     await withHost(async (connection) => console.log(JSON.stringify(await connection.listSessions(), null, 2)));
   } else if (command === "end" && sessionId !== undefined) {

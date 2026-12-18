@@ -1,5 +1,5 @@
 import { HostedSession } from "../host/src/protocol";
-import { AGY_BINARY_NAME, CODEX_BINARY_NAME } from "./aiChoice";
+import { AGY_BINARY_NAME, CLAUDE_BINARY_NAME, CODEX_BINARY_NAME } from "./aiChoice";
 import { sessionIdsByTerminalPid } from "./processAncestry";
 
 const OTHER_CLI_NAMES = [CODEX_BINARY_NAME, AGY_BINARY_NAME];
@@ -7,6 +7,8 @@ const OTHER_CLI_NAMES = [CODEX_BINARY_NAME, AGY_BINARY_NAME];
 export interface HostedTerminalSessions {
   claudeSessionIdByTerminalPid: Map<number, string>;
   otherCliSessionIdByTerminalPid: Map<number, string>;
+  // Claude sessions that Claude's own list does not name yet, as right after a restart.
+  unlistedClaudeSessionIdByTerminalPid: Map<number, string>;
 }
 
 // With the host, Claude runs under the host and the tab runs only an attach client, so the host's client list joins the two.
@@ -23,12 +25,20 @@ export function matchHostedTerminals(
       clientPids.map((pid) => ({ sessionId, pid, ancestorPids: ancestorPidsByClientPid.get(pid) ?? [] })),
     ),
   );
-  const matches: HostedTerminalSessions = { claudeSessionIdByTerminalPid: new Map(), otherCliSessionIdByTerminalPid: new Map() };
+  const matches: HostedTerminalSessions = {
+    claudeSessionIdByTerminalPid: new Map(),
+    otherCliSessionIdByTerminalPid: new Map(),
+    unlistedClaudeSessionIdByTerminalPid: new Map(),
+  };
   for (const [terminalPid, hostedSessionId] of hostedSessionIdByTerminalPid) {
     const hostedSession = hostedSessionsById.get(hostedSessionId);
     const claudeSessionId = hostedSession && claudeSessionIdByPid.get(hostedSession.pid);
     if (claudeSessionId !== undefined) {
       matches.claudeSessionIdByTerminalPid.set(terminalPid, claudeSessionId);
+      continue;
+    }
+    if (hostedSession?.cli === CLAUDE_BINARY_NAME) {
+      matches.unlistedClaudeSessionIdByTerminalPid.set(terminalPid, hostedSessionId);
       continue;
     }
     const isOtherCli = hostedSession?.cli !== undefined && OTHER_CLI_NAMES.includes(hostedSession.cli);

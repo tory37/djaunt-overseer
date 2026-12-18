@@ -2,7 +2,7 @@ import * as fs from "fs";
 import { startHostHidden } from "./hiddenStart";
 import { HostConnection } from "./hostConnection";
 import { createHostDir, HostEndpoint, newHostEndpoint, readHostEndpoint, removeHostEndpoint, writeHostEndpoint } from "./hostEndpoint";
-import { hostLogPath, readHostBuild, startScriptPath } from "./hostFiles";
+import { hostLogPath, readHostBuild, snapshotPath, startScriptPath, writeSnapshot } from "./hostFiles";
 import { lockHostDir } from "./hostLock";
 import { HostEndReason, SessionHost } from "./sessionHost";
 
@@ -29,7 +29,7 @@ export async function serve(directory: string, hostScript: string, buildDir: str
     fs.appendFileSync(logPath, `${new Date().toISOString()} ${message}\n`);
   };
 
-  const endpoint = newHostEndpoint(directory);
+  const endpoint = { ...newHostEndpoint(directory), client: { nodePath: process.execPath, scriptPath: hostScript } };
   let isStopping = false;
   const stop = async (reason: HostEndReason): Promise<void> => {
     if (isStopping) {
@@ -39,6 +39,9 @@ export async function serve(directory: string, hostScript: string, buildDir: str
     removeHostEndpoint(directory);
     await host.close();
     log(`stopped: ${reason}`);
+    if (reason === "drained") {
+      fs.rmSync(snapshotPath(directory), { force: true });
+    }
     unlockHostDir();
     if (reason === "replaced" && fs.existsSync(startScriptPath(directory))) {
       await startHostHidden(directory).catch((error: Error) => log(error.message));
@@ -51,6 +54,7 @@ export async function serve(directory: string, hostScript: string, buildDir: str
     buildHash: readHostBuild(buildDir)?.contentHash,
     onFinished: (reason) => void stop(reason),
     onProblem: log,
+    onSnapshot: (snapshot) => writeSnapshot(directory, snapshot),
   });
   try {
     removeHostEndpoint(directory);

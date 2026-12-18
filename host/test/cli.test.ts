@@ -29,8 +29,8 @@ class Tab {
   private isKilled = false;
   private readonly shell: pty.IPty;
 
-  constructor(sessionId: string) {
-    this.shell = pty.spawn(process.execPath, [CLI, "attach", sessionId], { ...SIZE, env: environment, cwd: workDir });
+  constructor(sessionId: string, command = "attach") {
+    this.shell = pty.spawn(process.execPath, [CLI, command, sessionId], { ...SIZE, env: environment, cwd: workDir });
     this.shell.onData((output) => void this.terminal.write(output));
     this.shell.onExit(({ exitCode }) => (this.exitCode = exitCode));
     openTabs.push(this);
@@ -139,7 +139,44 @@ describe("attach in a terminal tab", () => {
   });
 });
 
+describe("a host crash while a program starts", () => {
+  it("leaves no program behind", async () => {
+    const control = await HostConnection.open(endpoint);
+    const launch = { file: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"], cwd: workDir, env: {}, cols: 80, rows: 24 };
+    await control.request({ type: "start", launch: { sessionId: "one", ...launch } });
+    const [{ pid }] = await control.listSessions();
+    process.kill(endpoint.pid, "SIGKILL");
+    await waitUntil(() => !isAlive(pid), "the program to end");
+  });
+});
+
+describe("a tab opened before its session starts", () => {
+  it("shows the session once it runs, and passes on what was typed meanwhile", async () => {
+    const tab = new Tab("one", "tab");
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    tab.type("early");
+    startSample();
+    await tab.terminal.sees('got "early"');
+    expect(await tab.terminal.text()).not.toContain("no session");
+    tab.type("q");
+    await waitUntil(() => tab.exitCode !== undefined, "the tab to exit");
+    expect(tab.exitCode).toBe(7);
+  });
+});
+
 describe("serve", () => {
+  it("saves only the last sidebar snapshot, and deletes it when the switch goes off", async () => {
+    const control = await HostConnection.open(endpoint);
+    const snapshotFile = path.join(workDir, "host", "sidebar.json");
+    const groups = [{ title: "Work \u00e9", sessionIds: ["one"] }];
+    await control.request({ type: "publish", snapshot: { groups: [], sessions: [] } });
+    await control.request({ type: "publish", snapshot: { groups, sessions: [] } });
+    expect(JSON.parse(fs.readFileSync(snapshotFile, "utf8"))).toEqual({ groups, sessions: [] });
+    await control.request({ type: "drain" });
+    await waitUntil(() => !isAlive(endpoint.pid), "the host to stop");
+    expect(fs.existsSync(snapshotFile)).toBe(false);
+  });
+
   it("refuses to start a second host", () => {
     expect(runCli("serve")).toMatchObject({ status: 1, output: expect.stringContaining("already running") });
   });

@@ -19,7 +19,7 @@ import { Registry } from "./registry";
 import { sessionDirectory } from "./repoSet";
 import { SessionFocusTracker } from "./sessionFocus";
 import { SessionIndex } from "./sessionIndex";
-import { findSessionTerminal, isNonClaudeRow, sendSlashCommand, startNewSession, suspendTerminal } from "./terminals";
+import { isNonClaudeRow, sendSlashCommand, SessionKeyboard, sessionKeyboard, startNewSession, suspendSession } from "./terminals";
 import { TreeNode } from "./tree";
 
 export interface HandoffDependencies {
@@ -60,14 +60,14 @@ export function registerHandoffCommands(dependencies: HandoffDependencies): vsco
     return clicked === undefined ? sessionFocus.focusedSessionId() : undefined;
   };
 
-  // Claude drops input typed while it works, and a session running elsewhere has no terminal to type into.
-  const idleTerminalOf = (sessionId: string, action: string): vscode.Terminal | undefined => {
+  // Claude drops input typed while it works, and a session running elsewhere can't be typed into.
+  const idleKeyboardOf = (sessionId: string, action: string): SessionKeyboard | undefined => {
     if (isNonClaudeRow(sessionId, liveMonitor.get(sessionId))) {
       void vscode.window.showInformationMessage(`Overseer: ${action} works only on Claude sessions.`);
       return undefined;
     }
-    const terminal = findSessionTerminal(sessionId);
-    if (terminal === undefined) {
+    const keyboard = sessionKeyboard(sessionId);
+    if (keyboard === undefined) {
       void vscode.window.showInformationMessage(`Overseer: ${action} needs the session running in a terminal in this window.`);
       return undefined;
     }
@@ -75,7 +75,7 @@ export function registerHandoffCommands(dependencies: HandoffDependencies): vsco
       void vscode.window.showInformationMessage(`Overseer: Claude is mid-task. ${action} once it finishes.`);
       return undefined;
     }
-    return terminal;
+    return keyboard;
   };
 
   const stopWatchingDraft = (sourceSessionId: string): void => {
@@ -124,7 +124,7 @@ export function registerHandoffCommands(dependencies: HandoffDependencies): vsco
       void vscode.window.showInformationMessage("Overseer: focus a session first.");
       return;
     }
-    if (idleTerminalOf(sourceSessionId, "Handoff") === undefined) {
+    if (idleKeyboardOf(sourceSessionId, "Handoff") === undefined) {
       return;
     }
     const extraRules = await vscode.window.showInputBox({
@@ -136,8 +136,8 @@ export function registerHandoffCommands(dependencies: HandoffDependencies): vsco
       return;
     }
     // Recheck after the input box: the session may have started work or closed while it was open.
-    const terminal = idleTerminalOf(sourceSessionId, "Handoff");
-    if (terminal === undefined) {
+    const keyboard = idleKeyboardOf(sourceSessionId, "Handoff");
+    if (keyboard === undefined) {
       return;
     }
     const draftPath = handoffDraftFile(claudeHome, sourceSessionId);
@@ -150,7 +150,7 @@ export function registerHandoffCommands(dependencies: HandoffDependencies): vsco
       return;
     }
     openDraftWhenWritten(sourceSessionId);
-    await sendSlashCommand(terminal, writeHandoffPrompt(draftPath, extraRules));
+    await sendSlashCommand(keyboard, writeHandoffPrompt(draftPath, extraRules));
     log.appendLine(`Asked ${sourceSessionId} for a handoff at ${draftPath}`);
   };
 
@@ -192,9 +192,9 @@ export function registerHandoffCommands(dependencies: HandoffDependencies): vsco
     if (!feedback) {
       return;
     }
-    const terminal = idleTerminalOf(draft.sourceSessionId, "Revise");
-    if (terminal !== undefined) {
-      await sendSlashCommand(terminal, reviseHandoffPrompt(draft.draftPath, feedback));
+    const keyboard = idleKeyboardOf(draft.sourceSessionId, "Revise");
+    if (keyboard !== undefined) {
+      await sendSlashCommand(keyboard, reviseHandoffPrompt(draft.draftPath, feedback));
     }
   };
 
@@ -238,14 +238,10 @@ export function registerHandoffCommands(dependencies: HandoffDependencies): vsco
   };
 
   // moveSession skips a target that is already pinned, so it runs before the new session is pinned.
-  const replaceSession = async (
-    sourceTerminal: vscode.Terminal,
-    sourceSessionId: string,
-    newSessionId: string,
-    cwd: string,
-    seedPrompt: string,
-  ): Promise<void> => {
-    await suspendTerminal(sourceTerminal);
+  const replaceSession = async (sourceSessionId: string, newSessionId: string, cwd: string, seedPrompt: string): Promise<void> => {
+    if (!(await suspendSession(sourceSessionId, registry.labels()[sourceSessionId] ?? sourceSessionId))) {
+      return;
+    }
     await registry.addPendingSession(newSessionId, { cwd, createdAtMs: Date.now() });
     await registry.copyTicketMarks(sourceSessionId, newSessionId);
     await registry.moveSession(sourceSessionId, newSessionId);
@@ -269,8 +265,8 @@ export function registerHandoffCommands(dependencies: HandoffDependencies): vsco
       return;
     }
     // Replacing a session that is busy or live elsewhere would leave two processes on one transcript.
-    const sourceTerminal = pickedMode.mode === "replace" ? idleTerminalOf(sourceSessionId, "Replace") : undefined;
-    if (pickedMode.mode === "replace" && sourceTerminal === undefined) {
+    const isReplacing = pickedMode.mode === "replace";
+    if (isReplacing && idleKeyboardOf(sourceSessionId, "Replace") === undefined) {
       return;
     }
 
@@ -287,8 +283,8 @@ export function registerHandoffCommands(dependencies: HandoffDependencies): vsco
     }
     log.appendLine(`Handoff from ${sourceSessionId} approved as ${approvedPath} (${pickedMode.mode})`);
     const seedPrompt = handoffSeedPrompt(approvedPath);
-    if (sourceTerminal !== undefined) {
-      await replaceSession(sourceTerminal, sourceSessionId, newSessionId, cwd, seedPrompt);
+    if (isReplacing) {
+      await replaceSession(sourceSessionId, newSessionId, cwd, seedPrompt);
     } else {
       await startBelow(sourceSessionId, newSessionId, cwd, seedPrompt);
     }

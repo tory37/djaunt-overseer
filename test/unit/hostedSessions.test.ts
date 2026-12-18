@@ -16,7 +16,7 @@ interface HostTestRequest {
   clientNonce: string;
 }
 
-const HOSTED: HostedSession = { sessionId: "a", cli: "codex", pid: 10, cwd: "/work", clientPids: [process.pid], cols: 80, rows: 24 };
+const HOSTED: HostedSession = { sessionId: "a", launchId: "a", startedAtMs: 1, cli: "codex", pid: 10, cwd: "/work", clientPids: [process.pid], cols: 80, rows: 24 };
 
 let directory: string;
 let endpoint: HostEndpoint;

@@ -13,6 +13,7 @@ export interface AiPickItem {
 
 export type AiChoice = { kind: "auto"; ai: SessionAi } | { kind: "pick"; items: AiPickItem[] };
 
+export const CLAUDE_BINARY_NAME = "claude";
 export const CODEX_BINARY_NAME = "codex";
 export const AGY_BINARY_NAME = "agy";
 

@@ -7,7 +7,7 @@ import { Registry } from "./registry";
 import { SessionIndex } from "./sessionIndex";
 import { closeEditorTabs, confirmSaveDirtyTabs, reopenEditorTabs, snapshotEditorTabs } from "./editorTabs";
 import { busySessions, confirmStopBusySessions, runningClaudeSessions, suspendSessions } from "./suspend";
-import { findSessionTerminal, isNonClaudeRow, openShellTerminal, resumeSession } from "./terminals";
+import { findSessionTerminal, isNonClaudeRow, isSessionRunningHere, openShellTerminal, resumeSession } from "./terminals";
 import { withoutNonClaudeSessions } from "./codexLaunch";
 import {
   DEFAULT_WORKSPACE_ID,
@@ -66,7 +66,7 @@ export function registerWorkspaceCommands(dependencies: WorkspaceDependencies): 
     const skippedTitles: string[] = [];
     for (const sessionId of snapshot.liveSessionIds) {
       const meta = await findSessionMeta(sessionId);
-      const isRunningElsewhere = liveSessions.has(sessionId) && findSessionTerminal(sessionId) === undefined;
+      const isRunningElsewhere = liveSessions.has(sessionId) && !isSessionRunningHere(sessionId);
       if (meta === undefined || meta.resumeCwd === undefined || isRunningElsewhere) {
         skippedTitles.push(registry.labels()[sessionId] ?? (meta ? displayTitle(meta) : sessionId));
         continue;

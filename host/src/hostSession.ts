@@ -1,4 +1,5 @@
 import { ChildProcess, fork } from "child_process";
+import { HostRefusal } from "./hostConnection";
 import { HostedSession, HostMessage, SessionLaunch, TerminalSize } from "./protocol";
 import { ScreenMirror } from "./screenMirror";
 import { HelperReport, HelperRequest, SESSION_HELPER_COMMAND } from "./sessionHelper";
@@ -25,6 +26,7 @@ async function waitForProgramExit(pid: number): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, PROGRAM_EXIT_POLL_MS));
   }
 }
+
 export interface SessionClient {
   readonly pid: number;
   size: TerminalSize;
@@ -48,6 +50,12 @@ export interface HostSessionEvents {
 
 export class HostSession {
   readonly started: Promise<void>;
+  readonly ended: Promise<void>;
+  private readonly startedAtMs = Date.now();
+  private readonly earlierIds = new Set<string>();
+  private sessionId: string;
+  private markEnded: () => void = () => undefined;
+  private isEnding = false;
   private readonly helper: ChildProcess;
   private readonly mirror: ScreenMirror;
   private readonly feeds = new Map<SessionClient, ClientFeed>();
@@ -58,9 +66,13 @@ export class HostSession {
   private hasExited = false;
 
   constructor(private readonly launch: SessionLaunch, helperScript: string, private readonly events: HostSessionEvents) {
+    this.sessionId = launch.sessionId;
+    this.ended = new Promise((resolve) => (this.markEnded = resolve));
     this.size = { cols: launch.cols, rows: launch.rows };
     this.mirror = new ScreenMirror(this.size, (reply) => this.replyWhenAlone(reply));
+    // Windows would end an attached helper with a crashed host, before it could end its own program.
     this.helper = fork(helperScript, [SESSION_HELPER_COMMAND], {
+      detached: true,
       execArgv: [],
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       windowsHide: true,
@@ -71,7 +83,8 @@ export class HostSession {
           this.programPid = helperReport.pid;
           resolve();
         } else if (helperReport.type === "failed") {
-          reject(new Error(helperReport.message));
+          this.isEnding = true;
+          reject(new HostRefusal(helperReport.message, "notStarted"));
         } else {
           this.receiveReport(helperReport);
         }
@@ -94,7 +107,9 @@ export class HostSession {
       return undefined;
     }
     return {
-      sessionId: this.launch.sessionId,
+      sessionId: this.sessionId,
+      launchId: this.launch.sessionId,
+      startedAtMs: this.startedAtMs,
       cli: this.launch.cli,
       pid: this.programPid,
       cwd: this.launch.cwd,
@@ -103,14 +118,31 @@ export class HostSession {
     };
   }
 
+  get isStopping(): boolean {
+    return this.isEnding || this.hasExited;
+  }
+
+  wasNamed(sessionId: string): boolean {
+    return this.earlierIds.has(sessionId);
+  }
+
+  rename(newSessionId: string): void {
+    this.earlierIds.add(this.sessionId);
+    this.sessionId = newSessionId;
+  }
+
   end(): void {
+    this.isEnding = true;
     this.tellHelper({ type: "end" });
   }
+
+  type(input: string): void {
+    this.tellHelper({ type: "input", data: input });
+  }
+
   attach(client: SessionClient): void {
     this.feeds.set(client, { state: "lagging", outputAfterScreen: [] });
-    if (this.sizeOwner === undefined) {
-      this.giveSizeTo(client);
-    }
+    this.giveSizeTo(client);
     this.redraw(client);
   }
 
@@ -228,6 +260,7 @@ export class HostSession {
       this.feeds.clear();
       this.mirror.dispose();
       this.events.onEnded();
+      this.markEnded();
     });
   }
 

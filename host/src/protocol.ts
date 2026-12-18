@@ -1,6 +1,7 @@
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const MAX_CLIENT_MESSAGE_CHARS = 1024 * 1024;
 const MAX_TERMINAL_DIMENSION = 1000;
+const SESSION_STATES = ["working", "ready", "idle", "suspended"] as const;
 const SESSION_ID_PATTERN = /^[\w.-]{1,128}$/;
 
 export interface TerminalSize {
@@ -19,6 +20,9 @@ export interface SessionLaunch extends TerminalSize {
 
 export interface HostedSession extends TerminalSize {
   sessionId: string;
+  // The id it was started with, which a later rename leaves in the tabs that show it.
+  launchId: string;
+  startedAtMs: number;
   cli?: string;
   pid: number;
   cwd: string;
@@ -31,6 +35,14 @@ export interface HostStatus {
   isDraining: boolean;
 }
 
+export interface SidebarSnapshot {
+  groups: { title: string; sessionIds: string[] }[];
+  sessions: { sessionId: string; title: string; state: (typeof SESSION_STATES)[number]; status?: string }[];
+}
+
+// notStarted promises that no program ran, so the caller may start the session another way.
+export type RefusalReason = "alreadyRunning" | "notStarted";
+
 export type HostRequest =
   | { type: "start"; launch: SessionLaunch }
   | { type: "list" }
@@ -39,7 +51,11 @@ export type HostRequest =
   | { type: "cancelDrain" }
   | { type: "replaceWhenIdle" }
   | { type: "shutdown" }
+  | { type: "find"; sessionId: string }
   | { type: "end"; sessionId: string }
+  | { type: "rename"; sessionId: string; newSessionId: string }
+  | { type: "type"; sessionId: string; data: string }
+  | { type: "publish"; snapshot: SidebarSnapshot }
   | ({ type: "attach"; sessionId: string } & TerminalSize);
 
 export type ClientMessage =
@@ -53,7 +69,7 @@ export type HostMessage =
   | { type: "proof"; proof: string; hostNonce: string }
   | { type: "welcome" }
   | { type: "reply"; requestId: number; sessions?: HostedSession[]; status?: HostStatus }
-  | { type: "error"; requestId?: number; message: string }
+  | { type: "error"; requestId?: number; message: string; reason?: RefusalReason }
   | { type: "screen"; data: string }
   | { type: "output"; data: string }
   | { type: "exit"; exitCode: number };
@@ -119,6 +135,33 @@ function isLaunch(value: unknown): boolean {
   );
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isSnapshot(value: unknown): boolean {
+  const { groups, sessions } = (value ?? {}) as Partial<SidebarSnapshot>;
+  return (
+    Array.isArray(groups) &&
+    groups.every((group) => typeof group?.title === "string" && isStringArray(group.sessionIds)) &&
+    Array.isArray(sessions) &&
+    sessions.every(
+      (session) =>
+        typeof session?.sessionId === "string" &&
+        typeof session.title === "string" &&
+        SESSION_STATES.includes(session.state) &&
+        (session.status === undefined || typeof session.status === "string"),
+    )
+  );
+}
+
+export function onlySnapshotFields({ groups, sessions }: SidebarSnapshot): SidebarSnapshot {
+  return {
+    groups: groups.map(({ title, sessionIds }) => ({ title, sessionIds })),
+    sessions: sessions.map(({ sessionId, title, state, status }) => ({ sessionId, title, state, ...(status === undefined ? {} : { status }) })),
+  };
+}
+
 function isClientMessage(message: Record<string, unknown>): boolean {
   switch (message.type) {
     case "challenge":
@@ -138,8 +181,15 @@ function isClientMessage(message: Record<string, unknown>): boolean {
     case "replaceWhenIdle":
     case "shutdown":
       return Number.isInteger(message.requestId);
+    case "find":
     case "end":
       return Number.isInteger(message.requestId) && isSessionId(message.sessionId);
+    case "rename":
+      return Number.isInteger(message.requestId) && isSessionId(message.sessionId) && isSessionId(message.newSessionId);
+    case "type":
+      return Number.isInteger(message.requestId) && isSessionId(message.sessionId) && typeof message.data === "string";
+    case "publish":
+      return Number.isInteger(message.requestId) && isSnapshot(message.snapshot);
     case "attach":
       return Number.isInteger(message.requestId) && isSessionId(message.sessionId) && isSize(message);
     default:

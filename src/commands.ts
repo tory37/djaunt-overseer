@@ -16,15 +16,19 @@ import { SessionIndex } from "./sessionIndex";
 import { SessionSummaryService } from "./sessionSummaries";
 import {
   attachBackgroundSession,
+  attachHostedSession,
   attachTmuxPane,
   findSessionTerminal,
   findTerminalByPid,
   isNonClaudeRow,
+  isSessionRunningHere,
+  killSession,
   openShellTerminal,
   resumeAgySession,
   resumeCodexSession,
   resumeSession,
   sendSlashCommand,
+  sessionKeyboard,
   startNewAgySession,
   startNewCodexSession,
   startNewSession,
@@ -253,7 +257,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
 
   // A session already running outside this window must not be resumed again: two processes would append to one transcript.
   const openSession = async (meta: SessionMeta): Promise<void> => {
-    const openTerminal = findSessionTerminal(meta.sessionId);
+    const openTerminal = findSessionTerminal(meta.sessionId) ?? (await attachHostedSession(meta.sessionId, displayTitle(meta), log));
     if (openTerminal) {
       openTerminal.show();
       return;
@@ -416,8 +420,9 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
   const applyName = async (pinned: PinnedSession, newName: string): Promise<void> => {
     await registry.setLabel(pinned.sessionId, newName);
     await registry.setTitleLocked(pinned.sessionId, true);
-    const terminal = findSessionTerminal(pinned.sessionId);
-    if (terminal === undefined) {
+    const terminal = findSessionTerminal(pinned.sessionId) ?? (await attachHostedSession(pinned.sessionId, newName, log));
+    const keyboard = sessionKeyboard(pinned.sessionId);
+    if (terminal === undefined || keyboard === undefined) {
       return;
     }
     terminal.show();
@@ -431,20 +436,22 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       );
       return;
     }
-    await sendSlashCommand(terminal, `/rename ${newName.replace(/[\r\n]+/g, " ")}`);
+    await sendSlashCommand(keyboard, `/rename ${newName.replace(/[\r\n]+/g, " ")}`);
   };
 
   // Busy sessions are skipped because Claude drops input typed while it works.
   const sendToIdleSessions = async (sessions: PinnedSession[], slashCommand: string): Promise<void> => {
-    const idleTerminals = withoutNonClaudeSessions(sessions, isNonClaudeRowId)
+    const idleSessions = withoutNonClaudeSessions(sessions, isNonClaudeRowId)
       .filter((pinned) => pinned.terminal === undefined)
       .filter((pinned) => liveMonitor.get(pinned.sessionId)?.status !== "busy")
-      .map((pinned) => findSessionTerminal(pinned.sessionId))
-      .filter(isDefined);
-    if (idleTerminals.length === 1) {
-      idleTerminals[0].show();
+      .filter((pinned) => isSessionRunningHere(pinned.sessionId));
+    if (idleSessions.length === 1) {
+      const [{ sessionId }] = idleSessions;
+      const terminal = findSessionTerminal(sessionId) ?? (await attachHostedSession(sessionId, pinnedSessionTitle(idleSessions[0]), log));
+      terminal?.show();
     }
-    await Promise.all(idleTerminals.map((terminal) => sendSlashCommand(terminal, slashCommand)));
+    const keyboards = idleSessions.map((pinned) => sessionKeyboard(pinned.sessionId)).filter(isDefined);
+    await Promise.all(keyboards.map((keyboard) => sendSlashCommand(keyboard, slashCommand)));
   };
 
   const pickModel = async (): Promise<string | undefined> => {
@@ -480,6 +487,11 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
   // A click runs before the tree's selection updates, so look the session up by id, not in the selection.
   const findPinnedSession = (sessionId: string): PinnedSession | undefined =>
     pinnedSessions().find((pinned) => pinned.sessionId === sessionId);
+
+  const rowTitle = (sessionId: string): string => {
+    const pinned = findPinnedSession(sessionId);
+    return pinned === undefined ? shownTitle(sessionId).text : pinnedSessionTitle(pinned);
+  };
 
   const openTerminalSession = async (pinned: PinnedSession): Promise<void> => {
     if (pinned.terminal === undefined) {
@@ -559,8 +571,9 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       }
       terminalToRefocus?.show(false);
     }),
-    vscode.commands.registerCommand("overseer.focusSession", (sessionId: string) => {
-      findSessionTerminal(sessionId)?.show();
+    vscode.commands.registerCommand("overseer.focusSession", async (sessionId: string) => {
+      const terminal = findSessionTerminal(sessionId) ?? (await attachHostedSession(sessionId, rowTitle(sessionId), log));
+      terminal?.show();
     }),
     vscode.commands.registerCommand("overseer.resumeSession", async (clickedNode?: TreeNode) => {
       for (const sessionNode of selectedSessionNodes(clickedNode)) {
@@ -587,14 +600,18 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       const liveSessions = await liveMonitor.refresh();
       for (const sessionNode of selectedSessionNodes(clickedNode)) {
         const sessionId = sessionNode.pinned.sessionId;
-        const terminal = findSessionTerminal(sessionId);
-        const liveSession = liveSessions.get(sessionId);
-        if (terminal !== undefined) {
-          terminal.dispose();
-        } else if (liveSession?.pid !== undefined && liveSession.kind !== "background") {
-          killProcess(liveSession.pid, log);
+        const isKilled = await killSession(sessionId, pinnedSessionTitle(sessionNode.pinned), () => {
+          const terminal = findSessionTerminal(sessionId);
+          const liveSession = liveSessions.get(sessionId);
+          if (terminal !== undefined) {
+            terminal.dispose();
+          } else if (liveSession?.pid !== undefined && liveSession.kind !== "background") {
+            killProcess(liveSession.pid, log);
+          }
+        });
+        if (isKilled) {
+          await registry.unpin(sessionId);
         }
-        await registry.unpin(sessionId);
       }
     }),
     // The row stays, now closed, so Open Terminal can start the shell again.
@@ -686,7 +703,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
         await renameSession(pinned);
         return;
       }
-      const sessionTerminal = findSessionTerminal(sessionId);
+      const sessionTerminal = findSessionTerminal(sessionId) ?? (await attachHostedSession(sessionId, rowTitle(sessionId), log));
       if (sessionTerminal !== undefined) {
         sessionPreview.close();
         sessionTerminal.show();

@@ -5,7 +5,7 @@ import { LiveSessionMonitor } from "./liveSessions";
 import { Registry } from "./registry";
 import { sessionActivityDecoration } from "./sessionActivityDecoration";
 import { MarkedStatus, parseSessionStatuses, SessionStatus, sessionLabelColorId, StatusOption, statusOfSession } from "./sessionStatuses";
-import { findSessionTerminal } from "./terminals";
+import { isSessionRunningHere } from "./terminals";
 
 const SESSION_STATUS_SCHEME = "overseer-session";
 const STATUSES_SETTING = "sessionStatuses";
@@ -73,14 +73,13 @@ export class SessionStatusDecorations implements vscode.FileDecorationProvider, 
     const sessionId = uri.path.slice(1);
     const status = sessionStatusFor(this.registry, sessionId);
     const liveSession = this.liveMonitor.get(sessionId);
-    const hasOpenTerminal = findSessionTerminal(sessionId) !== undefined;
     const decoration = sessionActivityDecoration({
       isReady: this.registry.isReady(sessionId) && liveSession !== undefined,
       tasks: this.backgroundWork.tasksFor(sessionId),
       hasBackgroundShell: liveSession?.hasBackgroundShell ?? false,
       statusBadge: status?.badge,
       statusText: status === undefined ? undefined : status.reason ? `${status.name}: ${status.reason}` : status.name,
-      statusColorId: sessionLabelColorId(status?.color, hasOpenTerminal, liveSession !== undefined),
+      statusColorId: sessionLabelColorId(status?.color, isSessionRunningHere(sessionId), liveSession !== undefined),
       linkedPeerNames: this.commsMonitor.model.linksBySessionId.get(sessionId) ?? [],
       nowMs: Date.now(),
     });

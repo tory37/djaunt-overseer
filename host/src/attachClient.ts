@@ -1,9 +1,12 @@
 import { HostConnection } from "./hostConnection";
+import { hostDir, readHostEndpoint } from "./hostEndpoint";
 import { HostMessage, TerminalSize } from "./protocol";
 import { RESET_TERMINAL_MODES } from "./terminalModes";
 
 const DEFAULT_SIZE: TerminalSize = { cols: 80, rows: 24 };
 const LOST_HOST_EXIT_CODE = 1;
+const SESSION_WAIT_MS = 20_000;
+const SESSION_POLL_MS = 100;
 const CLOSING_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 function currentSize(): TerminalSize {
@@ -49,4 +52,36 @@ export async function attachTerminal(connection: HostConnection, sessionId: stri
     }
     connection.close();
   }
+}
+
+async function connectToSession(sessionId: string): Promise<HostConnection | undefined> {
+  const endpoint = await readHostEndpoint(hostDir());
+  if (endpoint === undefined) {
+    return undefined;
+  }
+  let connection: HostConnection | undefined;
+  try {
+    connection = await HostConnection.open(endpoint);
+    await connection.request({ type: "find", sessionId });
+    return connection;
+  } catch {
+    connection?.close();
+    return undefined;
+  }
+}
+
+// VS Code opens the tab before the host has started its session, and opens it again after a restart, when the session may be over.
+export async function showSessionInTab(sessionId: string): Promise<number> {
+  if (process.stdin.isTTY) {
+    process.stdin.setRawMode(true);
+  }
+  const deadlineMs = Date.now() + SESSION_WAIT_MS;
+  while (Date.now() < deadlineMs) {
+    const connection = await connectToSession(sessionId);
+    if (connection !== undefined) {
+      return attachTerminal(connection, sessionId);
+    }
+    await new Promise((resolve) => setTimeout(resolve, SESSION_POLL_MS));
+  }
+  return 0;
 }

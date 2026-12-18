@@ -3,9 +3,9 @@ import * as net from "net";
 import * as os from "os";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { HostConnection } from "../src/hostConnection";
+import { HostConnection, HostRefusal } from "../src/hostConnection";
 import { HostEndpoint, newHostEndpoint } from "../src/hostEndpoint";
-import { encodeMessage, HostMessage, PROTOCOL_VERSION, SessionLaunch, TerminalSize } from "../src/protocol";
+import { encodeMessage, HostMessage, PROTOCOL_VERSION, SessionLaunch, SidebarSnapshot, TerminalSize } from "../src/protocol";
 import { HostEndReason, SessionHost } from "../src/sessionHost";
 import { newNonce, signInProof } from "../src/signIn";
 import { TestTerminal, waitUntil } from "./testTerminal";
@@ -20,6 +20,7 @@ let workDir: string;
 let endpoint: HostEndpoint;
 let host: SessionHost;
 let endReasons: HostEndReason[];
+let savedSnapshots: SidebarSnapshot[];
 const openConnections: HostConnection[] = [];
 
 async function connect(clientPid?: number): Promise<HostConnection> {
@@ -93,7 +94,13 @@ beforeEach(async () => {
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "overseer-host-"));
   endpoint = newHostEndpoint(workDir);
   endReasons = [];
-  host = new SessionHost({ token: endpoint.token, helperScript: HELPER_SCRIPT, onFinished: (reason) => endReasons.push(reason) });
+  savedSnapshots = [];
+  host = new SessionHost({
+    token: endpoint.token,
+    helperScript: HELPER_SCRIPT,
+    onFinished: (reason) => endReasons.push(reason),
+    onSnapshot: (snapshot) => savedSnapshots.push(snapshot),
+  });
   await host.listen(endpoint.pipePath);
 });
 
@@ -155,6 +162,111 @@ describe("sessions", () => {
   });
 });
 
+describe("one process per session", () => {
+  function refusalOf(request: Promise<unknown>): Promise<HostRefusal> {
+    return request.then(
+      () => {
+        throw new Error("The host did not refuse");
+      },
+      (error: HostRefusal) => error,
+    );
+  }
+
+  it("starts one program when two windows start the same session at once", async () => {
+    const windows = await Promise.all([connect(), connect()]);
+    const results = await Promise.allSettled(windows.map((window) => window.request({ type: "start", launch: sampleLaunch("one") })));
+    expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = results.find((result) => result.status === "rejected");
+    expect(refused?.reason).toMatchObject({ reason: "alreadyRunning" });
+    expect(await windows[0].listSessions()).toHaveLength(1);
+  });
+
+  it("starts a session again only after its ending program is gone", async () => {
+    const control = await startSample("one");
+    const [{ pid }] = await control.listSessions();
+    const ending = control.request({ type: "end", sessionId: "one" });
+    await control.request({ type: "start", launch: sampleLaunch("one") });
+    expect(isAlive(pid)).toBe(false);
+    await ending;
+    const [restarted] = await control.listSessions();
+    expect(restarted.pid).not.toBe(pid);
+  });
+
+  it("answers an end request once the program is gone", async () => {
+    const control = await startSample("one");
+    const [{ pid }] = await control.listSessions();
+    await control.request({ type: "end", sessionId: "one" });
+    expect(isAlive(pid)).toBe(false);
+    expect(await control.listSessions()).toEqual([]);
+  });
+
+  it("marks a refusal that started nothing, so the caller may launch another way", async () => {
+    const control = await startSample("one");
+    expect(await refusalOf(control.request({ type: "start", launch: sampleLaunch("two", { file: "no-such-program" }) }))).toMatchObject({ reason: "notStarted" });
+    await control.request({ type: "drain" });
+    expect(await refusalOf(control.request({ type: "start", launch: sampleLaunch("two") }))).toMatchObject({ reason: "notStarted" });
+    expect(await refusalOf(control.request({ type: "start", launch: sampleLaunch("one") }))).toMatchObject({ reason: "alreadyRunning" });
+  });
+
+  it("follows a session to its new id, so the old one can start on its own", async () => {
+    const control = await startSample("old");
+    await control.request({ type: "rename", sessionId: "old", newSessionId: "new" });
+    expect(await control.listSessions()).toEqual([expect.objectContaining({ sessionId: "new", launchId: "old" })]);
+    const reopenedTab = await AttachedClient.attach("old");
+    await reopenedTab.sees("ready");
+    await expect(control.request({ type: "end", sessionId: "old" })).rejects.toThrow(/no session old/);
+    expect(await refusalOf(control.request({ type: "start", launch: sampleLaunch("new") }))).toMatchObject({ reason: "alreadyRunning" });
+    await control.request({ type: "start", launch: sampleLaunch("old") });
+    await expect(control.request({ type: "rename", sessionId: "old", newSessionId: "new" })).rejects.toThrow(/already/);
+    await control.request({ type: "end", sessionId: "new" });
+    expect((await control.listSessions()).map(({ sessionId }) => sessionId)).toEqual(["old"]);
+  });
+});
+
+describe("a program's arguments and env", () => {
+  it("reach it unchanged", async () => {
+    const awkwardText = "it's \"quoted\" $HOME `tick` \\ 100% \u00e9\u{1F600}\nsecond line";
+    await startSample("one", { args: ["-e", "console.log(JSON.stringify(process.argv[1])); setInterval(() => {}, 1000)", awkwardText] });
+    const client = await AttachedClient.attach("one", { cols: 200, rows: 30 });
+    await client.sees(JSON.stringify(awkwardText));
+  });
+
+  it.runIf(process.platform === "win32")("replace the host's own value whatever its case", async () => {
+    const args = ["-e", "console.log('path=' + process.env.PATH); setInterval(() => {}, 1000)"];
+    await startSample("one", { args, env: { pAtH: "C:\\only-this" } });
+    const client = await AttachedClient.attach("one");
+    await client.sees("path=C:\\only-this");
+  });
+});
+
+describe("typing without attaching", () => {
+  it("reaches the program and leaves its size alone", async () => {
+    const control = await startSample("one");
+    const client = await AttachedClient.attach("one");
+    await client.sees("ready");
+    await control.request({ type: "type", sessionId: "one", data: "/exit" });
+    await client.sees('got "/exit"');
+    expect((await control.listSessions())[0]).toMatchObject(SIZE);
+    await expect(control.request({ type: "type", sessionId: "two", data: "x" })).rejects.toThrow(/two/);
+  });
+});
+
+describe("the sidebar snapshot", () => {
+  it("keeps groups, titles and statuses, and drops everything else", async () => {
+    const control = await connect();
+    const snapshot: SidebarSnapshot = {
+      groups: [{ title: "Work", sessionIds: ["one"] }],
+      sessions: [{ sessionId: "one", title: "Fix login", state: "working", status: "Blocked" }],
+    };
+    const withExtras = { ...snapshot, secret: 1, sessions: [{ ...snapshot.sessions[0], cwd: "C:\\secret" }] };
+    await control.request({ type: "publish", snapshot: withExtras });
+    expect(savedSnapshots).toEqual([snapshot]);
+    const broken = { groups: [], sessions: [{ sessionId: 1 }] } as unknown as SidebarSnapshot;
+    control.send({ type: "publish", requestId: 99, snapshot: broken });
+    await control.status();
+    expect(savedSnapshots).toHaveLength(1);
+  });
+});
 describe("several clients", () => {
   it("shows both clients the same screen, whichever types", async () => {
     await startSample("one");
@@ -195,7 +307,7 @@ describe("several clients", () => {
     await second.sees('got "remember me"');
   });
 
-  it("sizes the terminal to the client that last typed or resized", async () => {
+  it("sizes the terminal to the client that last attached, typed or resized", async () => {
     const control = await startSample("one");
     const sizeNow = async () => {
       const [{ cols, rows }] = await control.listSessions();
@@ -204,9 +316,8 @@ describe("several clients", () => {
     const wide = await AttachedClient.attach("one", { cols: 120, rows: 40 });
     await wide.sees("120x40");
     const narrow = await AttachedClient.attach("one", { cols: 60, rows: 20 });
-    expect(await sizeNow()).toBe("120x40");
-    narrow.type("n");
     await narrow.sees("size 60x20");
+    expect(await sizeNow()).toBe("60x20");
     wide.type("\x1b[?61;4c\x1b[I");
     await wide.connection.listSessions();
     expect(await sizeNow()).toBe("60x20");

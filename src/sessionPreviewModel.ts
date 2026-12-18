@@ -11,7 +11,10 @@ export interface PreviewRunState {
 }
 
 // The preview only shows sessions without a terminal here, so a live session is running somewhere else.
-export function previewRunState(liveSession: LiveSession | undefined): PreviewRunState {
+export function previewRunState(liveSession: LiveSession | undefined, isHosted = false): PreviewRunState {
+  if (isHosted) {
+    return { stateLabel: "Running", resumeLabel: "Open", isElsewhere: false };
+  }
   if (liveSession === undefined) {
     return { stateLabel: "Paused", resumeLabel: "Resume", isElsewhere: false };
   }

@@ -12,7 +12,7 @@ const CLIENT_ANCESTORS = new Map([[CLIENT_PID, [501, TAB_PID]]]);
 const NO_OTHER_CLI = () => undefined;
 
 function hosted(changes: Partial<HostedSession> = {}): HostedSession {
-  return { sessionId: "launched", pid: HOSTED_SHELL_PID, cwd: "/work", clientPids: [CLIENT_PID], cols: 80, rows: 24, ...changes };
+  return { sessionId: "launched", launchId: "launched", startedAtMs: 1, pid: HOSTED_SHELL_PID, cwd: "/work", clientPids: [CLIENT_PID], cols: 80, rows: 24, ...changes };
 }
 
 function claudeUnderHost(sessionId: string): Map<number, string> {
@@ -87,5 +87,12 @@ describe("a hosted tab over time", () => {
     const afterReload = pass({}, "b", 700, 702);
     expect(afterReload.isAdopted).toBe(true);
     expect(afterReload.tracking).toMatchObject({ adoptedSessionId: "b", claudePid: CLAUDE_PID });
+  });
+
+  it("names a Claude session by the host's id until Claude's own list has it", () => {
+    const matches = matchHostedTerminals([hosted({ cli: "claude" })], CLIENT_ANCESTORS, new Map(), NO_OTHER_CLI);
+    expect([...matches.unlistedClaudeSessionIdByTerminalPid.values()]).toContain("launched");
+    const listed = matchHostedTerminals([hosted({ cli: "claude" })], CLIENT_ANCESTORS, claudeUnderHost("a"), NO_OTHER_CLI);
+    expect(listed.unlistedClaudeSessionIdByTerminalPid.size).toBe(0);
   });
 });

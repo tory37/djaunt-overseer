@@ -9,10 +9,13 @@ import {
   HostStatus,
   LineDecoder,
   MAX_CLIENT_MESSAGE_CHARS,
+  onlySnapshotFields,
   parseClientMessage,
   PROTOCOL_VERSION,
   SessionLaunch,
+  SidebarSnapshot,
 } from "./protocol";
+import { HostRefusal } from "./hostConnection";
 import { isSameProof, newNonce, signInProof } from "./signIn";
 
 const SIGN_IN_TIMEOUT_MS = 5_000;
@@ -31,6 +34,7 @@ export interface SessionHostOptions {
   buildHash?: string;
   onFinished?: (reason: HostEndReason) => void;
   onProblem?: (message: string) => void;
+  onSnapshot?: (snapshot: SidebarSnapshot) => void;
 }
 
 class SocketClient implements SessionClient {
@@ -147,7 +151,8 @@ export class SessionHost {
     try {
       await this.handle(client, message);
     } catch (error) {
-      client.send({ type: "error", requestId, message: error instanceof Error ? error.message : String(error) });
+      const reason = error instanceof HostRefusal ? error.reason : undefined;
+      client.send({ type: "error", requestId, message: error instanceof Error ? error.message : String(error), reason });
     }
   }
 
@@ -160,11 +165,24 @@ export class SessionHost {
         client.send({ type: "reply", requestId: message.requestId, status: this.status() });
         return;
       case "start":
+        await this.waitForEarlierProgram(message.launch.sessionId);
         this.requireSameProtocol(client);
         await this.start(message.launch);
         break;
       case "end":
-        this.sessionOf(message.sessionId).end();
+        await this.end(message.sessionId);
+        break;
+      case "find":
+        this.attachableSession(message.sessionId);
+        break;
+      case "rename":
+        this.rename(message.sessionId, message.newSessionId);
+        break;
+      case "type":
+        this.sessionOf(message.sessionId).type(message.data);
+        break;
+      case "publish":
+        this.options.onSnapshot?.(onlySnapshotFields(message.snapshot));
         break;
       case "drain":
         this.drain();
@@ -180,7 +198,7 @@ export class SessionHost {
         break;
       case "attach": {
         this.requireSameProtocol(client);
-        const session = this.sessionOf(message.sessionId);
+        const session = this.attachableSession(message.sessionId);
         client.session?.detach(client);
         client.session = session;
         client.size = { cols: message.cols, rows: message.rows };
@@ -236,36 +254,74 @@ export class SessionHost {
 
   private requireUnfinished(): void {
     if (this.isFinished) {
-      throw new Error("The host is stopping");
+      throw new HostRefusal("The host is stopping", "notStarted");
     }
   }
 
   private requireSameProtocol(client: SocketClient): void {
     if (client.protocolVersion !== PROTOCOL_VERSION) {
-      throw new Error("The running host is from another Overseer version. It is replaced after its last session ends.");
+      throw new HostRefusal("The running host is from another Overseer version. It is replaced after its last session ends.", "notStarted");
     }
   }
 
   private async start(launch: SessionLaunch): Promise<void> {
     this.requireUnfinished();
     if (this.isDraining) {
-      throw new Error("Overseer Mobile is off, so the host takes no new sessions");
-    }
-    if (this.sessions.has(launch.sessionId)) {
-      throw new Error(`Session ${launch.sessionId} is already running`);
+      throw new HostRefusal("Overseer Mobile is off, so the host takes no new sessions", "notStarted");
     }
     if (!fs.existsSync(launch.cwd)) {
-      throw new Error(`The folder ${launch.cwd} does not exist`);
+      throw new HostRefusal(`The folder ${launch.cwd} does not exist`, "notStarted");
     }
     const session = new HostSession(launch, this.options.helperScript, {
       onEnded: () => {
-        this.sessions.delete(launch.sessionId);
-        this.finishWhenIdle();
+        this.forget(session);
+        // The reply to an end request goes out first.
+        setImmediate(() => this.finishWhenIdle());
       },
       onProblem: (message) => this.options.onProblem?.(`Session ${launch.sessionId}: ${message}`),
     });
     this.sessions.set(launch.sessionId, session);
     await session.started;
+  }
+
+  // Two programs on one transcript corrupt it, so a session starts again only once its last program is gone.
+  private async waitForEarlierProgram(sessionId: string): Promise<void> {
+    for (let earlier = this.sessions.get(sessionId); earlier !== undefined; earlier = this.sessions.get(sessionId)) {
+      if (!earlier.isStopping) {
+        throw new HostRefusal(`Session ${sessionId} is already running`, "alreadyRunning");
+      }
+      await earlier.ended;
+    }
+  }
+
+  private async end(sessionId: string): Promise<void> {
+    const session = this.sessionOf(sessionId);
+    session.end();
+    await session.ended;
+  }
+
+  private rename(sessionId: string, newSessionId: string): void {
+    const session = this.sessionOf(sessionId);
+    if (this.sessions.has(newSessionId)) {
+      throw new Error(`Session ${newSessionId} is already running`);
+    }
+    this.sessions.delete(sessionId);
+    this.sessions.set(newSessionId, session);
+    session.rename(newSessionId);
+  }
+
+  private forget(endedSession: HostSession): void {
+    for (const [sessionId, session] of this.sessions) {
+      if (session === endedSession) {
+        this.sessions.delete(sessionId);
+      }
+    }
+  }
+
+  // VS Code reopens a tab with the id it was opened with, which /clear may have left behind.
+  private attachableSession(sessionId: string): HostSession {
+    const renamedSession = [...this.sessions.values()].find((session) => session.wasNamed(sessionId));
+    return this.sessions.get(sessionId) ?? renamedSession ?? this.sessionOf(sessionId);
   }
 
   private sessionOf(sessionId: string): HostSession {

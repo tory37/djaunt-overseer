@@ -33,7 +33,7 @@ import { StatusConfig } from "./statusConfig";
 import {
   AdoptedCliLaunch,
   adoptCliTerminals,
-  findSessionTerminal,
+  isSessionRunningHere,
   matchTerminalsToSessions,
   nextCliAdoptionRetryMs,
   sessionIdOfTerminal,
@@ -41,11 +41,15 @@ import {
 } from "./terminals";
 import { defaultAgyHome } from "./agySessions";
 import { isNonClaudeSession } from "./cliSessions";
-import { hostDir } from "../host/src/hostEndpoint";
+import { hostDir, usualHostDir } from "../host/src/hostEndpoint";
+import { onDidChangeHostedSessions } from "./hostedSessions";
+import { addRowsForHostedSessions } from "./hostedSessionRows";
+import { sidebarSnapshot } from "./sidebarSnapshot";
+import { SnapshotPublisher } from "./snapshotPublisher";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
 import { HostLifecycle } from "./hostLifecycle";
-import { LOGIN_ENTRY_NAME } from "./hostLoginEntry";
+import { loginEntryNameFor } from "./hostLoginEntry";
 import { MobileSwitch } from "./mobileSwitch";
 import { RepoService } from "./repoService";
 import { resolveRepos } from "./repoSet";
@@ -66,7 +70,7 @@ import { registerTabSpotlightSync } from "./tabSpotlightSync";
 import { SessionTreeProvider } from "./tree";
 import { ShownSessionTitle, shownSessionTitle } from "./sessionTitle";
 import { doneStatusOf } from "./sessionStatuses";
-import { configuredStatuses, SessionStatusDecorations } from "./sessionStatusView";
+import { configuredStatuses, SessionStatusDecorations, sessionStatusFor } from "./sessionStatusView";
 import { registerWhereAreWeCommands } from "./whereAreWeCommands";
 import { registerWorkspaceCommands } from "./workspaceCommands";
 
@@ -224,8 +228,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
     const liveCliIds = liveMonitor.all().filter(isNonClaudeSession).map((cliSession) => cliSession.sessionId);
-    const isShownByTerminal = (sessionId: string): boolean => findSessionTerminal(sessionId) !== undefined;
-    if (await registry.pruneCliAssignments(liveCliIds, isShownByTerminal)) {
+    if (await registry.pruneCliAssignments(liveCliIds, isSessionRunningHere)) {
       refreshTree();
     }
   };
@@ -240,7 +243,18 @@ export function activate(context: vscode.ExtensionContext): void {
     void recordAdoptedCliSessions(adoptCliTerminals(liveMonitor.all())).then(pruneGoneCliAssignments);
     scheduleCliAdoptionRetry();
   };
+  const snapshotPublisher = new SnapshotPublisher(
+    () =>
+      sidebarSnapshot(treeProvider.groups(), {
+        isRunning: (sessionId) => liveMonitor.get(sessionId) !== undefined || isSessionRunningHere(sessionId),
+        isBusy: (sessionId) => liveMonitor.get(sessionId)?.status === "busy",
+        isReady: (sessionId) => registry.isReady(sessionId),
+        statusName: (sessionId) => sessionStatusFor(registry, sessionId)?.name,
+      }),
+    (message) => log.appendLine(`[mobile] ${message}`),
+  );
   const refreshTree = (): void => {
+    snapshotPublisher.schedule();
     void saveUnorderedSessions();
     treeProvider.refresh();
     terminalTreeProvider.refresh();
@@ -319,6 +333,12 @@ export function activate(context: vscode.ExtensionContext): void {
     refreshTree();
     void sessionAnalyzer.loadMissingTitles(registry.pinnedSessionIds());
   });
+  const showHostedSessions = (): void => {
+    void addRowsForHostedSessions(registry, context.globalState);
+    adoptLiveCliSessions();
+    refreshTree();
+    statusDecorations.refresh();
+  };
   const sessionPreview = new SessionPreview({
     extensionUri: context.extensionUri,
     registry,
@@ -387,7 +407,7 @@ export function activate(context: vscode.ExtensionContext): void {
     new HostLifecycle({
       directory: hostDir(),
       shippedDir: vscode.Uri.joinPath(context.extensionUri, "dist", "host").fsPath,
-      loginEntryName: LOGIN_ENTRY_NAME,
+      loginEntryName: loginEntryNameFor(hostDir(), usualHostDir()),
       log: (message) => log.appendLine(`[mobile] ${message}`),
     }),
   );
@@ -398,6 +418,9 @@ export function activate(context: vscode.ExtensionContext): void {
     log,
     registerTabSpotlightSync(log),
     mobileSwitch,
+    snapshotPublisher,
+    onDidChangeHostedSessions(showHostedSessions),
+    mobileSwitch.onDidChangeState(() => snapshotPublisher.schedule()),
     sessionIndex,
     liveMonitor,
     linkService,
@@ -472,6 +495,7 @@ export function activate(context: vscode.ExtensionContext): void {
       treeProvider.refresh();
       terminalTreeProvider.refresh();
       repoTreeProvider.refresh();
+      snapshotPublisher.schedule();
     }),
     ...registerCompactHookCommands(context, claudeHome, log),
     commsMonitor,
