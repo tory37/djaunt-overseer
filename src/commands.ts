@@ -19,10 +19,14 @@ import {
   findSessionTerminal,
   findTerminalByPid,
   openShellTerminal,
+  resumeCodexSession,
   resumeSession,
   sendSlashCommand,
   startNewSession,
 } from "./terminals";
+import { withoutCodexSessions } from "./codexLaunch";
+import { isCodexSession } from "./codexRollout";
+import { LiveSession } from "./liveParse";
 import { RepoTreeNode } from "./repoTree";
 import { fillPrompt, parseSessionCommands, promptParameters } from "./sessionCommands";
 import { AnalyzerMode } from "./analyzerDigest";
@@ -295,6 +299,17 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }
   };
 
+  // A busy Codex session is running in another client, and a second client on one thread could interleave its turns.
+  const openCodexSession = async (codexSession: LiveSession, pinned: PinnedSession | undefined): Promise<void> => {
+    const title = pinned === undefined ? "Codex" : pinnedSessionTitle(pinned);
+    if (codexSession.status === "busy") {
+      void vscode.window.showInformationMessage(`Overseer: "${title}" is mid-turn in another Codex window. Open it once it finishes.`);
+      return;
+    }
+    sessionPreview.close();
+    resumeCodexSession(codexSession, title, log);
+  };
+
   const pickDirectory = async (groupDirectories: string[], pickTitle: string): Promise<string | undefined> => {
     const workspaceDirectories = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
     const recentDirectories = sessionIndex.currentSessions
@@ -322,7 +337,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
   };
 
   const suspendSessionsAfterAsking = async (pinnedSessions: PinnedSession[]): Promise<void> => {
-    const runningSessions = runningClaudeSessions(pinnedSessions);
+    const runningSessions = withoutCodexSessions(runningClaudeSessions(pinnedSessions), (sessionId) => liveMonitor.get(sessionId));
     const isConfirmed = await confirmStopBusySessions(
       busySessions(runningSessions, liveMonitor),
       SUSPEND_ANYWAY_CHOICE,
@@ -353,7 +368,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }
     terminal.show();
     await vscode.commands.executeCommand("workbench.action.terminal.renameWithArg", { name: newName });
-    if (pinned.terminal !== undefined) {
+    if (pinned.terminal !== undefined || isCodexSession(liveMonitor.get(pinned.sessionId))) {
       return;
     }
     if (liveMonitor.get(pinned.sessionId)?.status === "busy") {
@@ -367,7 +382,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
 
   // Busy sessions are skipped because Claude drops input typed while it works.
   const sendToIdleSessions = async (sessions: PinnedSession[], slashCommand: string): Promise<void> => {
-    const idleTerminals = sessions
+    const idleTerminals = withoutCodexSessions(sessions, (sessionId) => liveMonitor.get(sessionId))
       .filter((pinned) => pinned.terminal === undefined)
       .filter((pinned) => liveMonitor.get(pinned.sessionId)?.status !== "busy")
       .map((pinned) => findSessionTerminal(pinned.sessionId))
@@ -621,6 +636,11 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       if (sessionTerminal !== undefined) {
         sessionPreview.close();
         sessionTerminal.show();
+        return;
+      }
+      const liveSession = liveMonitor.get(sessionId);
+      if (liveSession !== undefined && isCodexSession(liveSession)) {
+        await openCodexSession(liveSession, pinned);
         return;
       }
       if (pinned !== undefined && pinned.terminal === undefined && pinned.pending === undefined) {

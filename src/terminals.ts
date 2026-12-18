@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as vscode from "vscode";
 import { launchShellCommand, newSessionCommand } from "./claudeLaunch";
+import { resumeCodexCommand } from "./codexLaunch";
 import { displayTitle, SessionMeta } from "./indexer";
 import { LiveSession } from "./liveParse";
 import { GIT_BASH_MISSING_MESSAGE, resolveLoginShell } from "./loginShell";
@@ -109,7 +110,7 @@ export function resumeSession(
 
   if (forkSessionId !== undefined) {
     log.appendLine(`Forking ${meta.sessionId} as ${forkSessionId} in ${meta.resumeCwd}`);
-    return launchClaudeTerminal(
+    return launchCliTerminal(
       `${displayTitle(meta)} (fork)`,
       meta.resumeCwd,
       forkSessionId,
@@ -124,7 +125,26 @@ export function resumeSession(
   }
 
   log.appendLine(`Resuming ${meta.sessionId} in ${meta.resumeCwd}`);
-  return launchClaudeTerminal(displayTitle(meta), meta.resumeCwd, meta.sessionId, `claude --resume ${meta.sessionId}`);
+  return launchCliTerminal(displayTitle(meta), meta.resumeCwd, meta.sessionId, `claude --resume ${meta.sessionId}`);
+}
+
+export function resumeCodexSession(codexSession: LiveSession, title: string, log: vscode.OutputChannel): vscode.Terminal | undefined {
+  const openTerminal = findSessionTerminal(codexSession.sessionId);
+  if (openTerminal) {
+    openTerminal.show();
+    return openTerminal;
+  }
+  const resumeCommand = resumeCodexCommand(codexSession.sessionId);
+  if (resumeCommand === undefined) {
+    void vscode.window.showErrorMessage(`Overseer: "${codexSession.sessionId}" is not a session ID Codex can resume.`);
+    return undefined;
+  }
+  if (codexSession.cwd === undefined || !fs.existsSync(codexSession.cwd)) {
+    void vscode.window.showErrorMessage(`Overseer: can't find the folder Codex session ${codexSession.sessionId} ran in.`);
+    return undefined;
+  }
+  log.appendLine(`Resuming Codex session ${codexSession.sessionId} in ${codexSession.cwd}`);
+  return launchCliTerminal(title, codexSession.cwd, codexSession.sessionId, resumeCommand);
 }
 
 export function startNewSession(
@@ -137,7 +157,7 @@ export function startNewSession(
 ): vscode.Terminal {
   log.appendLine(`Starting new session ${sessionId} in ${cwd}`);
   const claudeCommand = newSessionCommand(sessionId, sessionName, initialPrompt, appendedSystemPrompt);
-  return launchClaudeTerminal(sessionName ?? "New session", cwd, sessionId, claudeCommand);
+  return launchCliTerminal(sessionName ?? "New session", cwd, sessionId, claudeCommand);
 }
 
 // Uses the user's default terminal profile, so it is the same shell as any other VS Code terminal.
@@ -174,7 +194,7 @@ export function attachBackgroundSession(
     return undefined;
   }
   log.appendLine(`Attaching background agent ${agentId} (${meta.sessionId})`);
-  return launchClaudeTerminal(displayTitle(meta), attachCwdOf(meta), meta.sessionId, `claude attach ${agentId}`);
+  return launchCliTerminal(displayTitle(meta), attachCwdOf(meta), meta.sessionId, `claude attach ${agentId}`);
 }
 
 export function attachTmuxPane(meta: SessionMeta, pane: TmuxPane, log: vscode.OutputChannel): vscode.Terminal | undefined {
@@ -184,7 +204,7 @@ export function attachTmuxPane(meta: SessionMeta, pane: TmuxPane, log: vscode.Ou
     return undefined;
   }
   log.appendLine(`Attaching tmux pane ${pane.paneId} (${meta.sessionId})`);
-  return launchClaudeTerminal(displayTitle(meta), attachCwdOf(meta), meta.sessionId, attachCommand);
+  return launchCliTerminal(displayTitle(meta), attachCwdOf(meta), meta.sessionId, attachCommand);
 }
 
 export async function findTerminalByPid(pids: number[]): Promise<vscode.Terminal | undefined> {
@@ -235,12 +255,12 @@ export async function suspendTerminal(terminal: vscode.Terminal): Promise<void> 
   }
 }
 
-// Claude runs as the shell's own command, so /exit ends the process and VS Code closes the tab.
-function launchClaudeTerminal(
+// The CLI runs as the shell's own command, so exiting it ends the process and VS Code closes the tab.
+function launchCliTerminal(
   title: string,
   cwd: string,
   sessionId: string,
-  claudeCommand: string,
+  cliCommand: string,
 ): vscode.Terminal {
   const loginShell = resolveLoginShell(process.platform, process.env, fs.existsSync);
   if (loginShell === undefined) {
@@ -251,7 +271,7 @@ function launchClaudeTerminal(
     name: title,
     cwd,
     shellPath: loginShell,
-    shellArgs: ["-l", "-i", "-c", launchShellCommand(claudeCommand)],
+    shellArgs: ["-l", "-i", "-c", launchShellCommand(cliCommand)],
     env: { [SESSION_ID_ENV_VAR]: sessionId },
     location: { viewColumn: activeEditorColumn() },
     iconPath: new vscode.ThemeIcon("terminal"),

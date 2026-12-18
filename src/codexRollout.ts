@@ -149,6 +149,12 @@ function codexRowTitle(codexSession: LiveSession): string {
   return ["Codex", folderName, codexSession.model].filter(Boolean).join(" · ");
 }
 
+// Every Claude row menu matches `session.`, so a Codex row's own prefix keeps Claude-only actions off it.
+export function sessionContextValue(state: string, isTitleLocked: boolean, isCodex: boolean): string {
+  const prefix = isCodex ? "codexSession" : "session";
+  return isTitleLocked ? `${prefix}.${state}.titleLocked` : `${prefix}.${state}`;
+}
+
 export function parseDaemonPidFile(pidFileText: string): CodexDaemon | undefined {
   let pidFile: unknown;
   try {
