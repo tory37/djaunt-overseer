@@ -27,7 +27,7 @@ import com.djaunt.overseer.mobile.theme.OverseerTheme
 import com.djaunt.overseer.mobile.update.*
 import kotlinx.coroutines.launch
 
-enum class Page { Home, Search, Chat, Terminal, Create, Settings, Pair }
+enum class Page { Home, Search, Chat, Terminal, Create, Settings, Usage, Pair }
 
 class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
@@ -37,7 +37,18 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
         private set
     val pairFields = PairFields()
     private var fromSearch = false
+    private var usageOrigin = Page.Home
+    private var usagePc: String? = null
     private val drafts = mutableStateMapOf<Pair<String, String>, String>()
+    internal val usageOwner = object : ViewModelStoreOwner {
+        override val viewModelStore = ViewModelStore()
+    }
+
+    fun selectUsagePc(id: String?) {
+        if (usagePc == id) return
+        usageOwner.viewModelStore.clear()
+        usagePc = id
+    }
 
     fun draft(pc: String) = drafts[pc to session].orEmpty()
     fun edit(pc: String, text: String) {
@@ -46,6 +57,7 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
     fun forget(pc: String) { drafts.keys.removeAll { it.first == pc } }
 
     fun go(next: Page) {
+        if (next == Page.Usage) usageOrigin = if (page == Page.Settings) Page.Settings else Page.Home
         if (next != Page.Terminal && !(page == Page.Terminal && next == Page.Chat)) viewModelStore.clear()
         if (next != Page.Pair) pairFields.clear()
         page = next
@@ -58,18 +70,22 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
     }
 
     fun back() = go(when (page) {
+        Page.Usage -> usageOrigin
         Page.Terminal -> Page.Chat
         Page.Chat -> if (fromSearch) Page.Search else Page.Home
         else -> Page.Home
     })
 
-    override fun onCleared() = viewModelStore.clear()
+    override fun onCleared() {
+        viewModelStore.clear()
+        usageOwner.viewModelStore.clear()
+    }
 }
 
 internal class PairRequired : Exception()
 
-// Scope the live subscription to this back stack entry, including rotations and terminal visits.
-internal inline fun <reified T : ViewModel> PhoneNavigation.model(key: String, crossinline make: () -> T?): T? {
+// Reuse the model across rotations for the lifetime of its owner.
+internal inline fun <reified T : ViewModel> ViewModelStoreOwner.model(key: String, crossinline make: () -> T?): T? {
     val factory = viewModelFactory { initializer<T> { make() ?: throw PairRequired() } }
     return try {
         ViewModelProvider.create(this, factory)[key, T::class]
@@ -87,6 +103,7 @@ class Models(
     val chat: (String) -> ChatScreenModel?,
     val terminal: (String) -> TerminalScreenModel?,
     val create: () -> NewSessionScreenModel?,
+    val usage: () -> UsageScreenModel?,
 )
 
 @Composable
@@ -137,6 +154,11 @@ private fun Unlocked(
     val name = pc?.name ?: "Choose PC"
     val page = if (pcs.pcs.isEmpty()) Page.Pair else nav.page
     val canConnect = pc != null && !pc.needsPairing
+    val usage = remember(pc?.id, canConnect) {
+        nav.selectUsagePc(pc?.id.takeIf { canConnect })
+        if (canConnect) models.usage() else null
+    }
+    val openUsage = { nav.go(Page.Usage) }
     val id = nav.session
     val inSession = page == Page.Chat || page == Page.Terminal
     val chat = if (canConnect && inSession) remember(pc.id, id) { models.chat(id) } else null
@@ -185,8 +207,11 @@ private fun Unlocked(
                     models.sessions, page == Page.Search, name, nav::chat, { computers = true }, pair,
                     models.updates::checkNow, { nav.go(Page.Settings) }, { nav.go(Page.Create) },
                     { if (page == Page.Search) back() else nav.go(Page.Search) },
+                    usage, openUsage,
                 )
-                Page.Settings -> Preferences(models.lock, models.updates, name, choose, { computers = true }, back)
+                Page.Settings -> Preferences(models.lock, models.updates, name, choose, { computers = true }, openUsage, back)
+                Page.Usage -> if (usage == null) Repair(back, pair)
+                    else Usage(usage, back, (list.status as? SessionListStatus.Unavailable)?.failure)
                 Page.Create -> {
                     val form = if (canConnect) remember(pc.id) { models.create() } else null
                     if (form == null) Repair(back, pair)

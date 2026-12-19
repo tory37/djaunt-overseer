@@ -116,7 +116,7 @@ private fun Section(label: String, content: @Composable () -> Unit) {
 @Composable
 fun Preferences(
     lock: AppLockScreenModel, updates: UpdateScreenModel, pc: String, choose: (OverseerTheme) -> Unit,
-    manage: () -> Unit, back: () -> Unit,
+    manage: () -> Unit, usage: () -> Unit, back: () -> Unit,
 ) {
     val privacy by lock.state.collectAsStateWithLifecycle()
     val update by updates.state.collectAsStateWithLifecycle()
@@ -125,7 +125,10 @@ fun Preferences(
         Header("Settings", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(16.dp)) {
             Section("Appearance") { Option("Theme", "palette", LocalDesign.current.name) { themes = true } }
-            Section("Connection") { Option("Paired machines", "monitor", pc, onClick = manage) }
+            Section("Connection") {
+                Option("Paired machines", "monitor", pc, onClick = manage)
+                Option("Usage", "chart", onClick = usage)
+            }
             Section("Privacy") {
                 Option("App lock", "lock", checked = privacy.isEnabled, toggle = true) { lock.setEnabled(!privacy.isEnabled) }
                 if (!privacy.canAsk) Text("Set a screen lock on your phone first.", color = palette.warn)
