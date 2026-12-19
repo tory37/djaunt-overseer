@@ -36,7 +36,10 @@ sealed interface ChatItem {
     data class FromUser(override val key: String, override val atMs: Long?, val text: String, val isTruncated: Boolean) : ChatItem
 
     /** [markdown] as the AI wrote it. */
-    data class FromAi(override val key: String, override val atMs: Long?, val markdown: String, val isTruncated: Boolean) : ChatItem
+    data class FromAi(
+        override val key: String, override val atMs: Long?, val markdown: String, val isTruncated: Boolean,
+        val needsSignIn: Boolean = false,
+    ) : ChatItem
 
     data class Notice(override val key: String, override val atMs: Long?, val text: String, val isTruncated: Boolean) : ChatItem
 
@@ -59,7 +62,7 @@ fun chatItemsOf(messages: List<ChatMessage>): List<ChatItem> {
     return messages.mapNotNull { message ->
         when (message) {
             is ChatMessage.User -> ChatItem.FromUser(message.id, message.atMs, message.text, message.isTruncated)
-            is ChatMessage.Assistant -> ChatItem.FromAi(message.id, message.atMs, message.text, message.isTruncated)
+            is ChatMessage.Assistant -> ChatItem.FromAi(message.id, message.atMs, message.text, message.isTruncated, message.needsSignIn)
             is ChatMessage.Notice -> ChatItem.Notice(message.id, message.atMs, message.text, message.isTruncated)
             is ChatMessage.ToolCall -> toolUseOf(message, resultByCallId[message.callId])
             is ChatMessage.ToolResult -> if (message.callId in callIds) null else toolUseOf(message)

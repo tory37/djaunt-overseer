@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
@@ -24,6 +25,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -141,12 +145,18 @@ fun Action(
 }
 
 @Composable
-fun Field(value: String, edit: (String) -> Unit, hint: String, modifier: Modifier = Modifier, lines: Int = 1, enabled: Boolean = true, singleLine: Boolean = lines == 1) {
+fun Field(
+    value: String, edit: (String) -> Unit, hint: String, modifier: Modifier = Modifier,
+    lines: Int = 1, enabled: Boolean = true, singleLine: Boolean = lines == 1, secret: Boolean = false,
+) {
     val colors = palette
     BasicTextField(value, edit, modifier.fillMaxWidth().heightIn(min = 50.dp).background(colors.bg, corner)
         .border(1.dp, colors.line, corner).semantics { contentDescription = hint }.padding(12.dp),
         textStyle = type.body.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
         singleLine = singleLine, maxLines = lines, enabled = enabled,
+        keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+            else KeyboardOptions.Default,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
     ) { input ->
         Box(contentAlignment = if (lines > 1) Alignment.TopStart else Alignment.CenterStart) {
             if (value.isEmpty()) Text(hint, color = colors.muted, maxLines = lines, overflow = TextOverflow.Ellipsis)

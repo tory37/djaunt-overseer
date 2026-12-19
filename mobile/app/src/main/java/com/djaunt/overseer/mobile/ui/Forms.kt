@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -14,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -145,7 +148,7 @@ fun PairPhone(
     }
 }
 
-private enum class Picker { Folder, Ai, Commands }
+private enum class Picker { Folder, Place, Ai, Commands }
 
 @Composable
 fun CreateSession(
@@ -157,6 +160,11 @@ fun CreateSession(
     val close = { picker = null }
     val start = form.start
     if (start is StartStatus.Started) LaunchedEffect(start) { open(start.sessionId) }
+    if (picker == Picker.Folder) {
+        BackHandler(onBack = close)
+        FolderPicker(form, model, close)
+        return
+    }
     Column {
         Header("New session", back)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
@@ -165,12 +173,23 @@ fun CreateSession(
                 OptionsStatus.Loading -> Text("Loading folders…")
                 is OptionsStatus.Unavailable -> Problem(options.failure, model::loadOptions, pair, update)
                 OptionsStatus.Ready -> {
-                    if (form.folders.isEmpty() || form.ais.isEmpty()) {
+                    if (form.folders.isEmpty() && form.projects.isEmpty() && form.places.isEmpty()) {
                         Text("Start a session on the PC first, then reload the options.")
                         Action("Reload", onClick = model::loadOptions)
                     }
-                    Text("Recent folder", style = type.control)
-                    Choice(form.folder?.let(::folderNameOf) ?: "Choose folder") { picker = Picker.Folder }
+                    val draft = form.newFolder
+                    Text(if (draft == null) "Folder" else "Folder · New", style = type.control)
+                    Choice(draft?.path ?: form.folder ?: "Choose folder") { picker = Picker.Folder }
+                    if (draft != null) {
+                        Text("Create in", style = type.control)
+                        Choice(draft.place) { picker = Picker.Place }
+                        Text("Folder name", style = type.control)
+                        Field(draft.name, model::setFolderName, "Folder name")
+                        if (draft.name.isNotEmpty() && !draft.isNameAllowed) {
+                            Text("Invalid folder name.", color = palette.bad, style = type.label)
+                        }
+                        Text("Created when the session starts.", color = palette.muted, style = type.label)
+                    }
                     Text("AI", style = type.control)
                     Choice(form.ai?.displayName ?: "Choose AI") { picker = Picker.Ai }
                     Text("Session name", style = type.control)
@@ -180,7 +199,13 @@ fun CreateSession(
                     Field(form.prompt, model::setPrompt, "What do you want to change?", Modifier.heightIn(min = 144.dp), lines = 5)
                     if (!form.isPromptAllowed) Text("Use up to $MAX_FIRST_PROMPT_CHARS characters.", color = palette.bad)
                     if (form.commands.isNotEmpty()) Action("Quick commands", icon = "bolt") { picker = Picker.Commands }
-                    if (start is StartStatus.Failed) Problem(start.failure, model::start, pair, update)
+                    if (start is StartStatus.Failed) {
+                        val problem = remember { BringIntoViewRequester() }
+                        Box(Modifier.bringIntoViewRequester(problem)) {
+                            Problem(start.failure, model::start, pair, update)
+                        }
+                        LaunchedEffect(start) { problem.bringIntoView() }
+                    }
                 }
             }
         }
@@ -189,14 +214,14 @@ fun CreateSession(
         }
     }
     when (picker) {
-        Picker.Folder -> Sheet("Recent folder", close) {
-            form.folders.forEach { Option(it, "folder", checked = it == form.folder) { model.chooseFolder(it); close() } }
+        Picker.Place -> Sheet("Create in", close) {
+            form.places.forEach { Option(it, "folder", checked = it == form.newFolder?.place) { model.makeFolderIn(it); close() } }
         }
         Picker.Ai -> Sheet("AI", close) {
             form.ais.forEach { Option(it.displayName, checked = it == form.ai) { model.chooseAi(it); close() } }
         }
         Picker.Commands -> CommandSheet(form.commands, "Use prompt", close, model::setPrompt)
-        null -> Unit
+        Picker.Folder, null -> Unit
     }
 }
 
@@ -205,7 +230,8 @@ private fun Choice(value: String, select: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).background(palette.surface, corner)
         .border(1.dp, palette.line, corner).clickable(role = Role.DropdownList, onClick = select).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(value, Modifier.weight(1f))
+        // Let Windows paths wrap at separators without changing the path TalkBack reads.
+        Text(value.replace("\\", "\\\u200B"), Modifier.weight(1f).clearAndSetSemantics { text = AnnotatedString(value) })
         Glyph("down")
     }
 }

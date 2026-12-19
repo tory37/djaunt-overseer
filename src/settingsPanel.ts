@@ -1,7 +1,9 @@
 import * as crypto from "crypto";
+import * as path from "path";
 import * as vscode from "vscode";
 import { ANALYZER_GATE_CONFIG_KEYS, AnalyzerGateSettings } from "./analyzerGates";
 import { comicSettingsCss } from "./comicWebviewStyles";
+import { MAIN_FOLDERS_SETTING, readMainFolders } from "./mainFolders";
 import { mobileStateText } from "./mobileState";
 import { MobileSwitch } from "./mobileSwitch";
 import { PR_STATUS_KEYS, PrStatusKey, statusGlyph, ticketStatus } from "./linkStatus";
@@ -60,6 +62,7 @@ const OVERSEER_VIEWS = ["sessions", "terminals", "repos", "usage"] as const;
 type OverseerView = typeof OVERSEER_VIEWS[number];
 
 interface PanelState {
+  mainFolders: string[];
   sessionIcons: SessionIconRow[];
   linkSettings: LinkSettings;
   visibleViews: Record<OverseerView, boolean>;
@@ -76,6 +79,8 @@ type PanelMessage =
   | { type: "setViewVisible"; view: OverseerView; isVisible: boolean }
   | { type: "setAnalyzerSetting"; settingName: keyof AnalyzerGateSettings; value: unknown }
   | { type: "setMobileEnabled"; isEnabled: boolean }
+  | { type: "addMainFolder" }
+  | { type: "removeMainFolder"; folder: string }
   | { type: "removeMobile" }
   | { type: "pairPhone" }
   | { type: "copyPairingLink" }
@@ -232,6 +237,7 @@ export class SettingsPanel {
     ) as Record<OverseerView, boolean>;
     const statusColors = STATUS_COLORS.map((color) => ({ name: color, colorVariable: themeColorVariable(statusColorId(color)) }));
     return {
+      mainFolders: readMainFolders(),
       sessionIcons,
       linkSettings,
       visibleViews,
@@ -269,6 +275,18 @@ export class SettingsPanel {
           await this.dependencies.mobileSwitch.setEnabled(message.isEnabled);
         }
         return;
+      case "addMainFolder":
+        if (this.dependencies.mobileSwitch.isEnabled) {
+          await addMainFolder();
+        }
+        return;
+      case "removeMainFolder": {
+        const folders = readMainFolders();
+        if (this.dependencies.mobileSwitch.isEnabled && folders.includes(message.folder)) {
+          await saveMainFolders(folders.filter((folder) => folder !== message.folder));
+        }
+        return;
+      }
       case "removeMobile":
         await this.dependencies.mobileSwitch.remove();
         return;
@@ -333,6 +351,27 @@ export class SettingsPanel {
 
 function readColorCustomizations(): Record<string, unknown> | undefined {
   return vscode.workspace.getConfiguration("workbench").get<Record<string, unknown>>("colorCustomizations");
+}
+
+async function addMainFolder(): Promise<void> {
+  const selection = await vscode.window.showOpenDialog({
+    canSelectFolders: true,
+    canSelectFiles: false,
+    canSelectMany: false,
+    openLabel: "Add folder",
+  });
+  const folder = selection?.[0]?.fsPath;
+  if (!folder) {
+    return;
+  }
+  const folders = readMainFolders();
+  if (!folders.some((existing) => path.win32.relative(existing, folder) === "")) {
+    await saveMainFolders([...folders, folder]);
+  }
+}
+
+async function saveMainFolders(folders: string[]): Promise<void> {
+  await vscode.workspace.getConfiguration("overseer").update(MAIN_FOLDERS_SETTING, folders, vscode.ConfigurationTarget.Global);
 }
 
 async function updateLinkSetting(settingKey: keyof LinkSettings, value: boolean): Promise<void> {
@@ -517,6 +556,8 @@ function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string, 
   input[type="color"]::-webkit-color-swatch { border: none; }
   .general-row { display: flex; align-items: center; gap: 12px; min-height: 32px; }
   .general-row .muted { margin-left: auto; }
+  #main-folders { margin-top: 12px; }
+  #main-folder-list span { flex: 1; overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family); }
   .empty { margin: 0; }
 ${comicCss}
 </style>
@@ -612,6 +653,12 @@ ${comicCss}
           <button id="copy-pairing-link">Copy link</button>
           <button id="cancel-pairing">Cancel pairing</button>
         </div>
+      </div>
+      <div id="main-folders" hidden>
+        <strong>Project folders</strong>
+        <p class="note muted">Add the folders that hold your projects. A paired phone can start a session in any of those projects and make new folders there.</p>
+        <div id="main-folder-list"></div>
+        <div class="general-row"><button id="add-main-folder">Add folder…</button></div>
       </div>
     </section>
 
@@ -919,6 +966,19 @@ ${comicCss}
   const mobileBox = document.getElementById("mobile-enabled");
   mobileBox.addEventListener("change", () => vscodeApi.postMessage({ type: "setMobileEnabled", isEnabled: mobileBox.checked }));
   document.getElementById("remove-mobile").addEventListener("click", () => vscodeApi.postMessage({ type: "removeMobile" }));
+  document.getElementById("add-main-folder").addEventListener("click", () => vscodeApi.postMessage({ type: "addMainFolder" }));
+
+  function mainFolderRow(folder) {
+    const row = document.createElement("div");
+    row.className = "general-row";
+    const removeButton = document.createElement("button");
+    removeButton.className = "link";
+    removeButton.textContent = "Remove";
+    removeButton.setAttribute("aria-label", "Remove " + folder);
+    removeButton.addEventListener("click", () => vscodeApi.postMessage({ type: "removeMainFolder", folder }));
+    row.append(textSpan("", folder), removeButton);
+    return row;
+  }
 
   const pairButton = document.getElementById("pair-phone");
   pairButton.addEventListener("click", () => {
@@ -964,6 +1024,7 @@ ${comicCss}
 
   function renderMobileState({ isEnabled, stateText, phones, pairing }) {
     mobileBox.checked = isEnabled;
+    document.getElementById("main-folders").hidden = !isEnabled;
     document.getElementById("mobile-state").textContent = stateText;
     renderPhones(phones, pairing);
   }
@@ -1161,6 +1222,7 @@ ${comicCss}
     renderSessionIcons(state.sessionIcons);
     renderLinkSettings(state.linkSettings);
     renderVisibleViews(state.visibleViews);
+    document.getElementById("main-folder-list").replaceChildren(...state.mainFolders.map(mainFolderRow));
     renderSessionStatuses(state.sessionStatuses, state.statusColors);
     renderProjects(state.projects);
     renderPrStatuses(state.prStatuses);

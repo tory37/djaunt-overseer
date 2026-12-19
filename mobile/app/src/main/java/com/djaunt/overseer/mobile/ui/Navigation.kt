@@ -31,7 +31,7 @@ import com.djaunt.overseer.mobile.theme.OverseerTheme
 import com.djaunt.overseer.mobile.update.*
 import kotlinx.coroutines.launch
 
-enum class Page { Home, Search, Chat, Terminal, Create, Settings, Usage, Pair }
+enum class Page { Home, Search, Chat, Terminal, Create, Settings, Usage, SignIn, Pair }
 
 class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
@@ -46,6 +46,8 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
     var entry by mutableIntStateOf(0)
         private set
     private var usageOrigin = Page.Home
+    private var signInOrigin = Page.Settings
+    val signingInFromChat get() = signInOrigin == Page.Chat
     private var usagePc: String? = null
     private val drafts = mutableStateMapOf<Pair<String, String>, String>()
     internal val usageOwner = object : ViewModelStoreOwner {
@@ -65,6 +67,7 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
     fun forget(pc: String) { drafts.keys.removeAll { it.first == pc } }
 
     fun go(next: Page) {
+        if (next == Page.SignIn) signInOrigin = if (page == Page.Chat) Page.Chat else Page.Settings
         if (next == Page.Usage) usageOrigin = if (page == Page.Settings) Page.Settings else Page.Home
         if (next != Page.Terminal && !(page == Page.Terminal && next == Page.Chat)) {
             viewModelStore.clear()
@@ -88,6 +91,7 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
 
     fun back() = go(when (page) {
         Page.Usage -> usageOrigin
+        Page.SignIn -> signInOrigin
         Page.Terminal -> Page.Chat
         Page.Chat -> if (fromSearch) Page.Search else Page.Home
         else -> Page.Home
@@ -122,6 +126,7 @@ class Models(
     val terminal: (String) -> TerminalScreenModel?,
     val create: () -> NewSessionScreenModel?,
     val usage: () -> UsageScreenModel?,
+    val signIn: () -> ClaudeSignInScreenModel? = { null },
 )
 
 @Composable
@@ -179,6 +184,7 @@ private fun Unlocked(
         if (canConnect) models.usage() else null
     }
     val openUsage = { nav.go(Page.Usage) }
+    val openSignIn = { nav.go(Page.SignIn) }
     val id = nav.session
     val inSession = page == Page.Chat || page == Page.Terminal
     val chat = if (canConnect && inSession) remember(pc.id, id, nav.entry, isOnline) { models.chat(id) } else null
@@ -229,7 +235,12 @@ private fun Unlocked(
                     usage, openUsage,
                 )
                 Page.Settings -> Preferences(models.lock, models.updates, models.notifications, name, choose,
-                    { computers = true }, openUsage, back)
+                    { computers = true }, openUsage, openSignIn, back)
+                Page.SignIn -> {
+                    val model = if (canConnect) remember(pc.id, nav.entry) { models.signIn() } else null
+                    if (model == null) Repair(back, pair)
+                    else ClaudeSignIn(model, name, nav.signingInFromChat, back)
+                }
                 Page.Usage -> if (usage == null) Repair(back, pair)
                     else Usage(usage, back, (list.status as? SessionListStatus.Unavailable)?.failure)
                 Page.Create -> {
@@ -242,7 +253,7 @@ private fun Unlocked(
                     Header(row?.title ?: "Chat", back, sub = { row?.let { Metadata(it, waiting) } }, menu = { actions = true })
                     ChatBody(chat, nav.draft(pc.id), { nav.edit(pc.id, it) }, actions, { actions = false },
                         { nav.go(Page.Terminal) }, pair, models.updates::checkNow, back, name,
-                        requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts, nav.viewModelScope)
+                        requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts, nav.viewModelScope, openSignIn)
                 }
                 Page.Terminal -> {
                     val terminal = if (canConnect) remember(pc.id, id, nav.entry, isOnline) { models.terminal(id) } else null

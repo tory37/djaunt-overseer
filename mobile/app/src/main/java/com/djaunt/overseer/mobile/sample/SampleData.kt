@@ -29,12 +29,14 @@ import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.screens.ChatItem
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.ChatStatus
+import com.djaunt.overseer.mobile.screens.FolderDraft
 import com.djaunt.overseer.mobile.screens.NewSessionState
 import com.djaunt.overseer.mobile.screens.OptionsStatus
 import com.djaunt.overseer.mobile.screens.PcListState
 import com.djaunt.overseer.mobile.screens.PcRow
 import com.djaunt.overseer.mobile.screens.SessionListState
 import com.djaunt.overseer.mobile.screens.SessionListStatus
+import com.djaunt.overseer.mobile.screens.SignInState
 import com.djaunt.overseer.mobile.screens.TakeOverAdvice
 import com.djaunt.overseer.mobile.screens.ToolStatus
 import com.djaunt.overseer.mobile.screens.UsageCard
@@ -122,6 +124,16 @@ object SampleData {
     )
 
     val chat = ChatState(ChatStatus.Showing, sessionRowOf(sessions[0]), refundChat, hasOlder = true, commands = commands)
+    val chatNeedsSignIn = chat.copy(
+        session = chat.session!!.copy(state = SessionState.Ready), hasOlder = false,
+        items = listOf(
+            ChatItem.FromUser("1", SAMPLE_TIME_MS, "Check why refunds keep retrying.", false),
+            ChatItem.FromAi("2", SAMPLE_TIME_MS, "Your Claude sign-in expired.", false, needsSignIn = true),
+        ),
+    )
+    val signInLink = SignInState.NeedsCode("https://claude.ai/oauth/authorize")
+    val incompleteCode = signInLink.copy(problem = HostFailure.Refused(HostErrorCode.CodeIncomplete, "The code is incomplete."))
+    val signInFailed = SignInState.Failed(HostFailure.Refused(HostErrorCode.SignInFailed, "The sign-in link expired."))
     val chatLoading = ChatState(session = sessionRowOf(sessions[0]))
     val chatEmpty = ChatState(ChatStatus.Empty, sessionRowOf(sessions[6]))
     val chatGone = ChatState(ChatStatus.SessionGone)
@@ -233,6 +245,7 @@ object SampleData {
         folder = "C:\\Code\\payments-api",
         ai = Ai.Claude,
     )
+    val newFolder = newSession.copy(newFolder = FolderDraft("C:\\Code\\Games", "my-game"))
 
     const val TERMINAL_SCREEN = "PS payments-api> npm test -- refunds\r\n\r\n\u001b[32mPASS\u001b[0m src/refunds/refundRetry.test.ts\r\nTests  \u001b[32m12 passed\u001b[0m\r\n> "
 

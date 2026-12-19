@@ -156,7 +156,7 @@ class SampleNewSession(initial: NewSessionState = SampleData.newSession) : NewSe
     override fun start() = Unit
 }
 
-class SampleClaudeSignIn(initial: SignInState = SignInState.NeedsCode("https://claude.ai/oauth/authorize")) : ClaudeSignInScreenModel {
+class SampleClaudeSignIn(initial: SignInState = SampleData.signInLink) : ClaudeSignInScreenModel {
     override val state = MutableStateFlow(initial)
 
     override fun start() {

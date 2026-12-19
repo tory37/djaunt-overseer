@@ -64,9 +64,11 @@ internal fun ChatHistory(
     terminal: () -> Unit,
     modifier: Modifier = Modifier,
     request: AskCard? = null,
+    signIn: () -> Unit = {},
     card: @Composable () -> Unit = {},
 ) {
     val lastMessage = state.items.lastOrNull()
+    val lastAnswer = state.items.lastOrNull { it is ChatItem.FromAi } as? ChatItem.FromAi
     val lastPrompt = state.outgoing.lastOrNull()
     val empty = lastMessage == null && lastPrompt == null && request == null
     val tail = state.items.size + state.outgoing.size + (if (state.hasOlder) 1 else 0) + (if (empty) 1 else 0)
@@ -117,6 +119,9 @@ internal fun ChatHistory(
                 }
                 items(state.items, key = { it.key }, contentType = { it.javaClass }) {
                     Message(it, state.session?.ai?.displayName ?: "AI", documents)
+                    if (lastAnswer?.needsSignIn == true && it.key == lastAnswer.key) {
+                        Action("Sign in to Claude", Modifier.fillMaxWidth().padding(top = 12.dp), primary = true, onClick = signIn)
+                    }
                 }
                 items(state.outgoing, key = { "outgoing-${it.id}" }) {
                     Outgoing(it, model, state, terminal)

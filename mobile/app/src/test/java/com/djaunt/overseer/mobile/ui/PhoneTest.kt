@@ -58,8 +58,10 @@ class PhoneTest {
     private val nav = PhoneNavigation()
     private val usage = SampleUsage(SampleData.usageLoading)
     private val notifications = SampleNotifications()
+    private val create = SampleNewSession()
+    private val signIn = SampleClaudeSignIn()
     private val models = Models(SamplePcList(), sessions, pairing, lock, update, notifications,
-        { chat }, { SampleTerminal() }, { SampleNewSession() }, { usage })
+        { chat }, { SampleTerminal() }, { create }, { usage }, { signIn })
     private var theme by mutableStateOf(OverseerTheme.Comic)
     private var scale by mutableFloatStateOf(1f)
     private var helmetPose: HelmetPose? = null
@@ -463,13 +465,49 @@ class PhoneTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun projectAndSignInScreens() {
+        show()
+        for (design in listOf(OverseerTheme.Comic, OverseerTheme.Parchment)) {
+            for (size in listOf(1f, 2f)) {
+                val suffix = if (size == 1f) "" else "-large"
+                compose.runOnIdle {
+                    theme = design
+                    scale = size
+                    create.state.value = SampleData.newSession
+                    nav.go(Page.Create)
+                }
+                tap("C:\\Code\\payments-api")
+                shot("projects$suffix")
+                compose.onNodeWithContentDescription("Search folders").performTextInput("games")
+                shot("projects-search$suffix")
+                tap("New folder")
+                shot("new-folder$suffix") { create.state.value = SampleData.newFolder }
+                shot("signin-settings$suffix") { nav.go(Page.Settings) }
+                shot("signin-chat$suffix") {
+                    chat.state.value = SampleData.chatNeedsSignIn
+                    nav.chat("1")
+                }
+                tap("Sign in to Claude")
+                shot("signin-link$suffix") { signIn.state.value = SignInState.GettingLink }
+                shot("signin-code$suffix") { signIn.state.value = SampleData.signInLink }
+                compose.onNodeWithText("Sign in").performScrollTo()
+                shot("signin-incomplete$suffix") { signIn.state.value = SampleData.incompleteCode }
+                shot("signin-checking$suffix") { signIn.state.value = SignInState.Checking }
+                shot("signin-failed$suffix") { signIn.state.value = SampleData.signInFailed }
+                shot("signin-done$suffix") { signIn.state.value = SignInState.Done }
+            }
+        }
+    }
+
     @Test fun sessionsAndTerminal() {
         show()
         compose.onNodeWithTag("create-session").performClick()
         shot("create")
-        tap("payments-api")
+        tap("C:\\Code\\payments-api")
         shot("folders")
-        icon("Close")
+        icon("Back")
         tap("Claude")
         shot("ai")
         icon("Close")

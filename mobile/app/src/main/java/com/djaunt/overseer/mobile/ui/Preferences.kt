@@ -128,7 +128,7 @@ private fun Section(label: String, content: @Composable () -> Unit) {
 @Composable
 fun Preferences(
     lock: AppLockScreenModel, updates: UpdateScreenModel, notifications: NotificationsScreenModel,
-    pc: String, choose: (OverseerTheme) -> Unit, manage: () -> Unit, usage: () -> Unit, back: () -> Unit,
+    pc: String, choose: (OverseerTheme) -> Unit, manage: () -> Unit, usage: () -> Unit, signIn: () -> Unit, back: () -> Unit,
 ) {
     val privacy by lock.state.collectAsStateWithLifecycle()
     val update by updates.state.collectAsStateWithLifecycle()
@@ -141,6 +141,7 @@ fun Preferences(
             Section("Connection") {
                 Option("Paired machines", "monitor", pc, onClick = manage)
                 Option("Usage", "chart", onClick = usage)
+                Option("Sign in to Claude", "lock", pc, onClick = signIn)
             }
             NotificationSettings(notifications, pc)
             Section("Privacy") {

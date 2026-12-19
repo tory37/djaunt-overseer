@@ -55,6 +55,7 @@ internal fun ColumnScope.Conversation(
     terminal: () -> Unit,
     pcName: String,
     drafts: AskDrafts,
+    signIn: () -> Unit,
 ) {
     val pending = state.openAsks
     val current = pending.find { it.ask.askId == drafts.selected } ?: pending.firstOrNull()
@@ -68,7 +69,7 @@ internal fun ColumnScope.Conversation(
         if (drafts.selected != current?.ask?.askId) drafts.selected = null
     }
 
-    ChatHistory(state, model, terminal, Modifier.weight(1f).fillMaxWidth(), card) {
+    ChatHistory(state, model, terminal, Modifier.weight(1f).fillMaxWidth(), card, signIn) {
         if (card != null && draft != null) key(card.ask) {
             Column(Modifier.semantics { isTraversalGroup = true }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 closed.filterNot { it == card }.forEach {

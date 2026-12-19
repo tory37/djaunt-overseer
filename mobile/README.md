@@ -58,7 +58,8 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | PC list | `PcListScreenModel`, `screens/PcList.kt` | `pcList()` | `pcs: List<PcRow>`, `selected` | `select`, `rename`, `unpair` | `SamplePcList` |
 | Session list | `SessionListScreenModel`, `screens/SessionList.kt` | `sessionList()` | `status`, `pcName`, `groups`, `query`, `matches`, `isAnyWorking`, `lastOnlineAtMs`, `needsTerminal` | `retry`, `toggleGroup`, `search` | `SampleSessionList` |
 | Chat | `ChatScreenModel`, `screens/Chat.kt` | `chat(sessionId)` | `status`, `session`, `items`, `outgoing`, `hasOlder`, `isLoadingOlder`, `didOlderFail`, `connectionFailure`, `pendingAction`, `actionFailure`, `commands`, `asks`, `takeOverAdvice` | `loadOlder`, `sendPrompt`, `retryPrompt`, `discardPrompt`, `allow`, `deny`, `answerQuestions`, `dismissAsk`, `stop`, `suspendSession`, `resume`, `checkTakeOver`, `takeOver`, `cancelTakeOver`, `dismissActionFailure`, `loadCommands`, `retryConnection` | `SampleChat` |
-| New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `ais`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `chooseAi`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
+| New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `projects`, `places`, `newFolder`, `ais`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `makeFolderIn`, `setFolderName`, `chooseAi`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
+| Sign in to Claude | `ClaudeSignInScreenModel`, `screens/ClaudeSignIn.kt` | `claudeSignIn()` | `GettingLink`, `NeedsCode`, `Checking`, `Done`, `Failed` | `start`, `submit` | `SampleClaudeSignIn` |
 | Terminal | `TerminalScreenModel`, `screens/Terminal.kt` | `terminal(sessionId)` | `status: StateFlow<TerminalStatus>`, `output: Flow<TerminalOutput>` | `attach(cols, rows)`, `resize`, `type`, `press(TerminalKey)`, `detach` | `SampleTerminal` |
 | Usage limits | `UsageScreenModel`, `screens/Usage.kt` | `usage()` | `status`, `cards: List<UsageCard>`, `isRefreshing`, `refreshFailure` | `refresh`, `dismissRefreshFailure` | `SampleUsage` |
 | Updates | `UpdateScreenModel`, `update/AppUpdater.kt` | `updater` | `installedVersionName`, `available`, `isOffered`, `isChecking`, `checkResult`, `install` | `checkNow`, `dismissCheckResult`, `notNow`, `install`, `cancelDownload` | `SampleUpdates` |
@@ -66,7 +67,7 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | App lock | `AppLockScreenModel`, `lock/AppLock.kt` | `appLock` | `isEnabled`, `gate`, `canAsk` | `setEnabled`, `unlock(ownerCheck)` | `SampleAppLock` |
 | Theme | `ThemeChoice`, `theme/ThemeChoice.kt` | `theme` | `current: StateFlow<OverseerTheme>` | `choose(theme)` | none: use `OverseerTheme` |
 
-`chat`, `newSession`, `terminal` and `usage` return null when the selected computer has to be paired again, so look at `PcListState.selected` and its `needsPairing` first. Create them with `viewModel(key = sessionId) { ... }`, never outside a view model store: they start work at once.
+`chat`, `newSession`, `claudeSignIn`, `terminal` and `usage` return null when the selected computer has to be paired again. Check `PcListState.selected` and its `needsPairing` first. Create them in a view model store because they start work at once.
 
 ## What each state means
 
@@ -89,6 +90,20 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 - **Chat:** `Loading`, `Empty`, `Showing`, `SessionGone`, `Unavailable(failure)`. Once loaded, the chat stays and `connectionFailure` reports a drop.
 - **Chat items:** `FromUser`, `FromAi` (Markdown), `Notice`, `ToolUse`. Use `key` as the list key.
 - **Outgoing prompts:** draw `outgoing` below the chat as `Sending`, `Sent` or `Failed`. Each leaves when the chat shows it. With `needsTerminal`, the session asks something that only its terminal can answer.
+
+### New session
+
+Tap **Folder** to search recent folders and projects by name or path. Projects appear under their parent folders. On the PC, add those folders in **Overseer Settings → Mobile → Project folders**.
+
+Tap **New folder** to name a folder and choose where it goes. Check the path before you tap **Start session**. The PC creates the folder then. If the PC refuses the name, edit it and try again. Your prompt stays in the form.
+
+### Sign in to Claude
+
+Tap **Sign in to Claude** in **Settings** or below the latest Claude reply if your sign-in expired. Check the PC name. The account you choose in the browser signs in that whole PC.
+
+Open the browser, copy the full code including the `#` and the part after it, then return to the app. Tap **Paste** and **Sign in**. Back in chat, send your last prompt again.
+
+The link survives rotation and a trip to the browser. Rotation clears the code field. Leaving the page and opening it again gets a new link.
 
 ### Asks: permission requests and questions
 

@@ -126,6 +126,10 @@ Set it up:
 3. Build and publish the app once. See `mobile/README.md`.
 4. Open **Overseer Settings → Mobile**, pair the phone with the QR code, and scan it in the app.
 
+Under **Mobile → Project folders**, choose **Add folder…** for each folder that holds your projects. In **New session → Folder** on a paired phone, search recent folders and projects by name or path. **New folder** lets you choose where to put a project. The PC creates the folder when you start the session.
+
+Use **Sign in to Claude** in the phone’s settings or under an expired sign-in message in chat. The account you choose in the browser signs in the whole PC. Send the failed prompt again after signing in.
+
 How it works:
 - Sessions run in a background host instead of the VS Code tab. Closing a tab leaves the session running. **Suspend** ends it.
 - A scheduled task of your Windows account, **Overseer Mobile Host**, starts the host when you sign in and checks it every minute. After a crash the host comes back by itself. The sessions that ran in it have to be resumed.

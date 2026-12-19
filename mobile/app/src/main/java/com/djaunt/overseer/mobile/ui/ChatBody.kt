@@ -48,6 +48,7 @@ internal fun ChatBody(
     pcName: String = "this PC",
     askDrafts: AskDrafts = remember(model) { AskDrafts() },
     pickerScope: CoroutineScope = rememberCoroutineScope(),
+    signIn: () -> Unit = {},
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val session = state.session
@@ -87,7 +88,7 @@ internal fun ChatBody(
                         Problem(it, model::retryConnection, pair, update)
                     }
                 }
-                Conversation(state, model, terminal, pcName, askDrafts)
+                Conversation(state, model, terminal, pcName, askDrafts, signIn)
                 if (session != null && !hasCards) {
                     Composer(model, state, session, draft, edit, compact, available, { picking = true }) {
                         model.loadCommands()
