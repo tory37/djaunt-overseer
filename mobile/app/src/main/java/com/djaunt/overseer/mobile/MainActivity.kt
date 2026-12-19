@@ -1,5 +1,6 @@
 package com.djaunt.overseer.mobile
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -8,13 +9,18 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.djaunt.overseer.mobile.lock.BiometricOwnerCheck
+import com.djaunt.overseer.mobile.lock.LockGate
+import com.djaunt.overseer.mobile.notices.tappedNoticeOf
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import com.djaunt.overseer.mobile.ui.*
 import com.djaunt.overseer.mobile.screens.*
@@ -24,6 +30,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = (application as OverseerMobileApp).container
+        if (savedInstanceState == null) {
+            openTappedNotice(intent)
+        }
         setContent {
             val nav = viewModel { PhoneNavigation() }
             val theme by app.theme.current.collectAsStateWithLifecycle()
@@ -34,6 +43,19 @@ class MainActivity : ComponentActivity() {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = theme == OverseerTheme.Parchment
                     isAppearanceLightNavigationBars = isAppearanceLightStatusBars
+                }
+            }
+            val tapped by app.tappedSession.collectAsStateWithLifecycle()
+            LaunchedEffect(tapped) {
+                tapped?.let {
+                    nav.openTapped(it)
+                    app.onTappedSessionShown()
+                }
+            }
+            LaunchedEffect(nav.page, nav.session, lock.gate) {
+                if (nav.page == Page.Chat && lock.gate == LockGate.Open) {
+                    // Also when the app comes back to a chat that had news meanwhile.
+                    repeatOnLifecycle(Lifecycle.State.RESUMED) { app.onSessionSeen(nav.session) }
                 }
             }
             val models = Models(
@@ -52,5 +74,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openTappedNotice(intent)
+    }
+
+    private fun openTappedNotice(intent: Intent) {
+        tappedNoticeOf(intent)?.let((application as OverseerMobileApp).container::openNotice)
     }
 }

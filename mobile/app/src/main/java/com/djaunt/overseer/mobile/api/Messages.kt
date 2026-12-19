@@ -69,6 +69,7 @@ enum class HostErrorCode(override val wireName: String) : WireNamed {
     AskTooLong("askTooLong"),
     BadRequest("badRequest"),
     BrowserBlocked("browserBlocked"),
+    CantNotify("cantNotify"),
     CantTakeOver("cantTakeOver"),
     ChatChanged("chatChanged"),
     CliNotInstalled("cliNotInstalled"),
@@ -96,6 +97,14 @@ data class ErrorAnswer(val error: HostErrorCode, val message: String, val update
 
 @Serializable
 data class UploadAnswer(val path: String)
+
+@Serializable
+data class PushTokenRequest(val token: String?) {
+    override fun toString() = "PushTokenRequest"
+}
+
+@Serializable
+data class PushTokenAnswer(val canNotify: Boolean)
 
 @Serializable
 data class PairRequest(val secret: String, val phoneName: String) {

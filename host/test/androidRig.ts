@@ -82,6 +82,8 @@ async function run(rig: PhoneRig, command: Command): Promise<unknown> {
       const five_hour = { used_percentage: command.usedPercent, resets_at: nowSeconds + 3600 };
       return rig.writeClaudeLimits("one", { api_ms: 1, measured_at: nowSeconds, five_hour });
     }
+    case "pushes":
+      return rig.pushes;
     case "publishApp":
       return publishApp(rig, command);
     default:
@@ -91,6 +93,7 @@ async function run(rig: PhoneRig, command: Command): Promise<unknown> {
 
 async function serve(): Promise<void> {
   const rig = await PhoneRig.start();
+  rig.hasPushKey = true;
   const answer = (content: object): void => console.log(JSON.stringify(content));
   answer({ result: "ready" });
   for await (const line of createInterface({ input: process.stdin })) {

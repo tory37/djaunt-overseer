@@ -1,9 +1,9 @@
 package com.djaunt.overseer.mobile.connection
 
 import com.djaunt.overseer.mobile.api.HostApi
-import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
+import com.djaunt.overseer.mobile.api.orHostTooOld
 import java.io.InputStream
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -81,7 +81,7 @@ class FileTray(private val scope: CoroutineScope, private val apiOf: (pcId: Stri
                     AttachmentStatus.Ready(api.uploadFile(file.name, file::open) { setStatus(id, AttachmentStatus.Uploading(it)) })
                 }
             } catch (error: HostException) {
-                AttachmentStatus.Failed(uploadFailureOf(error.failure))
+                AttachmentStatus.Failed(error.failure.orHostTooOld)
             }
             setStatus(id, status)
         }
@@ -99,6 +99,3 @@ fun promptWithFiles(text: String, paths: List<String>): String {
     val heading = if (paths.size == 1) "File from my phone, saved on this computer:" else "Files from my phone, saved on this computer:"
     return listOf(text.trim(), (listOf(heading) + paths.map { "`$it`" }).joinToString("\n")).filter { it.isNotEmpty() }.joinToString("\n\n")
 }
-
-private fun uploadFailureOf(failure: HostFailure) =
-    if (failure is HostFailure.Refused && failure.code == HostErrorCode.NotFound) HostFailure.HostTooOld else failure

@@ -5,6 +5,8 @@ import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import androidx.test.core.app.ApplicationProvider
 import com.djaunt.overseer.mobile.lock.LockGate
+import com.djaunt.overseer.mobile.notices.Notice
+import com.djaunt.overseer.mobile.notices.NoticeKind
 import com.djaunt.overseer.mobile.screens.PairingState
 import com.djaunt.overseer.mobile.screens.SessionListStatus
 import com.djaunt.overseer.mobile.update.AndroidAppInstaller
@@ -34,6 +36,9 @@ class AppContainerTest {
         assertEquals(LockGate.Open, container.appLock.state.value.gate)
         assertNull(container.chat("s1"))
         assertNull(container.usage())
+        assertEquals(false, container.notifications.state.value.isAvailable)
+        container.openNotice(Notice(NoticeKind.Finished, "a computer unpaired long ago", "s1"))
+        assertNull(container.tappedSession.value)
         container.updater.checkNow()
         assertEquals(CheckResult.NoPc, container.updater.state.value.checkResult)
     }

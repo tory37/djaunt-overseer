@@ -123,6 +123,12 @@ class HostClient(private val router: HostRouter) {
         override suspend fun cancelTakeOver(sessionId: String, request: CancelTakeOverRequest) =
             act(sessionId, "take-over", "cancel", body = bodyOf(request))
 
+        override suspend fun setPushToken(token: String?): Boolean =
+            http.exchange(request("/v1/notifications").post(bodyOf(PushTokenRequest(token))).build()) { decode<PushTokenAnswer>(it) }.canNotify
+
+        override suspend fun testNotification() =
+            actionHttp.exchange(request("/v1/notifications/test").post("{}".toRequestBody(JSON_TYPE)).build()) { }
+
         override suspend fun appRelease(): AppRelease? = get<AppReleaseAnswer>("/v1/app").release
 
         override suspend fun downloadApp(output: OutputStream, onProgress: (Long) -> Unit) =

@@ -1,6 +1,8 @@
 package com.djaunt.overseer.mobile
 
 import com.djaunt.overseer.mobile.api.AskOutcome
+import com.djaunt.overseer.mobile.api.HostErrorCode
+import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.QuestionAnswer
@@ -11,6 +13,9 @@ import com.djaunt.overseer.mobile.connection.AttachmentStatus
 import com.djaunt.overseer.mobile.connection.FileTray
 import com.djaunt.overseer.mobile.connection.HostConnection
 import com.djaunt.overseer.mobile.connection.PromptOutbox
+import com.djaunt.overseer.mobile.notices.Notice
+import com.djaunt.overseer.mobile.notices.NoticeKind
+import com.djaunt.overseer.mobile.notices.noticeOf
 import com.djaunt.overseer.mobile.pairing.PairedPc
 import com.djaunt.overseer.mobile.pairing.PairedPcStore
 import com.djaunt.overseer.mobile.pairing.PairingOffer
@@ -44,6 +49,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -236,6 +242,20 @@ class HostEndToEndTest {
         assertEquals(listOf(null, UsageGap.NoData, UsageGap.NotInstalled), state.cards.map { it.gap })
         rig.run("writeUsage", "usedPercent" to JsonPrimitive(60))
         usage.state.awaitState("the change") { usedPercentOf(it) == 60.0 }
+    }
+
+    @Test
+    fun theHostSendsNoticesThatTheAppReads() {
+        pair()
+        val api = apiOf(selectedPc())
+        assertEquals(true, runBlocking { api.setPushToken("a-registration-token-for-tests") })
+        runBlocking { api.testNotification() }
+        val sent = rig.run("pushes").jsonArray.single().jsonObject.getValue("data").jsonObject.mapValues { it.value.jsonPrimitive.content }
+        assertEquals(Notice(NoticeKind.Test, selectedPc().phoneId, null), noticeOf(sent))
+
+        runBlocking { api.setPushToken(null) }
+        val refusal = runCatching { runBlocking { api.testNotification() } }.exceptionOrNull() as HostException
+        assertEquals(HostErrorCode.CantNotify, (refusal.failure as HostFailure.Refused).code)
     }
 
     private fun usedPercentOf(state: UsageState) = state.cards.firstOrNull()?.rows?.firstOrNull()?.usedPercent

@@ -70,6 +70,10 @@ class FakeHostApi : HostApi {
     val takeOvers = mutableListOf<TakeOverRequest>()
     val takeOverChecks = ArrayDeque<Result<TakeOverCheck>>()
     var options: Result<StartOptions> = Result.success(StartOptions(listOf("C:\\Code\\app"), listOf(Ai.Claude, Ai.Gpt), emptyList()))
+    val pushTokens = mutableListOf<String?>()
+    /** The computer can send notifications unless one of these says otherwise. */
+    val pushAnswers = ArrayDeque<Result<Boolean>>()
+    val testNotificationAnswers = ArrayDeque<Result<Unit>>()
     var release: Result<AppRelease?> = Result.success(null)
     var apk: Result<ByteArray> = unanswered()
     var releaseChecks = 0
@@ -124,6 +128,13 @@ class FakeHostApi : HostApi {
     }
 
     override suspend fun cancelTakeOver(sessionId: String, request: CancelTakeOverRequest) = act("cancelTakeOver")
+
+    override suspend fun setPushToken(token: String?): Boolean {
+        pushTokens += token
+        return (pushAnswers.removeFirstOrNull() ?: Result.success(true)).getOrThrow()
+    }
+
+    override suspend fun testNotification() = (testNotificationAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
 
     override suspend fun appRelease(): AppRelease? {
         releaseChecks += 1

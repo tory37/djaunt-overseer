@@ -26,4 +26,8 @@ sealed interface HostFailure {
 val HostFailure.isAnswerFromHost: Boolean
     get() = this != HostFailure.Unreachable && this != HostFailure.TailscaleOff
 
+/** For a request that came later than the first version: a host that doesn't know it answers "not found". */
+val HostFailure.orHostTooOld: HostFailure
+    get() = if (this is HostFailure.Refused && code == HostErrorCode.NotFound) HostFailure.HostTooOld else this
+
 class HostException(val failure: HostFailure, cause: Throwable? = null) : Exception(failure.javaClass.simpleName, cause)

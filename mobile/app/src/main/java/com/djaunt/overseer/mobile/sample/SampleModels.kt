@@ -13,6 +13,10 @@ import com.djaunt.overseer.mobile.lock.AppLockScreenModel
 import com.djaunt.overseer.mobile.lock.AppLockState
 import com.djaunt.overseer.mobile.lock.LockGate
 import com.djaunt.overseer.mobile.lock.OwnerCheck
+import com.djaunt.overseer.mobile.notices.NoticeSetup
+import com.djaunt.overseer.mobile.notices.NoticeTest
+import com.djaunt.overseer.mobile.notices.NotificationsScreenModel
+import com.djaunt.overseer.mobile.notices.NotificationsState
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.NewSessionScreenModel
@@ -177,6 +181,21 @@ class SampleUpdates(initial: UpdateState = SampleData.update) : UpdateScreenMode
     override fun install() = Unit
 
     override fun cancelDownload() = Unit
+}
+
+class SampleNotifications(
+    initial: NotificationsState = NotificationsState(isAvailable = true, isEnabled = true, isAllowed = true, setup = NoticeSetup.Ready),
+) : NotificationsScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun setEnabled(isEnabled: Boolean) =
+        state.update { it.copy(isEnabled = isEnabled, setup = if (isEnabled) NoticeSetup.Ready else NoticeSetup.None) }
+
+    override fun checkAllowed() = Unit
+
+    override fun sendTest() = state.update { it.copy(test = NoticeTest.Sent) }
+
+    override fun dismissTest() = state.update { it.copy(test = NoticeTest.NotSent) }
 }
 
 class SampleAppLock(initial: AppLockState = AppLockState(isEnabled = false, gate = LockGate.Open, canAsk = true)) : AppLockScreenModel {

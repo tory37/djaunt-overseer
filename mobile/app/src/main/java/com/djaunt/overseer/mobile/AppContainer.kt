@@ -16,6 +16,10 @@ import com.djaunt.overseer.mobile.connection.PromptOutbox
 import com.djaunt.overseer.mobile.lock.AppLock
 import com.djaunt.overseer.mobile.lock.LockGate
 import com.djaunt.overseer.mobile.lock.canAskPhoneOwner
+import com.djaunt.overseer.mobile.notices.FirebasePushAddress
+import com.djaunt.overseer.mobile.notices.Notice
+import com.djaunt.overseer.mobile.notices.NoticeShade
+import com.djaunt.overseer.mobile.notices.Notifications
 import com.djaunt.overseer.mobile.pairing.PairedPc
 import com.djaunt.overseer.mobile.pairing.PairedPcStore
 import com.djaunt.overseer.mobile.pairing.TokenCipher
@@ -34,7 +38,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+
+/** A session to show because the user tapped its notification. [isOtherPc]: its computer wasn't the selected one until now. */
+data class TappedSession(val sessionId: String, val isOtherPc: Boolean)
 
 /** Everything that lives as long as the app, and the view models its screens ask for. */
 class AppContainer(context: Context) {
@@ -55,6 +63,12 @@ class AppContainer(context: Context) {
     private val askDesk = AskDesk(scope, connection, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
     private val fileTray = FileTray(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
 
+    private val noticeShade = NoticeShade(context)
+    private val _tappedSession = MutableStateFlow<TappedSession?>(null)
+    val tappedSession: StateFlow<TappedSession?> = _tappedSession
+    val notifications =
+        Notifications(preferences, store, connection.status, ::apiOf, FirebasePushAddress(context), { noticeShade.isAllowed }, scope)
+
     val updater = AppUpdater(
         preferences = context.getSharedPreferences("updates", Context.MODE_PRIVATE),
         downloadDir = File(context.cacheDir, "updates"),
@@ -68,6 +82,7 @@ class AppContainer(context: Context) {
         override fun onStart(owner: LifecycleOwner) {
             isInFront.value = true
             updater.onAppOpened()
+            notifications.checkAllowed()
         }
 
         override fun onStop(owner: LifecycleOwner) {
@@ -93,6 +108,32 @@ class AppContainer(context: Context) {
     fun terminal(sessionId: String): TerminalViewModel? = selectedApi()?.let { TerminalViewModel(sessionId, it, connection) }
 
     fun usage(): UsageViewModel? = selectedApi()?.let { UsageViewModel(it, connection) }
+
+    /** A computer that was unpaired here may still send some. */
+    fun showNotice(notice: Notice) {
+        if (pcOf(notice) != null) {
+            noticeShade.show(notice)
+        }
+    }
+
+    /** Selects the computer of a tapped notification and offers its session as [tappedSession]. */
+    fun openNotice(notice: Notice) {
+        val pc = pcOf(notice) ?: return
+        val sessionId = notice.sessionId ?: return
+        val isOtherPc = store.state.value.selectedId != pc.id
+        store.select(pc.id)
+        _tappedSession.value = TappedSession(sessionId, isOtherPc)
+    }
+
+    fun onTappedSessionShown() {
+        _tappedSession.value = null
+    }
+
+    fun onSessionSeen(sessionId: String) {
+        store.state.value.selected?.let { noticeShade.clear(it.phoneId, sessionId) }
+    }
+
+    private fun pcOf(notice: Notice) = store.state.value.pcs.find { it.phoneId == notice.phoneId }
 
     private fun selectedApi(): HostApi? = store.state.value.selected?.let(::apiOf)
 

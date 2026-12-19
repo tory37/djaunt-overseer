@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -18,6 +19,22 @@ val savedSigning = Properties().apply {
 val keystorePath: String? = System.getenv("OVERSEER_KEYSTORE") ?: savedSigning.getProperty("storeFile")?.let { signingDir.resolve(it).path }
 val keystorePassword: String? = System.getenv("OVERSEER_KEYSTORE_PASSWORD") ?: savedSigning.getProperty("password")
 val signingKeyAlias: String = System.getenv("OVERSEER_KEY_ALIAS") ?: savedSigning.getProperty("keyAlias") ?: "overseer-mobile"
+
+// The Firebase project's app settings, downloaded from its console. They say where notifications come from. Without the file, the app has none.
+fun firebaseSettings(appId: String): Map<String, String> {
+    val file = signingDir.resolve("google-services.json").takeIf { it.isFile } ?: return emptyMap()
+    val settings = JsonSlurper().parse(file) as Map<*, *>
+    val project = settings["project_info"] as Map<*, *>
+    val client = (settings["client"] as List<*>).map { it as Map<*, *> }.find {
+        ((it["client_info"] as Map<*, *>)["android_client_info"] as Map<*, *>)["package_name"] == appId
+    } ?: return emptyMap()
+    return mapOf(
+        "google_app_id" to (client["client_info"] as Map<*, *>)["mobilesdk_app_id"] as String,
+        "google_api_key" to ((client["api_key"] as List<*>).first() as Map<*, *>)["current_key"] as String,
+        "gcm_defaultSenderId" to project["project_number"] as String,
+        "project_id" to project["project_id"] as String,
+    )
+}
 
 android {
     namespace = "com.djaunt.overseer.mobile"
@@ -52,6 +69,7 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
+            firebaseSettings("com.djaunt.overseer.mobile").forEach { (name, value) -> resValue("string", name, value) }
         }
     }
 
@@ -113,6 +131,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.zxing.core)
+    implementation(libs.firebase.messaging)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 

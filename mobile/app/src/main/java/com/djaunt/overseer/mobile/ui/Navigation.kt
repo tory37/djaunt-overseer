@@ -20,6 +20,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.djaunt.overseer.mobile.TappedSession
 import com.djaunt.overseer.mobile.api.*
 import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.lock.*
@@ -68,6 +69,12 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
         fromSearch = page == Page.Search
         session = id
         go(Page.Chat)
+    }
+
+    /** Opens a session from outside the app's pages, such as from its notification. */
+    fun openTapped(tapped: TappedSession) {
+        val isShown = page == Page.Chat || page == Page.Terminal
+        if (!isShown || tapped.isOtherPc || session != tapped.sessionId) chat(tapped.sessionId)
     }
 
     fun back() = go(when (page) {

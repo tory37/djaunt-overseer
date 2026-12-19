@@ -35,6 +35,11 @@ interface HostApi {
 
     suspend fun cancelTakeOver(sessionId: String, request: CancelTakeOverRequest)
 
+    /** Where Google delivers this phone's notifications, or null for none. Answers whether the computer can send any. */
+    suspend fun setPushToken(token: String?): Boolean
+
+    suspend fun testNotification()
+
     suspend fun appRelease(): AppRelease?
 
     suspend fun downloadApp(output: OutputStream, onProgress: (receivedBytes: Long) -> Unit)
