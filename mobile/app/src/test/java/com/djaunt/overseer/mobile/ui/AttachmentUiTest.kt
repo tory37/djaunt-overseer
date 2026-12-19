@@ -10,7 +10,13 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -47,6 +53,7 @@ class AttachmentUiTest {
     private val lock = SampleAppLock()
     private val chat = SampleChat()
     private val picker = PickerRegistry()
+    private var windowHeight by mutableStateOf(915.dp)
     private val batches = mutableListOf<List<PickedFile>>()
     private val model = object : ChatScreenModel by chat {
         override fun attach(files: List<PickedFile>) { batches.add(files) }
@@ -69,7 +76,9 @@ class AttachmentUiTest {
                 LocalDensity provides Density(LocalDensity.current.density, fontScale),
             ) {
                 PhoneTheme(OverseerTheme.Comic) {
-                    Phone(models, nav, {}, OwnerCheck { true }, layer = { _, _ -> })
+                    Box(Modifier.height(windowHeight)) {
+                        Phone(models, nav, {}, OwnerCheck { true }, layer = { _, _ -> })
+                    }
                 }
             }
         }
@@ -104,6 +113,19 @@ class AttachmentUiTest {
         compose.onNode(hasSetTextAction()).performTextInput("Draft")
         compose.onNodeWithText("Send").assertHeightIsAtLeast(48.dp).assertIsEnabled()
         compose.runOnIdle { assertEquals(8, chat.state.value.attachments.size) }
+    }
+
+    @Test fun promptKeepsFocusWhenTheKeyboardShrinksTheChat() = keepsFocus(fontScale = 1f)
+
+    @Test fun promptKeepsFocusWhenTheKeyboardShrinksTheChatAtDoubleText() = keepsFocus(fontScale = 2f)
+
+    private fun keepsFocus(fontScale: Float) {
+        show(SampleData.chatWithFile, fontScale)
+        compose.onNode(hasSetTextAction()).performClick().assertIsFocused()
+        for (height in listOf(560.dp, 480.dp, 340.dp, 915.dp)) {
+            compose.runOnIdle { windowHeight = height }
+            compose.onNode(hasSetTextAction()).assertIsFocused()
+        }
     }
 
     @Test fun filesAloneCanBeSent() {

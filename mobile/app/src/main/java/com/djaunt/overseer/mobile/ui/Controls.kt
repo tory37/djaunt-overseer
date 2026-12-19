@@ -141,12 +141,12 @@ fun Action(
 }
 
 @Composable
-fun Field(value: String, edit: (String) -> Unit, hint: String, modifier: Modifier = Modifier, lines: Int = 1, enabled: Boolean = true) {
+fun Field(value: String, edit: (String) -> Unit, hint: String, modifier: Modifier = Modifier, lines: Int = 1, enabled: Boolean = true, singleLine: Boolean = lines == 1) {
     val colors = palette
     BasicTextField(value, edit, modifier.fillMaxWidth().heightIn(min = 50.dp).background(colors.bg, corner)
         .border(1.dp, colors.line, corner).semantics { contentDescription = hint }.padding(12.dp),
         textStyle = type.body.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
-        singleLine = lines == 1, maxLines = lines, enabled = enabled,
+        singleLine = singleLine, maxLines = lines, enabled = enabled,
     ) { input ->
         Box(contentAlignment = if (lines > 1) Alignment.TopStart else Alignment.CenterStart) {
             if (value.isEmpty()) Text(hint, color = colors.muted, maxLines = lines, overflow = TextOverflow.Ellipsis)

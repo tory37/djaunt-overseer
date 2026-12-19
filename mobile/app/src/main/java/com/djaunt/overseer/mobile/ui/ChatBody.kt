@@ -2,10 +2,11 @@ package com.djaunt.overseer.mobile.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -22,8 +23,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -154,28 +155,70 @@ private fun Composer(
                     AttachedFiles(state.attachments, model, available, session.canStop)
                 }
                 val hint = if (compact && largeText) "Message…" else "Message ${session.ai.displayName}…"
-                if (!compact) Field(draft, edit, hint, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                    lines = if (state.attachments.isNotEmpty() && largeText) 2 else 4)
-                Row(
-                    Modifier.fillMaxWidth().padding(16.dp, 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Tool("plus", "Attach files", attach)
-                    Tool("bolt", "Quick commands", commands)
-                    if (compact) Field(draft, edit, hint, Modifier.weight(1f), lines = if (largeText || available < 220.dp) 1 else 2)
-                    else Spacer(Modifier.weight(1f))
-                    val button = Modifier.widthIn(min = 92.dp)
-                    if (session.canStop) {
-                        Action("Stop", button, enabled = state.pendingAction == null, icon = "stop", onClick = model::stop)
-                    } else {
-                        Action("Send", button, primary = true, enabled = state.canSend(draft) && state.pendingAction == null, icon = "send") {
-                            model.sendPrompt(draft)
-                            edit("")
-                        }
-                    }
+                val lines = when {
+                    compact -> if (largeText || available < 220.dp) 1 else 2
+                    state.attachments.isNotEmpty() && largeText -> 2
+                    else -> 4
                 }
+                PromptRow(
+                    compact,
+                    field = { Field(draft, edit, hint, lines = lines, singleLine = false) },
+                    tools = {
+                        Tool("plus", "Attach files", attach)
+                        Tool("bolt", "Quick commands", commands)
+                    },
+                    button = {
+                        val button = Modifier.widthIn(min = 92.dp)
+                        if (session.canStop) {
+                            Action("Stop", button, enabled = state.pendingAction == null, icon = "stop", onClick = model::stop)
+                        } else {
+                            Action("Send", button, primary = true, enabled = state.canSend(draft) && state.pendingAction == null, icon = "send") {
+                                model.sendPrompt(draft)
+                                edit("")
+                            }
+                        }
+                    },
+                )
             }
+        }
+    }
+}
+
+// The keyboard makes the chat short enough for the compact form. The field is the same node in both forms, because a new one
+// would lose focus and close the keyboard again.
+@Composable
+private fun PromptRow(
+    compact: Boolean,
+    field: @Composable () -> Unit,
+    tools: @Composable RowScope.() -> Unit,
+    button: @Composable () -> Unit,
+) {
+    Layout(
+        content = {
+            Box { field() }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), content = tools)
+            Box { button() }
+        },
+        modifier = Modifier.fillMaxWidth().padding(16.dp, 4.dp),
+    ) { (fieldPart, toolsPart, buttonPart), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val gap = 4.dp.roundToPx()
+        val width = constraints.maxWidth
+        val toolRow = toolsPart.measure(loose)
+        val action = buttonPart.measure(loose)
+        val fieldWidth = if (compact) (width - toolRow.width - action.width - 2 * gap).coerceAtLeast(0) else width
+        val prompt = fieldPart.measure(loose.copy(minWidth = fieldWidth, maxWidth = fieldWidth))
+        val rowHeight = maxOf(toolRow.height, action.height, if (compact) prompt.height else 0)
+        val rowTop = if (compact) 0 else 4.dp.roundToPx() + prompt.height + 4.dp.roundToPx()
+        fun centered(height: Int) = rowTop + (rowHeight - height) / 2
+        layout(width, rowTop + rowHeight) {
+            if (compact) {
+                prompt.placeRelative(toolRow.width + gap, centered(prompt.height))
+            } else {
+                prompt.placeRelative(0, 4.dp.roundToPx())
+            }
+            toolRow.placeRelative(0, centered(toolRow.height))
+            action.placeRelative(width - action.width, centered(action.height))
         }
     }
 }
