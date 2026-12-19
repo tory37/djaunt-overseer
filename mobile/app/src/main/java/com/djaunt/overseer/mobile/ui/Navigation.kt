@@ -24,6 +24,7 @@ import com.djaunt.overseer.mobile.TappedSession
 import com.djaunt.overseer.mobile.api.*
 import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.lock.*
+import com.djaunt.overseer.mobile.notices.NotificationsScreenModel
 import com.djaunt.overseer.mobile.screens.*
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import com.djaunt.overseer.mobile.update.*
@@ -108,6 +109,7 @@ class Models(
     val pairing: PairingScreenModel,
     val lock: AppLockScreenModel,
     val updates: UpdateScreenModel,
+    val notifications: NotificationsScreenModel,
     val chat: (String) -> ChatScreenModel?,
     val terminal: (String) -> TerminalScreenModel?,
     val create: () -> NewSessionScreenModel?,
@@ -217,7 +219,8 @@ private fun Unlocked(
                     { if (page == Page.Search) back() else nav.go(Page.Search) },
                     usage, openUsage,
                 )
-                Page.Settings -> Preferences(models.lock, models.updates, name, choose, { computers = true }, openUsage, back)
+                Page.Settings -> Preferences(models.lock, models.updates, models.notifications, name, choose,
+                    { computers = true }, openUsage, back)
                 Page.Usage -> if (usage == null) Repair(back, pair)
                     else Usage(usage, back, (list.status as? SessionListStatus.Unavailable)?.failure)
                 Page.Create -> {
