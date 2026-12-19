@@ -119,8 +119,9 @@ Then send `when`:
 
 ### Starting
 
-- `folder` must be one of `folders` (recent) or `projects` (all in the user's main folders, sorted), character for character. A folder can be in both.
+- `folder` must be one of `folders` (recent) or `projects` (those in the user's main folders, sorted, up to 500), character for character. A folder can be in both.
 - `newFolder`: `{place, name}` makes a folder and starts in it. `place` must be one of `places`, character for character. `name` is one folder name of up to 100 characters that Windows can store, not starting with `-`, `.` or `$`. `folderExists`: the name is taken. `folder` is ignored.
+- A main folder that can't be read within 5 seconds, such as one on a lost drive, is left out of `projects` and `places`.
 - `projects` and `places` are empty until the user sets a main folder in Overseer's settings, and missing from an older host.
 - `name`: one line, up to 100 characters, not starting with `-`. `prompt`: up to 8,000 characters. Line breaks in a first prompt become spaces.
 - `commands` are the user's saved prompts. Ask for each of `parameters` and replace `{parameter}` in `prompt` before sending it.
@@ -179,6 +180,7 @@ When Claude's sign-in on the computer has run out, its answer in the chat is a m
 
 - `codeIncomplete`: not a whole code. The same link still works.
 - `signInFailed`: Claude refused the code, or the sign-in is over. Start again with a new link.
+- If the answer to `code` is lost, send it again with the same `requestId`. The link still works.
 - One sign-in runs at a time. A new one ends the one before, also another phone's. It ends by itself after 10 minutes.
 - Show or keep the code nowhere, and never log it.
 - It signs in the whole computer. Nothing is sent again by itself, so let the user send the failed prompt once more.

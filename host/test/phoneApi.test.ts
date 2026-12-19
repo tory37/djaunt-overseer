@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatMessage, PhoneSession } from "../src/phoneProtocol";
 import { CliNote, LiveSocket, Phone, PhoneRig, SIGN_IN_CODE } from "./phoneRig";
 import { waitUntil } from "./testTerminal";
@@ -343,6 +343,21 @@ describe("project folders", () => {
     expect(status).toBe(200);
     expect((await startedNote(body.sessionId)).cwd).toBe(path.join(code, "My new app"));
     expect((await phone.startSession({ folder: undefined, newFolder })).body.error).toBe("folderExists");
+  });
+
+  it("are gone again after a failed start, unless something is in them", async () => {
+    const newFolder = { place: code, name: "unlucky" };
+    const made = path.join(code, "unlucky");
+    const startSession = vi.spyOn(rig["host"], "startSession");
+    startSession.mockRejectedValueOnce(new Error("no"));
+    expect((await phone.startSession({ newFolder })).status).toBe(500);
+    expect(fs.existsSync(made)).toBe(false);
+    startSession.mockImplementationOnce(async () => {
+      fs.writeFileSync(path.join(made, "kept.txt"), "");
+      throw new Error("no");
+    });
+    expect((await phone.startSession({ newFolder })).status).toBe(500);
+    expect(fs.readdirSync(made)).toEqual(["kept.txt"]);
   });
 
   it("are not made outside the offered places or with an odd name", async () => {

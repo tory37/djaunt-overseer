@@ -253,6 +253,7 @@ export class PhoneService implements PhoneAccess {
 
   revokePhone(phoneId: string): void {
     this.server?.disconnect(phoneId);
+    this.signIn.cancelOf(phoneId);
     try {
       this.phones.remove(phoneId);
     } catch (error) {

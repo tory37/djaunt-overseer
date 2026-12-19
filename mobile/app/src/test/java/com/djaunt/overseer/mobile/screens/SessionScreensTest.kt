@@ -225,6 +225,24 @@ class SessionScreensTest {
     }
 
     @Test
+    fun aSignInCodeWhoseAnswerGotLostIsSentAgainAsTheSameRequest() = runTest(main.dispatcher) {
+        val api = FakeHostApi()
+        api.signInLinks += Result.success(SignInLink("one", "https://claude.ai/one"))
+        repeat(4) { api.signInAnswers += unanswered<Unit>() }
+        api.signInAnswers += Result.success(Unit)
+        val screen = ClaudeSignInViewModel(api)
+        runCurrent()
+        screen.submit("a#b")
+        advanceTimeBy(10_000)
+        assertEquals(SignInState.NeedsCode("https://claude.ai/one", HostFailure.Unreachable), screen.state.value)
+        screen.submit(" a#b")
+        runCurrent()
+        assertEquals(SignInState.Done, screen.state.value)
+        assertEquals(5, api.signInCodes.size)
+        assertEquals(1, api.signInCodes.toSet().size)
+    }
+
+    @Test
     fun optionsThatCannotBeReadSayWhy() = runTest(main.dispatcher) {
         val api = FakeHostApi().apply { options = unanswered() }
         val screen = NewSessionViewModel(api)

@@ -1,6 +1,7 @@
-import { ChildProcess, spawn } from "child_process";
+import { ChildProcess, execFile, spawn } from "child_process";
 import { randomUUID } from "crypto";
 import * as os from "os";
+import * as path from "path";
 import { withoutParentAppEnv } from "./hiddenStart";
 import { PhoneError } from "./phoneProtocol";
 
@@ -39,6 +40,16 @@ function startProgram({ file, args }: SignInProgram): ChildProcess {
   const env = { ...withoutParentAppEnv(process.env), BROWSER: "true" };
   const isBatchFile = BATCH_FILE.test(file);
   return spawn(isBatchFile ? `"${file}"` : file, args, { cwd: os.homedir(), env, windowsHide: true, shell: isBatchFile, stdio: ["pipe", "pipe", "ignore"] });
+}
+
+// A batch file runs Claude in a program of its own, which neither its shell's end nor a closed input would stop.
+function endWithChildren(program: ChildProcess): void {
+  if (process.platform === "win32" && program.pid !== undefined && program.exitCode === null) {
+    const taskkillPath = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+    execFile(taskkillPath, ["/pid", String(program.pid), "/t", "/f"], { windowsHide: true }, () => program.kill());
+  } else {
+    program.kill();
+  }
 }
 
 function linkIn(output: string): string | undefined {
@@ -123,9 +134,13 @@ export class ClaudeSignIn {
     const signIn = this.current;
     if (signIn !== undefined && signIn.signInId === signInId) {
       this.forget(signIn);
-      // A batch file's Claude outlives its shell, and ends when its input does.
-      signIn.program.stdin?.end();
-      signIn.program.kill();
+      endWithChildren(signIn.program);
+    }
+  }
+
+  cancelOf(phoneId: string): void {
+    if (this.current?.phoneId === phoneId) {
+      this.cancel();
     }
   }
 

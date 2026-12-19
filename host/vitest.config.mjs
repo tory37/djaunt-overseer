@@ -2,7 +2,8 @@ import { defineConfig } from "vitest/config";
 
 // These start PowerShell many times, which is enough to make the timed tests of other files fail.
 const HEAVY_TESTS = ["test/takeOver.test.ts"];
-const shared = { setupFiles: ["test/fixtures/refuseTailscale.js"], testTimeout: 30_000 };
+// The host gives a session that is still starting up to 10 seconds to end.
+const shared = { setupFiles: ["test/fixtures/refuseTailscale.js"], testTimeout: 30_000, hookTimeout: 30_000 };
 
 export default defineConfig({
   test: {

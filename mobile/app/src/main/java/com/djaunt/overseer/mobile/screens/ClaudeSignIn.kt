@@ -38,13 +38,14 @@ interface ClaudeSignInScreenModel {
     fun submit(code: String)
 }
 
-/** Signs the computer in to Claude from the phone. The code is never kept or logged. */
+/** Signs the computer in to Claude from the phone. The code is never saved or logged. */
 class ClaudeSignInViewModel(
     private val api: HostApi,
     private val newRequest: () -> RepeatableRequest = ::RepeatableRequest,
 ) : ViewModel(), ClaudeSignInScreenModel {
     private val _state = MutableStateFlow<SignInState>(SignInState.GettingLink)
     private var link: SignInLink? = null
+    private var unanswered: Pair<String, RepeatableRequest>? = null
     override val state: StateFlow<SignInState> = _state
 
     init {
@@ -62,18 +63,26 @@ class ClaudeSignInViewModel(
         if (_state.value !is SignInState.NeedsCode || current == null || code.isBlank()) {
             return
         }
+        // A code works once. If its answer got lost, the same request gets that answer.
+        val request = unanswered?.takeIf { (sentCode) -> sentCode == code.trim() }?.second ?: newRequest()
+        unanswered = code.trim() to request
         _state.value = SignInState.Checking
         viewModelScope.launch {
             _state.value = try {
-                newRequest().send { requestId -> api.finishSignIn(SignInCodeRequest(requestId, current.signInId, code.trim())) }
+                request.send { requestId -> api.finishSignIn(SignInCodeRequest(requestId, current.signInId, code.trim())) }
+                unanswered = null
                 SignInState.Done
             } catch (error: HostException) {
+                if (error.failure != HostFailure.Unreachable) {
+                    unanswered = null
+                }
                 if (error.isLinkStillGood()) SignInState.NeedsCode(current.url, error.failure) else SignInState.Failed(error.failure)
             }
         }
     }
 
     private fun getLink() {
+        unanswered = null
         _state.value = SignInState.GettingLink
         viewModelScope.launch {
             _state.value = try {
@@ -84,5 +93,6 @@ class ClaudeSignInViewModel(
         }
     }
 
-    private fun HostException.isLinkStillGood() = (failure as? HostFailure.Refused)?.code == HostErrorCode.CodeIncomplete
+    private fun HostException.isLinkStillGood() =
+        failure == HostFailure.Unreachable || (failure as? HostFailure.Refused)?.code == HostErrorCode.CodeIncomplete
 }
