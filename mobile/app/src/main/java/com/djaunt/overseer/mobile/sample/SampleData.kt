@@ -219,6 +219,15 @@ object SampleData {
     val newSession = NewSessionState(
         options = OptionsStatus.Ready,
         folders = listOf("C:\\Code\\payments-api", "C:\\Code\\webhooks", "C:\\Code\\ledger"),
+        projects = listOf(
+            "C:\\Code\\Games\\maze",
+            "C:\\Code\\Games\\tiny-racer",
+            "C:\\Code\\ledger",
+            "C:\\Code\\payments-api",
+            "C:\\Code\\webhooks",
+            "C:\\Code\\Websites\\portfolio",
+        ),
+        places = listOf("C:\\Code", "C:\\Code\\Games", "C:\\Code\\Websites"),
         ais = listOf(Ai.Claude, Ai.Gpt, Ai.Antigravity),
         commands = commands,
         folder = "C:\\Code\\payments-api",

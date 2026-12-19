@@ -25,6 +25,7 @@ import com.djaunt.overseer.mobile.pairing.PairedPc
 import com.djaunt.overseer.mobile.pairing.PairedPcStore
 import com.djaunt.overseer.mobile.pairing.TokenCipher
 import com.djaunt.overseer.mobile.screens.ChatViewModel
+import com.djaunt.overseer.mobile.screens.ClaudeSignInViewModel
 import com.djaunt.overseer.mobile.screens.NewSessionViewModel
 import com.djaunt.overseer.mobile.screens.PairingViewModel
 import com.djaunt.overseer.mobile.screens.PcListViewModel
@@ -108,6 +109,8 @@ class AppContainer(context: Context) {
     }
 
     fun newSession(): NewSessionViewModel? = selectedApi()?.let { NewSessionViewModel(it) }
+
+    fun claudeSignIn(): ClaudeSignInViewModel? = selectedApi()?.let { ClaudeSignInViewModel(it) }
 
     fun terminal(sessionId: String): TerminalViewModel? = selectedApi()?.let { TerminalViewModel(sessionId, it, connection) }
 

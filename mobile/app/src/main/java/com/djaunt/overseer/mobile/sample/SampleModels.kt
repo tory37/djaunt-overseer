@@ -17,6 +17,9 @@ import com.djaunt.overseer.mobile.notices.NoticeSetup
 import com.djaunt.overseer.mobile.notices.NoticeTest
 import com.djaunt.overseer.mobile.notices.NotificationsScreenModel
 import com.djaunt.overseer.mobile.notices.NotificationsState
+import com.djaunt.overseer.mobile.screens.SignInState
+import com.djaunt.overseer.mobile.screens.FolderDraft
+import com.djaunt.overseer.mobile.screens.ClaudeSignInScreenModel
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.NewSessionScreenModel
@@ -137,7 +140,12 @@ class SampleNewSession(initial: NewSessionState = SampleData.newSession) : NewSe
 
     override fun loadOptions() = Unit
 
-    override fun chooseFolder(folder: String) = state.update { it.copy(folder = folder) }
+    override fun chooseFolder(folder: String) = state.update { it.copy(folder = folder, newFolder = null) }
+
+    override fun makeFolderIn(place: String) =
+        state.update { it.copy(newFolder = it.newFolder?.copy(place = place) ?: FolderDraft(place)) }
+
+    override fun setFolderName(name: String) = state.update { it.copy(newFolder = it.newFolder?.copy(name = name)) }
 
     override fun chooseAi(ai: Ai) = state.update { it.copy(ai = ai) }
 
@@ -146,6 +154,18 @@ class SampleNewSession(initial: NewSessionState = SampleData.newSession) : NewSe
     override fun setPrompt(prompt: String) = state.update { it.copy(prompt = prompt) }
 
     override fun start() = Unit
+}
+
+class SampleClaudeSignIn(initial: SignInState = SignInState.NeedsCode("https://claude.ai/oauth/authorize")) : ClaudeSignInScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun start() {
+        state.value = SignInState.GettingLink
+    }
+
+    override fun submit(code: String) {
+        state.value = SignInState.Checking
+    }
 }
 
 class SampleTerminal(initial: TerminalStatus = TerminalStatus.Attached) : TerminalScreenModel {

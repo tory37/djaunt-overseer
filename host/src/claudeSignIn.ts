@@ -129,12 +129,6 @@ export class ClaudeSignIn {
     }
   }
 
-  cancelOf(phoneId: string, signInId: unknown): void {
-    if (this.current?.phoneId === phoneId && this.current.signInId === signInId) {
-      this.cancel();
-    }
-  }
-
   private forget(signIn: SignIn): void {
     clearTimeout(signIn.expiry);
     if (this.current === signIn) {

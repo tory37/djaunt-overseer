@@ -114,7 +114,6 @@
     },
     "POST /v1/sign-in": { "signInId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e71", "url": "https://claude.ai/oauth/authorize?state=x" },
     "POST /v1/sign-in/code": {},
-    "POST /v1/sign-in/cancel": {},
     "GET /v1/start-options": {
       "folders": ["C:\\Code\\app"],
       "projects": ["C:\\Code\\app"],

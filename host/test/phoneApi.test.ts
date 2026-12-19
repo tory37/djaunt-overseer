@@ -390,14 +390,14 @@ describe("signing in to Claude", () => {
     expect(rig.logLines.join("\n")).not.toContain("-code#");
   });
 
-  it("belongs to the phone that asked, and ends when that phone cancels", async () => {
+  it("belongs to the phone that asked, and a new one ends it", async () => {
     const other = await rig.pair("Other");
     const { body } = await phone.post("/v1/sign-in");
     expect((await finish(other, body.signInId, SIGN_IN_CODE)).body.error).toBe("signInFailed");
-    await other.post("/v1/sign-in/cancel", { signInId: body.signInId });
-    await phone.post("/v1/sign-in/cancel", { signInId: body.signInId });
+    const newer = await phone.post("/v1/sign-in");
     expect((await finish(phone, body.signInId, SIGN_IN_CODE)).body.error).toBe("signInFailed");
-    expect(seen()).toEqual(["started"]);
+    expect(seen()).toEqual(["started", "started"]);
+    expect((await finish(phone, newer.body.signInId, SIGN_IN_CODE)).status).toBe(200);
   });
 });
 

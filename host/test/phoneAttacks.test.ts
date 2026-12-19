@@ -59,7 +59,6 @@ describe("tokens", () => {
       ["GET", "/v1/start-options"],
       ["POST", "/v1/sign-in"],
       ["POST", "/v1/sign-in/code"],
-      ["POST", "/v1/sign-in/cancel"],
       ["POST", "/v1/files?name=a.txt"],
       ["POST", "/v1/notifications"],
       ["POST", "/v1/notifications/test"],

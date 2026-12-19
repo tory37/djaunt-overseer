@@ -10,6 +10,11 @@ interface HostApi {
 
     suspend fun start(request: StartRequest): String
 
+    /** Starts Claude's own sign-in on the computer, which can take some seconds. */
+    suspend fun startSignIn(): SignInLink
+
+    suspend fun finishSignIn(request: SignInCodeRequest)
+
     suspend fun messages(sessionId: String, before: String? = null): ChatPage
 
     suspend fun prompt(sessionId: String, request: PromptRequest)

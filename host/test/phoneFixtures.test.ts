@@ -132,7 +132,6 @@ describe("the sample API messages", () => {
     const answers: Record<string, Answer> = {
       "POST /v1/sign-in": signIn,
       "POST /v1/sign-in/code": await phone.post("/v1/sign-in/code", { requestId: randomUUID(), signInId: signIn.body.signInId, code: SIGN_IN_CODE }),
-      "POST /v1/sign-in/cancel": await phone.post("/v1/sign-in/cancel", { signInId: signIn.body.signInId }),
       "POST /v1/pair": paired,
       "POST /v1/sessions": started,
       "GET /v1/status": await phone.get("/v1/status"),

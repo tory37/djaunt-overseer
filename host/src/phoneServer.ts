@@ -335,11 +335,6 @@ export class PhoneServer {
           return {};
         });
       }
-      case "POST /v1/sign-in/cancel": {
-        const { signInId } = await readBody(request);
-        this.options.signIn.cancelOf(phoneId, signInId);
-        return {};
-      }
       case "GET /v1/start-options":
         return sessions.startOptions();
       case "POST /v1/sessions": {

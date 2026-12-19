@@ -90,6 +90,12 @@ class HostClient(private val router: HostRouter) {
         override suspend fun start(request: StartRequest): String =
             actionHttp.exchange(request("/v1/sessions").post(bodyOf(request)).build()) { decode<StartAnswer>(it) }.sessionId
 
+        override suspend fun startSignIn(): SignInLink =
+            actionHttp.exchange(request("/v1/sign-in").post("{}".toRequestBody(JSON_TYPE)).build()) { decode(it) }
+
+        override suspend fun finishSignIn(request: SignInCodeRequest) =
+            actionHttp.exchange(request("/v1/sign-in/code").post(bodyOf(request)).build()) { }
+
         override suspend fun messages(sessionId: String, before: String?): ChatPage = get("/v1/sessions") {
             addPathSegment(sessionId).addPathSegment("messages")
             before?.let { addQueryParameter("before", it) }

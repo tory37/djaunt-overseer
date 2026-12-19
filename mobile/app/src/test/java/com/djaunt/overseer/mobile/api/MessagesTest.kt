@@ -37,6 +37,8 @@ class MessagesTest {
             "GET /v1/asks" to serializer<AsksAnswer>(),
             "POST /v1/sessions/:id/asks/:askId/answer" to serializer<NoContent>(),
             "GET /v1/usage" to serializer<UsageAnswer>(),
+            "POST /v1/sign-in" to serializer<SignInLink>(),
+            "POST /v1/sign-in/code" to serializer<NoContent>(),
             "GET /v1/start-options" to serializer<StartOptions>(),
             "GET /v1/sessions/:id/messages" to serializer<ChatPage>(),
             "POST /v1/sessions" to serializer<StartAnswer>(),

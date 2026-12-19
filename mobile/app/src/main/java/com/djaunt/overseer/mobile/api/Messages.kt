@@ -73,7 +73,10 @@ enum class HostErrorCode(override val wireName: String) : WireNamed {
     CantTakeOver("cantTakeOver"),
     ChatChanged("chatChanged"),
     CliNotInstalled("cliNotInstalled"),
+    CodeIncomplete("codeIncomplete"),
+    FolderExists("folderExists"),
     FolderMissing("folderMissing"),
+    FolderNotMade("folderNotMade"),
     FolderNotOffered("folderNotOffered"),
     Internal("internal"),
     NotAtPrompt("notAtPrompt"),
@@ -81,6 +84,7 @@ enum class HostErrorCode(override val wireName: String) : WireNamed {
     NotHosted("notHosted"),
     NotRunning("notRunning"),
     PairingRefused("pairingRefused"),
+    SignInFailed("signInFailed"),
     TakeOverStarted("takeOverStarted"),
     TooLarge("tooLarge"),
     TooManyRequests("tooManyRequests"),
@@ -189,11 +193,39 @@ data class SessionsAnswer(val sessions: List<PhoneSession>)
 @Serializable
 data class SavedCommand(val name: String, val prompt: String, val parameters: List<String>)
 
+/** [folders] were used lately. [projects] are all in the user's main folders, and [places] are where a new folder can go. */
 @Serializable
-data class StartOptions(val folders: List<String>, val ais: List<Ai>, val commands: List<SavedCommand>)
+data class StartOptions(
+    val folders: List<String>,
+    val ais: List<Ai>,
+    val commands: List<SavedCommand>,
+    val projects: List<String> = emptyList(),
+    val places: List<String> = emptyList(),
+)
 
 @Serializable
-data class StartRequest(val requestId: String, val folder: String, val cli: Ai, val name: String? = null, val prompt: String? = null)
+data class NewFolder(val place: String, val name: String)
+
+/** Has either a [folder] or a [newFolder]. */
+@Serializable
+data class StartRequest(
+    val requestId: String,
+    val cli: Ai,
+    val folder: String? = null,
+    val newFolder: NewFolder? = null,
+    val name: String? = null,
+    val prompt: String? = null,
+)
+
+@Serializable
+data class SignInLink(val signInId: String, val url: String) {
+    override fun toString() = "SignInLink"
+}
+
+@Serializable
+data class SignInCodeRequest(val requestId: String, val signInId: String, val code: String) {
+    override fun toString() = "SignInCodeRequest"
+}
 
 @Serializable
 data class StartAnswer(val sessionId: String)
@@ -349,7 +381,7 @@ sealed interface ChatMessage {
 
     @Serializable
     @SerialName("assistant")
-    data class Assistant(override val id: String, override val atMs: Long?, val text: String, val isTruncated: Boolean = false) : ChatMessage
+    data class Assistant(override val id: String, override val atMs: Long?, val text: String, val isTruncated: Boolean = false, val needsSignIn: Boolean = false) : ChatMessage
 
     @Serializable
     @SerialName("notice")

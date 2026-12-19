@@ -63,7 +63,6 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `POST /v1/notifications/test` | `{}` | `{}` |
 | `POST /v1/sign-in` | | `{signInId, url}`, up to about 20 seconds later |
 | `POST /v1/sign-in/code` | `{requestId, signInId, code}` | `{}`, up to about 45 seconds later |
-| `POST /v1/sign-in/cancel` | `{signInId}` | `{}` |
 | `GET /v1/start-options` | | `{folders, projects, places, ais, commands}` |
 | `POST /v1/sessions` | `{requestId, folder or newFolder, cli, name?, prompt?}` | `{sessionId}` |
 | `GET /v1/sessions/:id/messages?before=&limit=` | | `{messages, before, after}` |

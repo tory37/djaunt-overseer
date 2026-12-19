@@ -18,6 +18,8 @@ import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.PromptRequest
 import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.api.SignInCodeRequest
+import com.djaunt.overseer.mobile.api.SignInLink
 import com.djaunt.overseer.mobile.api.StartOptions
 import com.djaunt.overseer.mobile.api.StartRequest
 import com.djaunt.overseer.mobile.api.TakeOverCheck
@@ -65,6 +67,9 @@ class FakeHostApi : HostApi {
     val uploadAnswers = ArrayDeque<Result<String>?>()
     val starts = mutableListOf<StartRequest>()
     val startAnswers = ArrayDeque<Result<String>>()
+    val signInLinks = ArrayDeque<Result<SignInLink>>()
+    val signInCodes = mutableListOf<SignInCodeRequest>()
+    val signInAnswers = ArrayDeque<Result<Unit>>()
     val actions = mutableListOf<String>()
     val actionAnswers = ArrayDeque<Result<Unit>>()
     val takeOvers = mutableListOf<TakeOverRequest>()
@@ -89,6 +94,13 @@ class FakeHostApi : HostApi {
     override suspend fun start(request: StartRequest): String {
         starts += request
         return (startAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
+    }
+
+    override suspend fun startSignIn() = (signInLinks.removeFirstOrNull() ?: unanswered()).getOrThrow()
+
+    override suspend fun finishSignIn(request: SignInCodeRequest) {
+        signInCodes += request
+        (signInAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
     }
 
     override suspend fun messages(sessionId: String, before: String?) = (pages[before]?.removeFirstOrNull() ?: unanswered()).getOrThrow()

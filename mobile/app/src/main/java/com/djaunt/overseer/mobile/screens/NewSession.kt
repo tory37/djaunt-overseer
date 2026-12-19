@@ -6,6 +6,7 @@ import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.HostApi
 import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
+import com.djaunt.overseer.mobile.api.NewFolder
 import com.djaunt.overseer.mobile.api.RepeatableRequest
 import com.djaunt.overseer.mobile.api.SavedCommand
 import com.djaunt.overseer.mobile.api.StartRequest
@@ -16,6 +17,8 @@ import kotlinx.coroutines.launch
 
 const val MAX_SESSION_NAME_CHARS = 100
 const val MAX_FIRST_PROMPT_CHARS = 8_000
+const val MAX_FOLDER_NAME_CHARS = 100
+private const val NOT_IN_FOLDER_NAMES = "<>:\"/\\|?*`'"
 
 sealed interface OptionsStatus {
     data object Loading : OptionsStatus
@@ -36,10 +39,26 @@ sealed interface StartStatus {
     data class Failed(val failure: HostFailure) : StartStatus
 }
 
-/** [folders] can be empty: the computer offers only folders it used lately. */
+/** The folder to make for the session, in one of the computer's [NewSessionState.places]. */
+data class FolderDraft(val place: String, val name: String = "") {
+    /** Whether the name looks right. The computer decides, and knows more names that Windows can't have. */
+    val isNameAllowed: Boolean
+        get() = name.trim().let { name ->
+            name.isNotEmpty() && name.length <= MAX_FOLDER_NAME_CHARS && name.first() !in "-.$" && name.last() != '.' &&
+                name.none { it.isISOControl() || it in NOT_IN_FOLDER_NAMES }
+        }
+}
+
+/**
+ * [folders] were used lately, and [projects] are all in the user's main folders. Either can be empty, and a folder can be in both.
+ * [places] is empty when no folder can be made. The session starts in [newFolder] if there is one, and otherwise in [folder].
+ */
 data class NewSessionState(
     val options: OptionsStatus = OptionsStatus.Loading,
     val folders: List<String> = emptyList(),
+    val projects: List<String> = emptyList(),
+    val places: List<String> = emptyList(),
+    val newFolder: FolderDraft? = null,
     val ais: List<Ai> = emptyList(),
     val commands: List<SavedCommand> = emptyList(),
     val folder: String? = null,
@@ -52,8 +71,16 @@ data class NewSessionState(
         get() = name.trim().length <= MAX_SESSION_NAME_CHARS && !name.trim().startsWith("-") && name.none { it.isISOControl() }
     val isPromptAllowed: Boolean
         get() = prompt.trim().length <= MAX_FIRST_PROMPT_CHARS
+    val hasFolder: Boolean
+        get() = newFolder?.isNameAllowed ?: (folder != null)
     val canStart: Boolean
-        get() = folder != null && ai != null && isNameAllowed && isPromptAllowed && start != StartStatus.Starting && start !is StartStatus.Started
+        get() = hasFolder && ai != null && isNameAllowed && isPromptAllowed && start != StartStatus.Starting && start !is StartStatus.Started
+}
+
+/** The folders whose path has every word of [query], in their own order. */
+fun foldersMatching(folders: List<String>, query: String): List<String> {
+    val words = query.trim().split(Regex("\\s+"))
+    return folders.filter { folder -> words.all { folder.contains(it, ignoreCase = true) } }
 }
 
 interface NewSessionScreenModel {
@@ -61,7 +88,13 @@ interface NewSessionScreenModel {
 
     fun loadOptions()
 
+    /** Also drops a new folder that was being named. */
     fun chooseFolder(folder: String)
+
+    /** Starts in a new folder at [place] instead. Another place keeps the name. */
+    fun makeFolderIn(place: String)
+
+    fun setFolderName(name: String)
 
     fun chooseAi(ai: Ai)
 
@@ -89,15 +122,19 @@ class NewSessionViewModel(
         _state.update { it.copy(options = OptionsStatus.Loading) }
         viewModelScope.launch {
             try {
-                val (folders, offeredAis, commands) = api.startOptions()
+                val (folders, offeredAis, commands, projects, places) = api.startOptions()
                 val ais = offeredAis - Ai.Unknown
+                val offeredFolders = folders + projects
                 _state.update {
                     it.copy(
                         options = OptionsStatus.Ready,
                         folders = folders,
+                        projects = projects,
+                        places = places,
+                        newFolder = it.newFolder?.takeIf { draft -> draft.place in places },
                         ais = ais,
                         commands = commands,
-                        folder = it.folder?.takeIf { folder -> folder in folders } ?: folders.firstOrNull(),
+                        folder = it.folder?.takeIf { folder -> folder in offeredFolders } ?: offeredFolders.firstOrNull(),
                         ai = it.ai?.takeIf { ai -> ai in ais } ?: ais.firstOrNull(),
                     )
                 }
@@ -107,7 +144,12 @@ class NewSessionViewModel(
         }
     }
 
-    override fun chooseFolder(folder: String) = _state.update { it.copy(folder = folder) }
+    override fun chooseFolder(folder: String) = _state.update { it.copy(folder = folder, newFolder = null) }
+
+    override fun makeFolderIn(place: String) =
+        _state.update { it.copy(newFolder = it.newFolder?.copy(place = place) ?: FolderDraft(place)) }
+
+    override fun setFolderName(name: String) = _state.update { it.copy(newFolder = it.newFolder?.copy(name = name)) }
 
     override fun chooseAi(ai: Ai) = _state.update { it.copy(ai = ai) }
 
@@ -117,10 +159,18 @@ class NewSessionViewModel(
 
     override fun start() {
         val form = _state.value
-        if (!form.canStart || form.folder == null || form.ai == null) {
+        if (!form.canStart || form.ai == null) {
             return
         }
-        val content = StartRequest("", form.folder, form.ai, form.name.trim().ifEmpty { null }, form.prompt.trim().ifEmpty { null })
+        val newFolder = form.newFolder?.let { NewFolder(it.place, it.name.trim()) }
+        val content = StartRequest(
+            requestId = "",
+            cli = form.ai,
+            folder = form.folder.takeIf { newFolder == null },
+            newFolder = newFolder,
+            name = form.name.trim().ifEmpty { null },
+            prompt = form.prompt.trim().ifEmpty { null },
+        )
         val request = lastTry?.takeIf { (triedContent) -> triedContent == content }?.second ?: newRequest()
         lastTry = content to request
         _state.update { it.copy(start = StartStatus.Starting) }

@@ -8,8 +8,11 @@ import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.LiveEvent
 import com.djaunt.overseer.mobile.api.LiveRequest
+import com.djaunt.overseer.mobile.api.NewFolder
 import com.djaunt.overseer.mobile.api.SavedCommand
 import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.api.SignInLink
+import com.djaunt.overseer.mobile.api.StartOptions
 import com.djaunt.overseer.mobile.phoneSession
 import com.djaunt.overseer.mobile.refused
 import com.djaunt.overseer.mobile.unanswered
@@ -163,6 +166,62 @@ class SessionScreensTest {
         runCurrent()
         assertEquals(listOf(Ai.Claude, Ai.Gpt), api.starts.map { it.cli })
         assertTrue(api.starts[0].requestId != api.starts[1].requestId)
+    }
+
+    @Test
+    fun aSessionCanStartInAnyProjectOrInANewFolder() = runTest(main.dispatcher) {
+        val api = FakeHostApi()
+        api.options = Result.success(StartOptions(emptyList(), listOf(Ai.Claude), emptyList(), listOf("C:\\Code\\a", "C:\\Code\\b"), listOf("C:\\Code", "C:\\Code\\Games")))
+        api.startAnswers += refused<String>(HostErrorCode.FolderExists)
+        api.startAnswers += refused<String>(HostErrorCode.FolderExists)
+        val screen = NewSessionViewModel(api)
+        runCurrent()
+        assertEquals("C:\\Code\\a", screen.state.value.folder)
+        screen.makeFolderIn("C:\\Code")
+        for (name in listOf("", " ", "a/b", "a:b", "..", "-x", ".git", "x.", "a\nb", "x".repeat(101))) {
+            screen.setFolderName(name)
+            assertFalse(name, screen.state.value.canStart)
+        }
+        screen.setFolderName(" My app ")
+        screen.makeFolderIn("C:\\Code\\Games")
+        screen.start()
+        runCurrent()
+        screen.chooseFolder("C:\\Code\\b")
+        screen.start()
+        runCurrent()
+        assertEquals(listOf(null, "C:\\Code\\b"), api.starts.map { it.folder })
+        assertEquals(listOf(NewFolder("C:\\Code\\Games", "My app"), null), api.starts.map { it.newFolder })
+        assertEquals(listOf("C:\\Code\\Games\\maze"), foldersMatching(listOf("C:\\Code\\Games\\maze", "C:\\Code\\a"), "MAZE code"))
+    }
+
+    @Test
+    fun signingInToClaudeKeepsTheLinkForAHalfCodeAndNeedsANewOneAfterARefusal() = runTest(main.dispatcher) {
+        val api = FakeHostApi()
+        api.signInLinks += Result.success(SignInLink("one", "https://claude.ai/one"))
+        api.signInLinks += Result.success(SignInLink("two", "https://claude.ai/two"))
+        api.signInAnswers += refused<Unit>(HostErrorCode.CodeIncomplete)
+        api.signInAnswers += refused<Unit>(HostErrorCode.SignInFailed)
+        api.signInAnswers += unanswered<Unit>()
+        api.signInAnswers += Result.success(Unit)
+        val screen = ClaudeSignInViewModel(api)
+        runCurrent()
+        assertEquals(SignInState.NeedsCode("https://claude.ai/one"), screen.state.value)
+        screen.submit(" ")
+        screen.submit(" half ")
+        runCurrent()
+        assertEquals("https://claude.ai/one", (screen.state.value as SignInState.NeedsCode).url)
+        assertTrue((screen.state.value as SignInState.NeedsCode).problem is HostFailure.Refused)
+        screen.submit("a#b")
+        runCurrent()
+        assertTrue(screen.state.value is SignInState.Failed)
+        screen.start()
+        runCurrent()
+        screen.submit("c#d")
+        advanceTimeBy(5_000)
+        assertEquals(SignInState.Done, screen.state.value)
+        assertEquals(listOf("half", "a#b", "c#d", "c#d"), api.signInCodes.map { it.code })
+        assertEquals(listOf("one", "one", "two", "two"), api.signInCodes.map { it.signInId })
+        assertEquals(api.signInCodes[2].requestId, api.signInCodes[3].requestId)
     }
 
     @Test
