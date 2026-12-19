@@ -12,6 +12,7 @@ import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, snapshotPat
 import { FirebaseSender, PushSender } from "./firebaseSender";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
+import { ClaudeSignIn, SignInProgram } from "./claudeSignIn";
 import { PairedPhones, PairingDesk } from "./pairedPhones";
 import { OutsidePrograms, windowsPrograms } from "./outsidePrograms";
 import { ASK_HOLD_LIMIT_MS } from "./permissionHook";
@@ -41,6 +42,7 @@ const USAGE_CHECK_MS = 60_000;
 const PHONE_RETURN_MS = 10_000;
 const INSTALLED_CLIS_CACHE_MS = 5 * 60_000;
 const TAKE_OVER_CHECK_MS = 2_000;
+const SIGN_IN_LIFETIME_MS = 10 * 60_000;
 const TAKE_OVER_WAIT_LIMIT_MS = 4 * 60 * 60_000;
 const TAKE_OVER_START_LIMIT_MS = 30_000;
 // Long enough for every VS Code window to see it.
@@ -65,6 +67,7 @@ export interface PhoneServiceOptions {
   takeOverCheckMs: number;
   takeOverWaitLimitMs: number;
   takeOverStartLimitMs: number;
+  claudeSignInProgram: () => Promise<SignInProgram>;
   pushSender?: PushSender;
   finishedRestMs: number;
   nowMs: () => number;
@@ -100,6 +103,7 @@ export function phoneServiceOptions(): Omit<PhoneServiceOptions, "directory" | "
     takeOverCheckMs: TAKE_OVER_CHECK_MS,
     takeOverWaitLimitMs: TAKE_OVER_WAIT_LIMIT_MS,
     takeOverStartLimitMs: TAKE_OVER_START_LIMIT_MS,
+    claudeSignInProgram: async () => ({ file: await resolveCliBinary(CLAUDE_BINARY_NAME), args: ["auth", "login"] }),
     finishedRestMs: FINISHED_REST_MS,
     nowMs: Date.now,
   };
@@ -115,6 +119,7 @@ export class PhoneService implements PhoneAccess {
   private readonly moves: TakeOvers;
   private readonly uploads: PhoneUploads;
   private readonly notices: PhoneNotices;
+  private readonly signIn: ClaudeSignIn;
   private snapshot: PublishedSnapshot | undefined;
   private link: TailnetLink | undefined;
   private server: PhoneServer | undefined;
@@ -129,6 +134,7 @@ export class PhoneService implements PhoneAccess {
     const { directory, host, homes, nowMs } = options;
     this.phones = new PairedPhones(phonesPath(directory), nowMs);
     this.desk = new PairingDesk(nowMs);
+    this.signIn = new ClaudeSignIn({ findProgram: options.claudeSignInProgram, lifetimeMs: SIGN_IN_LIFETIME_MS });
     this.uploads = new PhoneUploads(uploadsFolderPath(directory), nowMs);
     this.snapshot = readSnapshot(directory);
     this.usageReader = new UsageReader({ claudeHome: homes.claude, codexHome: homes.codex, askAgy: options.askAgyUsage, nowMs });
@@ -201,6 +207,7 @@ export class PhoneService implements PhoneAccess {
     this.asks.releaseAll();
     this.server?.cutOff();
     this.moves.cancelAll();
+    this.signIn.cancel();
     this.link?.stop();
     this.link = undefined;
     this.savePhonesIfDue();
@@ -316,6 +323,7 @@ export class PhoneService implements PhoneAccess {
       takeOvers: this.moves,
       uploads: this.uploads,
       notices: this.notices,
+      signIn: this.signIn,
       identity: () => this.link?.identity,
       refreshSessions: async () => {
         await this.watch.check();

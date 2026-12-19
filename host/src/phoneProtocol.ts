@@ -18,7 +18,10 @@ export type PhoneErrorCode =
   | "cantTakeOver"
   | "chatChanged"
   | "cliNotInstalled"
+  | "codeIncomplete"
+  | "folderExists"
   | "folderMissing"
+  | "folderNotMade"
   | "folderNotOffered"
   | "internal"
   | "notAtPrompt"
@@ -26,6 +29,7 @@ export type PhoneErrorCode =
   | "notHosted"
   | "notRunning"
   | "pairingRefused"
+  | "signInFailed"
   | "takeOverStarted"
   | "tooLarge"
   | "tooManyRequests"
@@ -43,7 +47,10 @@ const STATUS_BY_ERROR_CODE: Record<PhoneErrorCode, number> = {
   cantTakeOver: 409,
   chatChanged: 409,
   cliNotInstalled: 400,
+  codeIncomplete: 400,
+  folderExists: 409,
   folderMissing: 409,
+  folderNotMade: 409,
   folderNotOffered: 400,
   internal: 500,
   notAtPrompt: 409,
@@ -51,6 +58,7 @@ const STATUS_BY_ERROR_CODE: Record<PhoneErrorCode, number> = {
   notHosted: 409,
   notRunning: 409,
   pairingRefused: 403,
+  signInFailed: 409,
   takeOverStarted: 409,
   tooLarge: 413,
   tooManyRequests: 429,
@@ -125,7 +133,7 @@ interface MessageBase {
 }
 
 export type ChatMessage =
-  | (MessageBase & { kind: "user" | "assistant" | "notice"; text: string; isTruncated?: true })
+  | (MessageBase & { kind: "user" | "assistant" | "notice"; text: string; isTruncated?: true; needsSignIn?: true })
   | (MessageBase & { kind: "toolCall"; callId: string; name: string; summary: string; input: string; isTruncated?: true })
   | (MessageBase & { kind: "toolResult"; callId: string; text: string; isError: boolean; isTruncated?: true });
 
@@ -137,6 +145,8 @@ export interface ChatPage {
 
 export interface StartOptions {
   folders: string[];
+  projects: string[];
+  places: string[];
   ais: PhoneAi[];
   commands: (SavedPrompt & { parameters: string[] })[];
 }

@@ -80,6 +80,16 @@ export function readLines(file: string): string[] {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").slice(0, -1) : [];
 }
 
+// Asks for a code as "claude auth login" does, and takes only this one.
+export const SIGN_IN_CODE = "good-code#state";
+const SIGN_IN_STAND_IN = `
+const fs = require("fs");
+const log = (text) => fs.appendFileSync(process.argv[1], text + "\\n");
+log("started");
+process.stdout.write("Opening browser to sign in…\\nIf the browser didn't open, visit:\\nhttps://claude.ai/oauth/authorize?state=x\\nPaste code here if prompted > ");
+process.stdin.setEncoding("utf8").on("data", (line) => { log(line.trim()); process.exit(line.trim() === "${SIGN_IN_CODE}" ? 0 : 1); });
+`;
+
 export class PhoneRig {
   readonly workDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "overseer-phone-")));
   readonly home = path.join(this.workDir, "home");
@@ -119,6 +129,10 @@ export class PhoneRig {
       const script = `#!/bin/bash\nexec ${command} ${cli} "${posixPath(this.home)}" "${posixPath(this.cliLog)}" "$@"\n`;
       fs.writeFileSync(path.join(this.home, "bin", cli), script);
     }
+  }
+
+  get signInLog(): string {
+    return path.join(this.workDir, "sign-in.log");
   }
 
   static async start(): Promise<PhoneRig> {
@@ -162,6 +176,7 @@ export class PhoneRig {
           return this.pushResult;
         },
       },
+      claudeSignInProgram: async () => ({ file: process.execPath, args: ["-e", SIGN_IN_STAND_IN, this.signInLog] }),
       finishedRestMs: 200,
       askHoldLimitMs: this.askHoldLimitMs,
       phoneReturnMs: this.phoneReturnMs,

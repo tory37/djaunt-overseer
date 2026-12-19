@@ -27,6 +27,7 @@ import { SessionLinkService } from "./sessionLinks";
 import { SessionSummaryService } from "./sessionSummaries";
 import { StoredStatusCache } from "./statusCache";
 import { registerSettingsCommands } from "./settingsCommands";
+import { readMainFolders } from "./mainFolders";
 import { recentFolders } from "./recentFolders";
 import { parseSessionCommands } from "./sessionCommands";
 import { SettingsPanel } from "./settingsPanel";
@@ -267,6 +268,7 @@ export function activate(context: vscode.ExtensionContext): void {
         (vscode.workspace.workspaceFolders ?? []).map(({ uri }) => uri.fsPath),
         sessionIndex.currentSessions,
       ),
+      mainFolders: readMainFolders(),
       sessionCommands: parseSessionCommands(vscode.workspace.getConfiguration("overseer").get<unknown>("sessionCommands")),
     }),
     (message) => log.appendLine(`[mobile] ${message}`),

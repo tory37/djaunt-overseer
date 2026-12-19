@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ChatMessage, PhoneSession } from "../src/phoneProtocol";
-import { CliNote, LiveSocket, Phone, PhoneRig } from "./phoneRig";
+import { CliNote, LiveSocket, Phone, PhoneRig, SIGN_IN_CODE } from "./phoneRig";
 import { waitUntil } from "./testTerminal";
 
 const SIZE = { cols: 100, rows: 30 };
@@ -293,9 +293,111 @@ describe("start options", () => {
     await rig.publish({ recentFolders: [rig.project, path.join(rig.workDir, "gone")], sessionCommands: [{ name: "Triage", prompt: "Triage {ticket link}" }] });
     expect((await phone.get("/v1/start-options")).body).toEqual({
       folders: [rig.project],
+      projects: [],
+      places: [],
       ais: ["claude", "codex", "agy"],
       commands: [{ name: "Triage", prompt: "Triage {ticket link}", parameters: ["ticket link"] }],
     });
+  });
+});
+
+describe("project folders", () => {
+  let code: string;
+
+  function makeFolder(...names: string[]): string {
+    const folder = path.join(code, ...names);
+    fs.mkdirSync(folder, { recursive: true });
+    return folder;
+  }
+
+  beforeEach(async () => {
+    code = path.join(rig.workDir, "code");
+    makeFolder("Apps", "shop", ".git");
+    makeFolder("Apps", "notes");
+    makeFolder("tool", ".git");
+    makeFolder("tool", "src");
+    makeFolder("node_modules", "x", ".git");
+    makeFolder(".cache");
+    fs.writeFileSync(path.join(code, "readme.txt"), "");
+    fs.symlinkSync(rig.project, path.join(code, "link"), "junction");
+    await rig.publish({ mainFolders: [code, "\\\\evil\\share", path.join(rig.workDir, "gone")] });
+  });
+
+  it("are found as they are now, with their categories", async () => {
+    const apps = path.join(code, "Apps");
+    const { body } = await phone.get("/v1/start-options");
+    expect(body).toMatchObject({ projects: [path.join(apps, "notes"), path.join(apps, "shop"), path.join(code, "tool")], places: [code, apps] });
+    const added = makeFolder("brand new");
+    expect((await phone.get("/v1/start-options")).body.projects).toContain(added);
+  });
+
+  it("can be started in", async () => {
+    const folder = path.join(code, "Apps", "shop");
+    const { body } = await phone.startSession({ folder });
+    expect((await startedNote(body.sessionId)).cwd).toBe(folder);
+  });
+
+  it("can be made, once", async () => {
+    const newFolder = { place: code, name: "My new app" };
+    const { status, body } = await phone.startSession({ folder: undefined, newFolder });
+    expect(status).toBe(200);
+    expect((await startedNote(body.sessionId)).cwd).toBe(path.join(code, "My new app"));
+    expect((await phone.startSession({ folder: undefined, newFolder })).body.error).toBe("folderExists");
+  });
+
+  it("are not made outside the offered places or with an odd name", async () => {
+    const before = fs.readdirSync(code);
+    for (const place of [rig.workDir, path.join(code, "tool"), `${code}\\..`, "\\\\evil\\share", "", null]) {
+      expect([place, (await phone.startSession({ newFolder: { place, name: "x" } })).body.error]).toEqual([place, "folderNotOffered"]);
+    }
+    const oddNames = ["..", ".", "", "a/b", "a\\b", "..\\x", "C:x", "a:stream", "con", "nul.txt", "x ", "x.", " x", "-x", ".git", "a\u0000b", "x".repeat(101), 5, null];
+    for (const name of oddNames) {
+      expect([name, (await phone.startSession({ newFolder: { place: code, name } })).body.error]).toEqual([name, "badRequest"]);
+    }
+    for (const newFolder of ["x", [], 1]) {
+      expect((await phone.startSession({ newFolder })).body.error).toBe("badRequest");
+    }
+    expect(fs.readdirSync(code)).toEqual(before);
+    expect(rig.notes()).toEqual([]);
+  });
+});
+
+describe("signing in to Claude", () => {
+  const seen = (): string[] => (fs.existsSync(rig.signInLog) ? fs.readFileSync(rig.signInLog, "utf8").trim().split("\n") : []);
+  const finish = (from: Phone, signInId: string, code: unknown) => from.post("/v1/sign-in/code", { requestId: randomUUID(), signInId, code });
+
+  it("gives the phone Claude's link and takes the code once", async () => {
+    const { status, body } = await phone.post("/v1/sign-in");
+    expect([status, body.url]).toEqual([200, "https://claude.ai/oauth/authorize?state=x"]);
+    expect((await finish(phone, body.signInId, ` ${SIGN_IN_CODE}\n`)).status).toBe(200);
+    expect(seen()).toEqual(["started", SIGN_IN_CODE]);
+    expect((await finish(phone, body.signInId, SIGN_IN_CODE)).body.error).toBe("signInFailed");
+  });
+
+  it("passes on nothing that isn't a code, and the same link still works after it", async () => {
+    const { body } = await phone.post("/v1/sign-in");
+    for (const code of ["", "half", "a#b\nsecond line", "a#b; calc", "a b#c", "a#b#c", "\u0003#x", `${"x".repeat(2001)}#y`, 5, null]) {
+      expect([code, (await finish(phone, body.signInId, code)).body.error]).toEqual([code, "codeIncomplete"]);
+    }
+    expect(seen()).toEqual(["started"]);
+    expect((await finish(phone, body.signInId, SIGN_IN_CODE)).status).toBe(200);
+  });
+
+  it("needs a new link after a wrong code, and never logs a code", async () => {
+    const { body } = await phone.post("/v1/sign-in");
+    expect((await finish(phone, body.signInId, "wrong-code#state")).body.error).toBe("signInFailed");
+    expect((await finish(phone, body.signInId, SIGN_IN_CODE)).body.error).toBe("signInFailed");
+    expect(rig.logLines.join("\n")).not.toContain("-code#");
+  });
+
+  it("belongs to the phone that asked, and ends when that phone cancels", async () => {
+    const other = await rig.pair("Other");
+    const { body } = await phone.post("/v1/sign-in");
+    expect((await finish(other, body.signInId, SIGN_IN_CODE)).body.error).toBe("signInFailed");
+    await other.post("/v1/sign-in/cancel", { signInId: body.signInId });
+    await phone.post("/v1/sign-in/cancel", { signInId: body.signInId });
+    expect((await finish(phone, body.signInId, SIGN_IN_CODE)).body.error).toBe("signInFailed");
+    expect(seen()).toEqual(["started"]);
   });
 });
 

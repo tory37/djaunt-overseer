@@ -76,6 +76,7 @@ export interface SidebarSnapshot {
   groups: { title: string; sessionIds: string[] }[];
   sessions: SnapshotSession[];
   recentFolders?: string[];
+  mainFolders?: string[];
   sessionCommands?: SavedPrompt[];
 }
 
@@ -244,7 +245,7 @@ function isSavedPrompt(value: unknown): boolean {
 }
 
 export function isSnapshot(value: unknown): value is SidebarSnapshot {
-  const { groups, sessions, recentFolders, sessionCommands } = (value ?? {}) as Partial<SidebarSnapshot>;
+  const { groups, sessions, recentFolders, mainFolders, sessionCommands } = (value ?? {}) as Partial<SidebarSnapshot>;
   return (
     Array.isArray(groups) &&
     groups.every((group) => typeof group?.title === "string" && isStringArray(group.sessionIds)) &&
@@ -259,11 +260,12 @@ export function isSnapshot(value: unknown): value is SidebarSnapshot {
         isOptionalString(session.folder),
     ) &&
     (recentFolders === undefined || isStringArray(recentFolders)) &&
+    (mainFolders === undefined || isStringArray(mainFolders)) &&
     (sessionCommands === undefined || (Array.isArray(sessionCommands) && sessionCommands.every(isSavedPrompt)))
   );
 }
 
-export function onlySnapshotFields({ groups, sessions, recentFolders, sessionCommands }: SidebarSnapshot): SidebarSnapshot {
+export function onlySnapshotFields({ groups, sessions, recentFolders, mainFolders, sessionCommands }: SidebarSnapshot): SidebarSnapshot {
   return {
     groups: groups.map(({ title, sessionIds }) => ({ title, sessionIds })),
     sessions: sessions.map(({ sessionId, title, state, status, cli, folder }) => ({
@@ -275,6 +277,7 @@ export function onlySnapshotFields({ groups, sessions, recentFolders, sessionCom
       ...(folder === undefined ? {} : { folder }),
     })),
     ...(recentFolders === undefined ? {} : { recentFolders }),
+    ...(mainFolders === undefined ? {} : { mainFolders }),
     ...(sessionCommands === undefined ? {} : { sessionCommands: sessionCommands.map(({ name, prompt }) => ({ name, prompt })) }),
   };
 }

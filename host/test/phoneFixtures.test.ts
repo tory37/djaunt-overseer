@@ -5,7 +5,7 @@ import { pathToFileURL } from "url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chatMessagesOfLine } from "../src/chatMessages";
 import { ChatMessage, PHONE_AIS, PHONE_PROTOCOL_VERSION, PhoneAi, pairingLink } from "../src/phoneProtocol";
-import { Answer, Phone, PhoneRig } from "./phoneRig";
+import { Answer, Phone, PhoneRig, SIGN_IN_CODE } from "./phoneRig";
 import { waitUntil } from "./testTerminal";
 
 const FIXTURE_DIR = path.join(__dirname, "fixtures", "phone");
@@ -54,6 +54,13 @@ describe("the sample chats", () => {
     expect(JSON.stringify(readFixture<{ messages: ChatMessage[] }>(`chat-${ai}.json`).messages)).not.toContain("hidden");
   });
 
+  it("say when Claude has to be signed in to again", () => {
+    const record = { type: "assistant", isApiErrorMessage: true, error: "authentication_failed", message: { content: [{ type: "text", text: "Please run /login" }] } };
+    expect(chatMessagesOfLine("claude", JSON.stringify(record), 1)).toMatchObject([{ kind: "assistant", text: "Please run /login", needsSignIn: true }]);
+    const [quoted] = chatMessagesOfLine("claude", JSON.stringify({ ...record, isApiErrorMessage: undefined }), 1);
+    expect(quoted).not.toHaveProperty("needsSignIn");
+  });
+
   it("never fail on a line the host doesn't know, and cut a long text short", () => {
     for (const line of ["", "null", "[]", '"text"', "{", '{"type":"user"}', '{"type":"assistant","message":{"content":[null,7,{"type":"tool_use"}]}}', '{"type":"response_item"}']) {
       PHONE_AIS.forEach((ai) => expect(() => chatMessagesOfLine(ai, line, 1)).not.toThrow());
@@ -78,6 +85,8 @@ describe("the sample API messages", () => {
     const phone = new Phone(rig, paired.body.token);
     const folder = rig.project;
     rig.writeClaudeTranscript(SAVED_SESSION_ID, [{ type: "user", timestamp: "2026-01-02T03:04:01.000Z", message: { content: "Fix the failing test" } }]);
+    const code = path.join(rig.workDir, "code");
+    fs.mkdirSync(path.join(code, "app"), { recursive: true });
     const outside = await rig.startOutside();
     outside.type("stay busy\r");
     await rig.publish({
@@ -86,6 +95,7 @@ describe("the sample API messages", () => {
         { sessionId: SAVED_SESSION_ID, title: "Fix the build", state: "suspended", status: "Blocked", cli: "claude", folder },
         { sessionId: outside.sessionId, title: "Started in a terminal", state: "working", cli: "claude", folder },
       ],
+      mainFolders: [code],
       sessionCommands: [{ name: "Triage", prompt: "Triage {ticket link}" }],
     });
     const { publishRelease } = await import(pathToFileURL(path.join(__dirname, "..", "..", "mobile", "scripts", "releaseFolder.mjs")).href);
@@ -118,7 +128,11 @@ describe("the sample API messages", () => {
       primary: { used_percent: 62.5, window_minutes: 300, resets_at: nowSeconds - 60 },
       secondary: { used_percent: 18.5, window_minutes: 10_080, resets_at: nowSeconds + 86_400 },
     });
+    const signIn = await phone.post("/v1/sign-in");
     const answers: Record<string, Answer> = {
+      "POST /v1/sign-in": signIn,
+      "POST /v1/sign-in/code": await phone.post("/v1/sign-in/code", { requestId: randomUUID(), signInId: signIn.body.signInId, code: SIGN_IN_CODE }),
+      "POST /v1/sign-in/cancel": await phone.post("/v1/sign-in/cancel", { signInId: signIn.body.signInId }),
       "POST /v1/pair": paired,
       "POST /v1/sessions": started,
       "GET /v1/status": await phone.get("/v1/status"),

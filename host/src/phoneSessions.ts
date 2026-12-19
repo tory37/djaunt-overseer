@@ -23,6 +23,8 @@ import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
 import { PhoneAsks } from "./phoneAsks";
 import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, StartOptions } from "./phoneProtocol";
+import { safeFileName } from "./phoneUploads";
+import { findProjectFolders, isLocalFolder, ProjectFolders } from "./projectFolders";
 import { typePrompt, withoutKeyPresses } from "./promptTyping";
 import { HostedSession, isSessionId, SnapshotSession } from "./protocol";
 import { SessionHost } from "./sessionHost";
@@ -65,11 +67,6 @@ function firstPromptArgument(prompt: string): string {
     return quoteForShell(`/${prompt}`);
   }
   return quoteForShell(isRewritable || prompt.startsWith("-") ? ` ${prompt}` : prompt);
-}
-
-// Opening a network folder would send this account's sign-in to its server.
-function isLocalFolder(folder: string): boolean {
-  return path.isAbsolute(folder) && !/^[\\/]{2}/.test(folder) && fs.existsSync(folder);
 }
 
 function nameFrom(value: unknown): string | undefined {
@@ -138,7 +135,8 @@ export class PhoneSessions {
   async startOptions(): Promise<StartOptions> {
     const commands = this.options.snapshot()?.sessionCommands ?? [];
     return {
-      folders: this.offeredFolders(),
+      folders: this.recentFolders(),
+      ...(await this.projectFolders()),
       ais: await this.options.installedClis(),
       commands: commands.map(({ name, prompt }) => ({ name, prompt, parameters: promptParameters(prompt) })),
     };
@@ -204,20 +202,30 @@ export class PhoneSessions {
   }
 
   async start(request: Record<string, unknown>, permit: AbortSignal): Promise<string> {
-    const { folder, cli, prompt } = request;
+    const { folder, newFolder, cli, prompt } = request;
     const name = nameFrom(request.name);
     const firstPrompt = prompt === undefined || prompt === null || prompt === "" ? undefined : promptFrom(prompt, MAX_FIRST_PROMPT_CHARS);
     if (!isPhoneAi(cli)) {
       throw new PhoneError("badRequest", "The AI is claude, codex or agy");
     }
-    if (typeof folder !== "string" || !this.offeredFolders().includes(folder)) {
-      throw new PhoneError("folderNotOffered", "Pick one of the offered folders");
-    }
+    const isFolderNew = newFolder !== undefined && newFolder !== null;
+    const offeredFolder = isFolderNew ? undefined : await this.requireOffered(folder);
     if (!(await this.options.installedClis()).includes(cli)) {
       throw new PhoneError("cliNotInstalled", "That AI isn't installed on the computer");
     }
     const { sessionId, cliCommand } = await this.newLaunch(cli, name, firstPrompt);
-    await this.launch({ sessionId, ai: cli, name, folder, cliCommand }, permit);
+    if (offeredFolder !== undefined) {
+      await this.launch({ sessionId, ai: cli, name, folder: offeredFolder, cliCommand }, permit);
+      return sessionId;
+    }
+    const madeFolder = await this.makeFolder(newFolder, permit);
+    try {
+      await this.launch({ sessionId, ai: cli, name, folder: madeFolder, cliCommand }, permit);
+    } catch (error) {
+      // Only an empty folder goes, so the same name works again.
+      await fs.promises.rmdir(madeFolder).catch(() => undefined);
+      throw error;
+    }
     return sessionId;
   }
 
@@ -268,8 +276,41 @@ export class PhoneSessions {
     return hosted.sessionId;
   }
 
-  private offeredFolders(): string[] {
+  private recentFolders(): string[] {
     return (this.options.snapshot()?.recentFolders ?? []).filter(isLocalFolder);
+  }
+
+  private projectFolders(): Promise<ProjectFolders> {
+    return findProjectFolders(this.options.snapshot()?.mainFolders ?? []);
+  }
+
+  private async requireOffered(folder: unknown): Promise<string> {
+    const isOffered = typeof folder === "string" && (this.recentFolders().includes(folder) || (await this.projectFolders()).projects.includes(folder));
+    if (!isOffered) {
+      throw new PhoneError("folderNotOffered", "Pick one of the offered folders");
+    }
+    return folder;
+  }
+
+  private async makeFolder(newFolder: unknown, permit: AbortSignal): Promise<string> {
+    const { place, name } = (newFolder ?? {}) as { place?: unknown; name?: unknown };
+    if (typeof name !== "string" || safeFileName(name) !== name || /^[-.$]/.test(name)) {
+      throw new PhoneError("badRequest", "Windows can't use that folder name");
+    }
+    if (typeof place !== "string" || !(await this.projectFolders()).places.includes(place)) {
+      throw new PhoneError("folderNotOffered", "Pick one of the offered places");
+    }
+    permit.throwIfAborted();
+    const folder = path.join(place, name);
+    try {
+      await fs.promises.mkdir(folder);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new PhoneError("folderExists", "There already is a folder with that name");
+      }
+      throw new PhoneError("folderNotMade", "The computer couldn't make that folder");
+    }
+    return folder;
   }
 
   // An Enter typed after Claude asks something could answer it, so a new question stops the typing.

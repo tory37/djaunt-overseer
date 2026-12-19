@@ -6,6 +6,7 @@ import { WebSocketServer } from "ws";
 import { UsageReport } from "../../src/usageLimits";
 import { readPublishedApp } from "./appRelease";
 import { isCursor, readChatPage } from "./chatReader";
+import { ClaudeSignIn } from "./claudeSignIn";
 import { LiveConnection } from "./liveConnection";
 import { PairedPhones, PairingDesk } from "./pairedPhones";
 import { LiveEvent, parsePhoneObject, PhoneError, PHONE_PROTOCOL_VERSION, PROTOCOL_HEADER, requireProtocol } from "./phoneProtocol";
@@ -64,6 +65,7 @@ export interface PhoneServerOptions {
   takeOvers: TakeOvers;
   uploads: PhoneUploads;
   notices: PhoneNotices;
+  signIn: ClaudeSignIn;
   identity: () => TailnetIdentity | undefined;
   refreshSessions: () => Promise<void>;
   refreshUsage: () => Promise<UsageReport>;
@@ -324,6 +326,20 @@ export class PhoneServer {
       case "POST /v1/notifications/test":
         await this.options.notices.test(phoneId);
         return {};
+      case "POST /v1/sign-in":
+        return this.options.signIn.start(phoneId, permit);
+      case "POST /v1/sign-in/code": {
+        const body = await readBody(request);
+        return this.ledger.once(phoneId, requestIdOf(body), async () => {
+          await this.options.signIn.finish(phoneId, body, permit);
+          return {};
+        });
+      }
+      case "POST /v1/sign-in/cancel": {
+        const { signInId } = await readBody(request);
+        this.options.signIn.cancelOf(phoneId, signInId);
+        return {};
+      }
       case "GET /v1/start-options":
         return sessions.startOptions();
       case "POST /v1/sessions": {

@@ -7,6 +7,7 @@ const MAX_SUMMARY_CHARS = 200;
 const SUMMARY_FIELDS = ["description", "command", "cmd", "file_path", "path", "AbsolutePath", "CommandLine", "pattern", "query", "url", "prompt"];
 const CLAUDE_NOTICE_TEXT = /^\s*<(?:local-command-stdout|local-command-stderr|bash-stdout|bash-stderr|task-notification)>/;
 const CLAUDE_NOTICE_SUBTYPES = new Set(["compact_boundary", "informational", "api_error", "away_summary", "scheduled_task_fire", "local_command"]);
+const CLAUDE_SIGN_IN_ERROR = "authentication_failed";
 const CLAUDE_INTERRUPTION = "[Request interrupted by user";
 const CODEX_CONTEXT_TEXT = /^\s*(?:<environment_context|# AGENTS\.md|<user_instructions|<image|<\/image>|<turn_aborted)/;
 
@@ -126,7 +127,9 @@ function claudeMessages(record: Fields): Draft[] {
       const { content } = fieldsOf(record.message);
       const blocks = typeof content === "string" ? [{ type: "text", text: content }] : listOf(content);
       const recordType = record.type;
-      return blocks.flatMap((block) => claudeBlockMessages(recordType, block));
+      const messages = blocks.flatMap((block) => claudeBlockMessages(recordType, block));
+      const needsSignIn = record.isApiErrorMessage === true && record.error === CLAUDE_SIGN_IN_ERROR;
+      return needsSignIn ? messages.map((message) => (message.kind === "assistant" ? { ...message, needsSignIn } : message)) : messages;
     }
     default:
       return [];

@@ -25,11 +25,11 @@ A failed request answers `{"error": "<code>", "message": "<text to show>"}`.
 
 | Status | Codes |
 |---|---|
-| 400 | `badRequest`, `folderNotOffered`, `cliNotInstalled` |
+| 400 | `badRequest`, `folderNotOffered`, `cliNotInstalled`, `codeIncomplete` |
 | 401 | `unauthorized`: never paired, or revoked. Forget the token and pair again. |
 | 403 | `pairingRefused`, `browserBlocked`, `wrongHost` |
 | 404 | `notFound` |
-| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `chatChanged`, `cantTakeOver`, `takeOverStarted`, `cantNotify` |
+| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `folderExists`, `folderNotMade`, `chatChanged`, `cantTakeOver`, `takeOverStarted`, `cantNotify`, `signInFailed` |
 | 413 | `tooLarge` |
 | 426 | `updateNeeded`, with `update` (`"phone"` or `"computer"`: the side to update) and the host's `protocol` |
 | 429 | `tooManyRequests` |
@@ -61,8 +61,11 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `POST /v1/files?name=` | The file's bytes | `{path}` |
 | `POST /v1/notifications` | `{token}` | `{canNotify}` |
 | `POST /v1/notifications/test` | `{}` | `{}` |
-| `GET /v1/start-options` | | `{folders, ais, commands}` |
-| `POST /v1/sessions` | `{requestId, folder, cli, name?, prompt?}` | `{sessionId}` |
+| `POST /v1/sign-in` | | `{signInId, url}`, up to about 20 seconds later |
+| `POST /v1/sign-in/code` | `{requestId, signInId, code}` | `{}`, up to about 45 seconds later |
+| `POST /v1/sign-in/cancel` | `{signInId}` | `{}` |
+| `GET /v1/start-options` | | `{folders, projects, places, ais, commands}` |
+| `POST /v1/sessions` | `{requestId, folder or newFolder, cli, name?, prompt?}` | `{sessionId}` |
 | `GET /v1/sessions/:id/messages?before=&limit=` | | `{messages, before, after}` |
 | `POST /v1/sessions/:id/prompt` | `{requestId, text}` | `{}` |
 | `POST /v1/sessions/:id/stop` | | `{}` |
@@ -117,7 +120,9 @@ Then send `when`:
 
 ### Starting
 
-- `folder` must be one of `folders`, character for character.
+- `folder` must be one of `folders` (recent) or `projects` (all in the user's main folders, sorted), character for character. A folder can be in both.
+- `newFolder`: `{place, name}` makes a folder and starts in it. `place` must be one of `places`, character for character. `name` is one folder name of up to 100 characters that Windows can store, not starting with `-`, `.` or `$`. `folderExists`: the name is taken. `folder` is ignored.
+- `projects` and `places` are empty until the user sets a main folder in Overseer's settings, and missing from an older host.
 - `name`: one line, up to 100 characters, not starting with `-`. `prompt`: up to 8,000 characters. Line breaks in a first prompt become spaces.
 - `commands` are the user's saved prompts. Ask for each of `parameters` and replace `{parameter}` in `prompt` before sending it.
 - A first prompt that is a slash command with a path in it, such as `/review src/app`, may reach the AI as plain text. Start without a prompt and send it with `prompt` instead.
@@ -165,6 +170,19 @@ Answers:
 Every question needs an answer. With `isMultiSelect: false` that is one option or a text. Otherwise it is any number of options, and a text if wanted.
 
 The first answer wins. `askGone` means the ask was answered, moved or closed already, or belongs to another session. The host holds an ask only while a phone has a live connection or can be notified (see "Notifications"), for 10 minutes at most, and never while its VS Code tab is in front. Opening the session's terminal or typing in it moves the ask to the terminal, also when a phone does that. Nothing but an answer ever allows or denies: an ask that ends in any other way is asked in the terminal as usual.
+
+### Signing in to Claude
+
+When Claude's sign-in on the computer has run out, its answer in the chat is a message with `needsSignIn: true`. The phone can then sign in for the computer, without anyone there:
+
+1. `POST /v1/sign-in` starts Claude's own sign-in and answers with its `url`. Open it in the phone's browser.
+2. The page ends with a code. Send it as `code`, whole, with the `#` in the middle.
+
+- `codeIncomplete`: not a whole code. The same link still works.
+- `signInFailed`: Claude refused the code, or the sign-in is over. Start again with a new link.
+- One sign-in runs at a time. A new one ends the one before, also another phone's. It ends by itself after 10 minutes.
+- Show or keep the code nowhere, and never log it.
+- It signs in the whole computer. Nothing is sent again by itself, so let the user send the failed prompt once more.
 
 ### Notifications
 

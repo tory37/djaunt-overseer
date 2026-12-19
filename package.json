@@ -1599,6 +1599,15 @@
           "scope": "machine",
           "description": "Run the Overseer host on this computer: a background process for Overseer Mobile that a scheduled task starts at login and keeps running. Off by default, and Settings Sync never copies it to another computer. Turning it on installs the host and needs Node.js 22 or later with npm. Windows only."
         },
+        "overseer.mobile.mainFolders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "description": "Folders that hold your projects, such as D:\\Code. A paired phone can start a session in any project inside them, and make new folders there. A folder with repositories right inside it counts as a category, and its folders are projects too. Empty: the phone offers only recent folders."
+        },
         "overseer.links.jira.enabled": {
           "type": "boolean",
           "default": true,
