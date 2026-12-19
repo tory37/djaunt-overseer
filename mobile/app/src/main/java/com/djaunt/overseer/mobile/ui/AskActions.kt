@@ -182,20 +182,25 @@ private fun AskActions(
     }
     if (confirming && allow && ask is PhoneAsk.Permission) {
         val close = { confirming = false }
-        val title = if (ask.toolName == "ExitPlanMode") "Approve plan on $pcName?" else "Run once on $pcName?"
+        val title = when {
+            ask.isFolderTrust -> "Always trust on $pcName?"
+            ask.toolName == "ExitPlanMode" -> "Approve plan on $pcName?"
+            else -> "Run once on $pcName?"
+        }
         Sheet(title, close) {
             val armed = tapsReady()
             var visible by remember { mutableStateOf(true) }
             DisposableEffect(Unit) { onDispose { visible = false } }
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 val scope = when {
+                    ask.isFolderTrust -> "Claude will trust this folder for good and won’t ask about it again."
                     ask.toolName == "ExitPlanMode" -> "Claude can proceed with this plan."
                     ask.fields.any { it.name == "command" } -> "Claude can run this command once."
                     else -> "Claude can use this tool once."
                 }
                 Text(scope, style = type.body)
                 PermissionDetails(ask, confirm = true)
-                Action("Allow once", Modifier.fillMaxWidth(), true, armed && ready, "shield") {
+                Action(if (ask.isFolderTrust) "Always trust" else "Allow once", Modifier.fillMaxWidth(), true, armed && ready, "shield") {
                     if (visible && armed && confirming) submit { model.allow(ask.askId) }
                 }
                 Action("Cancel", Modifier.fillMaxWidth(), onClick = close)

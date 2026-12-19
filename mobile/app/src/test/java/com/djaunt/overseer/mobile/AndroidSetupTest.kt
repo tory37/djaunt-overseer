@@ -62,6 +62,7 @@ class AndroidSetupTest {
             Manifest.permission.USE_BIOMETRIC,
             Manifest.permission.REQUEST_INSTALL_PACKAGES,
             Manifest.permission.POST_NOTIFICATIONS,
+            Manifest.permission.HIDE_OVERLAY_WINDOWS,
             // Firebase keeps the phone awake while it hands over a message.
             Manifest.permission.WAKE_LOCK,
             "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION",

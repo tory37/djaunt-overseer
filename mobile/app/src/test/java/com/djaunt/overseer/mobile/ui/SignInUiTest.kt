@@ -105,11 +105,13 @@ class SignInUiTest {
         show()
         tap("Sign in to Claude")
         compose.onNodeWithText("getting a sign-in link", substring = true).assertIsDisplayed()
-        compose.runOnIdle { sample.state.value = SignInState.NeedsCode("http://example.org") }
-        tap("Open browser")
-        compose.onNodeWithText("This link needs an HTTPS address.").assertIsDisplayed()
         val activity = shadowOf(compose.activity)
-        assertNull(activity.nextStartedActivity)
+        for (url in listOf("http://claude.ai/oauth", "https://claude.ai.example.org/oauth", "https://claude.ai@example.org/oauth")) {
+            compose.runOnIdle { sample.state.value = SignInState.NeedsCode(url) }
+            tap("Open browser")
+            compose.onNodeWithText("This isn’t a Claude sign-in link, so it wasn’t opened.").assertIsDisplayed()
+            assertNull(activity.nextStartedActivity)
+        }
         compose.runOnIdle { sample.state.value = SampleData.signInLink }
         tap("Open browser")
         val intent = activity.nextStartedActivity

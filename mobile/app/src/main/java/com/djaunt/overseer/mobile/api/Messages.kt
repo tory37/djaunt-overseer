@@ -264,6 +264,8 @@ sealed interface PhoneAsk {
         val toolName: String,
         val fields: List<AskField>,
         val isCut: Boolean,
+        /** Allowing it trusts [folder] for good, not once. */
+        val isFolderTrust: Boolean = false,
     ) : PhoneAsk
 
     @Serializable

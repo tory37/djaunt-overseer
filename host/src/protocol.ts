@@ -109,7 +109,7 @@ export interface AskQuestion {
 
 // What Claude asks for, with every character that could hide something marked.
 export type AskContent = { folder: string; agentName: string | null } & (
-  | { kind: "permission"; toolName: string; fields: AskField[]; isCut: boolean }
+  | { kind: "permission"; toolName: string; fields: AskField[]; isCut: boolean; isFolderTrust?: true }
   | { kind: "question"; questions: AskQuestion[] }
 );
 

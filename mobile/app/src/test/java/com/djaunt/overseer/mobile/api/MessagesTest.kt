@@ -91,6 +91,12 @@ class MessagesTest {
     }
 
     @Test
+    fun aQuestionToTrustAFolderIsTold() {
+        val ask = """{"askId":"a","sessionId":"s","kind":"permission","askedAtMs":1,"folder":"f","agentName":null,"toolName":"t","fields":[],"isCut":false"""
+        assertEquals(listOf(true, false), listOf(",\"isFolderTrust\":true}", "}").map { (HostJson.decodeFromString<PhoneAsk>(ask + it) as PhoneAsk.Permission).isFolderTrust })
+    }
+
+    @Test
     fun aWindowOrReasonOfANewerHostStillReads() {
         val window = """{"kind":"monthly","windowMinutes":43200,"group":null,"usedPercent":5,"resetsAtMs":null,"measuredAtMs":1}"""
         val usage = HostJson.decodeFromString<UsageReport>("""{"readAtMs":1,"ais":[{"ai":"claude","windows":[$window],"unavailable":"resting"}]}""")

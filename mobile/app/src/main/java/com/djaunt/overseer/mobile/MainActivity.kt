@@ -1,6 +1,7 @@
 package com.djaunt.overseer.mobile
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -29,6 +30,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Another app could otherwise cover what an Allow button approves.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window.setHideOverlayWindows(true)
+        }
         val app = (application as OverseerMobileApp).container
         if (savedInstanceState == null) {
             openTappedNotice(intent)

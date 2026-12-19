@@ -214,6 +214,8 @@ class AppUpdater(
                 installer.install(apk)
             }
             refusal?.let(InstallProblem::Refused)
+        } catch (_: OversizedDownload) {
+            InstallProblem.Refused(ApkRefusal.WrongChecksum)
         } catch (error: HostException) {
             InstallProblem.DownloadFailed(error.failure)
         } catch (error: IOException) {
@@ -227,11 +229,17 @@ class AppUpdater(
         val digest = MessageDigest.getInstance("SHA-256")
         DigestOutputStream(apk.outputStream(), digest).use { output ->
             api.downloadApp(output) { receivedBytes ->
+                if (receivedBytes > release.sizeBytes) {
+                    throw OversizedDownload()
+                }
                 _state.update { if (it.install is InstallStep.Downloading) it.copy(install = InstallStep.Downloading(receivedBytes, release.sizeBytes)) else it }
             }
         }
         return hexOf(digest.digest())
     }
+
+    /** The computer sends more than it announced, which could go on until the phone is full. */
+    private class OversizedDownload : RuntimeException()
 
     // A clock set back would otherwise stop the checks until it catches up.
     private fun isLongerAgo(key: String, intervalMs: Long) = nowMs() - preferences.getLong(key, 0) !in 0 until intervalMs

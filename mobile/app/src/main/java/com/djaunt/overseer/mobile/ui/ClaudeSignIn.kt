@@ -104,9 +104,11 @@ private fun CodeSteps(step: SignInState.NeedsCode, submit: (String) -> Unit) {
     }
 }
 
+private val signInHosts = setOf("claude.ai", "claude.com", "platform.claude.com", "console.anthropic.com")
+
 private fun openBrowser(context: Context, url: String): String? {
     val uri = Uri.parse(url)
-    if (uri.scheme != "https" || uri.host.isNullOrBlank()) return "This link needs an HTTPS address."
+    if (uri.scheme != "https" || uri.host !in signInHosts) return "This isn’t a Claude sign-in link, so it wasn’t opened."
     return try {
         context.startActivity(Intent(Intent.ACTION_VIEW, uri))
         null

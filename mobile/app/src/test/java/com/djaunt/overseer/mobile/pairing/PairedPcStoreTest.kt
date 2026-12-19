@@ -77,11 +77,20 @@ class PairedPcStoreTest {
         store.forgetToken(first.id)
         assertTrue(store.state.value.selected!!.needsPairing)
         assertNull(store.tokenOf(first.id))
-        val movedHost = HostAddress("renamed.example.ts.net", testHost().address, testHost().port)
+        val movedHost = testHost().copy(address = "100.64.0.77")
         val again = store.add(movedHost, answer("new", phoneId = "phone-2"))
         assertEquals(listOf(again), store.state.value.pcs)
         assertEquals(first.copy(name = "Studio", host = movedHost, phoneId = "phone-2"), again)
         assertEquals("new", store.tokenOf(first.id)?.value)
+    }
+
+    @Test
+    fun aCodeWithAnotherNameNeverTakesAComputersPlace() {
+        val store = openStore()
+        val first = store.add(testHost(), answer("one"))
+        val other = store.add(HostAddress("other.example.ts.net", testHost().address, testHost().port), answer("two"))
+        assertEquals(listOf(first, other), store.state.value.pcs)
+        assertEquals("one", store.tokenOf(first.id)?.value)
     }
 
     @Test

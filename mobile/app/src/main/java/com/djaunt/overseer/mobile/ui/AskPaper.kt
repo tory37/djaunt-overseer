@@ -61,6 +61,7 @@ private fun RequestHeading(ask: PhoneAsk) {
     val label = when {
         ask is PhoneAsk.Question -> "Question"
         ask is PhoneAsk.Permission && ask.plan -> "Plan approval"
+        ask is PhoneAsk.Permission && ask.isFolderTrust -> "Folder trust"
         ask is PhoneAsk.Permission && ask.fields.any { it.name == "command" } -> "Command request"
         permission -> "Permission request"
         else -> "Terminal request"
@@ -143,6 +144,7 @@ internal fun AskPaper(card: AskCard, draft: AskDraft, online: Boolean) {
             AskStatus.Waiting -> if (ask is PhoneAsk.Permission && !ask.incomplete) {
                 val title = when {
                     ask.plan -> "Approve this plan?"
+                    ask.isFolderTrust -> "Trust this folder for good?"
                     ask.fields.any { it.name == "command" } -> "Allow this command?"
                     else -> "Allow this action?"
                 }
@@ -157,7 +159,8 @@ internal fun AskPaper(card: AskCard, draft: AskDraft, online: Boolean) {
                     PermissionDetails(ask)
                 }
                 if (card.canAllow && !ask.incomplete) {
-                    Text("Permission applies once. You’ll confirm before it runs.", color = palette.muted, style = type.label)
+                    val scope = if (ask.isFolderTrust) "This choice is permanent. You’ll confirm it first." else "Permission applies once. You’ll confirm before it runs."
+                    Text(scope, color = palette.muted, style = type.label)
                 }
             }
             is PhoneAsk.Question -> {

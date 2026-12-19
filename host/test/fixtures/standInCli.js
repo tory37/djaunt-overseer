@@ -185,10 +185,11 @@ function submit(prompt) {
 // As Claude asks before it starts in a folder for the first time: on No, and drawn again in place for each key.
 const asksForTrust = fs.existsSync(path.join(process.cwd(), ".untrusted"));
 let trustChoice = asksForTrust ? "no" : undefined;
+const trustWarning = asksForTrust ? fs.readFileSync(path.join(process.cwd(), ".untrusted"), "utf8").split("\n").filter(Boolean) : [];
 
 function drawTrustQuestion() {
   const choice = (name, text) => ` ${trustChoice === name ? "\u276f" : " "} ${text}`;
-  const lines = ["\u2500".repeat(40), " Trust this folder?", "", ` ${process.cwd()}`, "", " Files here can run code without asking. Learn more", ""];
+  const lines = ["\u2500".repeat(40), " Trust this folder?", "", ` ${process.cwd()}`, "", " Files here can run code without asking. Learn more", "", ...trustWarning];
   const choices = [choice("no", "No, exit"), choice("yes", "Yes, I trust this folder"), "", " enter to confirm \u00b7 esc to cancel"];
   process.stdout.write(`\x1b[2J\x1b[H${[...lines, ...choices].join("\r\n")}`);
 }

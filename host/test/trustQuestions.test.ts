@@ -3,11 +3,33 @@ import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostConnection } from "../src/hostConnection";
 import { PhoneAsk } from "../src/phoneProtocol";
+import { trustChoiceOn } from "../src/trustQuestions";
 import { LiveSocket, Phone, PhoneRig } from "./phoneRig";
 import { waitUntil } from "./testTerminal";
 
 const TERMINAL_SIZE = { cols: 60, rows: 30 };
 const TAB_PID = 4242;
+
+describe("the trust question on a screen", () => {
+  const FOLDER = "C:\\Code\\my project";
+  const END = "\n \u276f No, exit\n   Yes, I trust this folder\n\n enter to confirm \u00b7 esc to cancel\n";
+  const choiceOn = (text: string) => trustChoiceOn({ screen: async () => ({ text }) as never }, FOLDER);
+  const question = (folder: string, rest = "Learn more: https://code.claude.com/docs/en/permissions") =>
+    `Trust this folder?\n\n ${folder}\n\n Files here can run code without asking. ${rest}\n${END}`;
+
+  it("is known when it is wide, wrapped or written in other case", async () => {
+    expect(await choiceOn(question(FOLDER))).toBe("no");
+    expect(await choiceOn(question("\u2502 c:\\code\\my\n \u2502 project", "\n Learn more"))).toBe("no");
+    expect(await choiceOn(question(FOLDER).replace("\u276f No", "  No").replace("  Yes", "\u276f Yes"))).toBe("yes");
+  });
+
+  it("is left to the terminal when it names another folder or says more", async () => {
+    expect(await choiceOn(question(`${FOLDER}-other`))).toBeUndefined();
+    expect(await choiceOn(question("C:\\Code"))).toBeUndefined();
+    expect(await choiceOn(question(FOLDER, "This folder has hooks. Learn more"))).toBeUndefined();
+    expect(await choiceOn(`${question(FOLDER)}\n> `)).toBeUndefined();
+  });
+});
 
 describe("Claude's question whether to trust a folder", () => {
   let rig: PhoneRig;
@@ -36,7 +58,7 @@ describe("Claude's question whether to trust a folder", () => {
   it("reaches the phone, and Allow starts Claude", async () => {
     const { body } = await phone.startSession();
     const ask = await askOf(body.sessionId);
-    expect(ask).toMatchObject({ kind: "permission", toolName: "Trust this folder", folder: rig.project, isCut: false });
+    expect(ask).toMatchObject({ kind: "permission", toolName: "Trust this folder", folder: rig.project, isCut: false, isFolderTrust: true });
     expect((ask as { fields: object[] }).fields[0]).toEqual({ name: "Folder", text: rig.project });
     expect((await phone.prompt(body.sessionId, "hello")).body.message).toContain("Answer it first");
     expect((await phone.answer(ask, { decision: "allow" })).status).toBe(200);
@@ -77,13 +99,26 @@ describe("Claude's question whether to trust a folder", () => {
     expect(typed()).toBe("");
     tab.close();
   });
+  it("stays in the terminal when Claude warns about the folder", async () => {
+    fs.writeFileSync(path.join(rig.project, ".untrusted"), " This folder has hooks");
+    await phone.startSession();
+    await waitUntil(() => rig.notes().some(({ args }) => args !== undefined), "Claude");
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(await pendingAsks()).toEqual([]);
+    expect(typed()).toBe("");
+  });
+
   it("is not mistaken for a running chat that shows the same text", async () => {
     fs.rmSync(path.join(rig.project, ".untrusted"));
     const { body } = await phone.startSession();
     await waitUntil(async () => (await phone.get("/v1/sessions")).body.sessions[0]?.state === "idle", "the session");
     await waitUntil(() => rig.notes().some(({ args }) => args !== undefined), "Claude");
-    const text = "Trust this folder? \u276f No, exit Yes, I trust this folder enter to confirm \u00b7 esc to cancel";
+    const choices = "\u276f No, exit Yes, I trust this folder enter to confirm \u00b7 esc to cancel";
+    const text = `Trust this folder? ${rig.project} Files here can run code without asking. ${choices}`;
     await rig.ask({ type: "type", sessionId: body.sessionId, data: text });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    const liveDir = path.join(rig.home, ".claude", "sessions");
+    fs.readdirSync(liveDir).forEach((name) => fs.writeFileSync(path.join(liveDir, name), "{"));
     await new Promise((resolve) => setTimeout(resolve, 800));
     expect(await pendingAsks()).toEqual([]);
   });

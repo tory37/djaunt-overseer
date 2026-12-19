@@ -83,6 +83,20 @@ class AskUiTest {
         compose.runOnIdle { assertEquals(listOf(permission.askId), allowed) }
     }
 
+    @Test fun trustingAFolderIsNeverCalledOnce() {
+        val trust = permission.copy(toolName = "Trust this folder", fields = listOf(AskField("Folder", permission.folder)), isFolderTrust = true)
+        show(SampleData.chatWithPermission.copy(asks = listOf(AskCard(trust))))
+        compose.onNodeWithText("Trust this folder for good?").assertExists()
+        compose.onNodeWithText("This choice is permanent. You’ll confirm it first.").assertExists()
+        settle()
+        button("Allow…").performClick()
+        compose.onNodeWithText("Claude will trust this folder for good and won’t ask about it again.").assertExists()
+        compose.onAllNodesWithText("once", substring = true).assertCountEquals(0)
+        settle()
+        button("Always trust").performClick()
+        compose.runOnIdle { assertEquals(listOf(trust.askId), allowed) }
+    }
+
     @Test fun ignoresEarlyTapsOnBothStepsAndOnChangedInput() {
         show()
         button("Allow…").performTouchInput { click() }

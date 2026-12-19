@@ -1814,6 +1814,7 @@
         },
         "overseer.sessionCommands": {
           "type": "array",
+          "scope": "application",
           "default": [
             {
               "name": "Check PR Reviews",

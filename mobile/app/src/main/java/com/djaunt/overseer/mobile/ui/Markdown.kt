@@ -174,7 +174,10 @@ private fun AnnotatedString.Builder.appendChildren(parent: Node, colors: ThemeCo
                 val uri = node.destination.toUri()
                 val style = TextLinkStyles(SpanStyle(color = colors.info, textDecoration = TextDecoration.Underline))
                 if (links && uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank()) {
+                    val start = length
                     withLink(LinkAnnotation.Url(node.destination, style)) { appendChildren(node, colors, links) }
+                    // The words of a link can name another site than the one it opens.
+                    if (toAnnotatedString().text.substring(start) != node.destination) append(" (${uri.host})")
                 } else {
                     appendChildren(node, colors, links)
                 }
