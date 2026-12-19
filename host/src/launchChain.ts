@@ -16,17 +16,28 @@ export interface ProcessRow {
   name: string;
 }
 
+// Windows gives a pid to a new process once its owner has ended, so a pid names a program only together with its lifetime.
+export interface EndedProgram {
+  pid: number;
+  startedAtMs: number;
+  endedAtMs: number;
+}
+
 // Follows only the shells and the CLI they start. What the CLI itself started, such as an editor, is never listed.
-export function launchChainPids(processes: ProcessRow[], endedProgramPid: number, cliName: string | undefined): number[] {
+export function launchChainPids(processes: ProcessRow[], ended: EndedProgram, cliName: string | undefined): number[] {
   const processesByPid = new Map(processes.map((row) => [row.pid, row]));
   const isChildOf = (child: ProcessRow, parentPid: number): boolean => {
     const runningParent = processesByPid.get(parentPid);
     const isPidReused = runningParent !== undefined && runningParent.createdAtMs > child.createdAtMs;
     return child.parentPid === parentPid && child.pid !== parentPid && !isPidReused;
   };
-  const reusedRoot = processesByPid.get(endedProgramPid);
+  const reusedRoot = processesByPid.get(ended.pid);
   const chain = processes.filter(
-    (child) => child.parentPid === endedProgramPid && (reusedRoot === undefined || child.createdAtMs < reusedRoot.createdAtMs),
+    ({ parentPid, createdAtMs }) =>
+      parentPid === ended.pid &&
+      createdAtMs >= ended.startedAtMs &&
+      createdAtMs <= ended.endedAtMs &&
+      (reusedRoot === undefined || createdAtMs < reusedRoot.createdAtMs),
   );
   for (const member of chain) {
     const isShell = LAUNCH_SHELL_NAMES.includes(member.name.toLowerCase());
@@ -47,12 +58,12 @@ async function readProcesses(): Promise<ProcessRow[]> {
 }
 
 // A shell or CLI that was still starting misses the console's close, and would run on after its session was reported ended.
-export async function endLaunchChain(endedProgramPid: number, cliName: string | undefined): Promise<void> {
+export async function endLaunchChain(ended: EndedProgram, cliName: string | undefined): Promise<void> {
   if (process.platform !== "win32") {
     return;
   }
   for (let sweep = 0; sweep < MAX_SWEEPS; sweep++) {
-    const pids = launchChainPids(await readProcesses(), endedProgramPid, cliName);
+    const pids = launchChainPids(await readProcesses(), ended, cliName);
     if (pids.length === 0) {
       return;
     }
@@ -66,5 +77,5 @@ export async function endLaunchChain(endedProgramPid: number, cliName: string | 
       }
     }
   }
-  throw new Error(`Programs of the session with pid ${endedProgramPid} are still running`);
+  throw new Error(`Programs of the session with pid ${ended.pid} are still running`);
 }

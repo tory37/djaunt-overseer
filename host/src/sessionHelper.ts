@@ -62,6 +62,7 @@ class HelperTerminal {
   private isEnding = false;
 
   constructor({ file, args, cwd, env, cols, rows, cli }: SessionLaunch) {
+    const startedAtMs = Date.now();
     this.terminal = pty.spawn(file, args, { name: TERMINAL_NAME, cwd, env: mergedEnv(process.env, env), cols, rows });
     this.terminal.onData((output) => {
       report({ type: "output", data: output });
@@ -69,7 +70,7 @@ class HelperTerminal {
     });
     this.terminal.onExit(({ exitCode }) => {
       this.hasExited = true;
-      const launchChainEnd = this.isEnding ? endLaunchChain(this.terminal.pid, cli) : Promise.resolve();
+      const launchChainEnd = this.isEnding ? endLaunchChain({ pid: this.terminal.pid, startedAtMs, endedAtMs: Date.now() }, cli) : Promise.resolve();
       void launchChainEnd
         .catch((error: unknown) => report({ type: "problem", message: String(error) }))
         .then(() => report({ type: "exited", exitCode }, () => process.exit()));
