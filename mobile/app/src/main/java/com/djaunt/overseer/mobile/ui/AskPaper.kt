@@ -97,8 +97,8 @@ private fun Folder(ask: PhoneAsk) {
 @Composable
 internal fun PermissionDetails(ask: PhoneAsk.Permission, confirm: Boolean = false) {
     RequestSource(ask)
-    Text(marked("Tool · " + ask.toolName), style = type.control)
-    if (confirm) Folder(ask)
+    if (!ask.isFolderTrust) Text(marked("Tool · " + ask.toolName), style = type.control)
+    if (confirm && !ask.isFolderTrust) Folder(ask)
     ask.fields.forEach { field ->
         Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
             val label = when (field.name) {
@@ -118,7 +118,7 @@ internal fun PermissionDetails(ask: PhoneAsk.Permission, confirm: Boolean = fals
             }
         }
     }
-    if (!confirm) Folder(ask)
+    if (!confirm && !ask.isFolderTrust) Folder(ask)
 }
 
 @Composable
@@ -177,7 +177,8 @@ internal fun AskPaper(card: AskCard, draft: AskDraft, online: Boolean) {
                 Folder(ask)
             }
         }
-        if (card.canDeny) {
+        // Claude never reads a message about this one.
+        if (card.canDeny && !(ask is PhoneAsk.Permission && ask.isFolderTrust)) {
             if (draft.showMessage) {
                 Field(draft.message, { draft.message = it }, "Message if denied", lines = 4, enabled = enabled)
                 if (draft.message.length > MAX_DENIAL_LENGTH) {

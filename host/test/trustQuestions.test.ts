@@ -3,7 +3,7 @@ import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostConnection } from "../src/hostConnection";
 import { PhoneAsk } from "../src/phoneProtocol";
-import { trustChoiceOn } from "../src/trustQuestions";
+import { trustChoiceOn, TrustQuestions } from "../src/trustQuestions";
 import { LiveSocket, Phone, PhoneRig } from "./phoneRig";
 import { waitUntil } from "./testTerminal";
 
@@ -28,6 +28,93 @@ describe("the trust question on a screen", () => {
     expect(await choiceOn(question("C:\\Code"))).toBeUndefined();
     expect(await choiceOn(question(FOLDER, "This folder has hooks. Learn more"))).toBeUndefined();
     expect(await choiceOn(`${question(FOLDER)}\n> `)).toBeUndefined();
+  });
+});
+
+describe("a trust question on a slow or half-drawn screen", () => {
+  const FOLDER = "C:\\Code\\app";
+  const shown = (no: string, yes: string) =>
+    `Trust this folder? ${FOLDER} Files here can run code without asking. Learn more ${no} No, exit ${yes} Yes, I trust this folder enter to confirm \u00b7 esc to cancel`;
+  const ON_NO = shown("\u276f", "");
+  const ON_YES = shown("", "\u276f");
+  const HALF_DRAWN = shown("", "");
+  type Answer = { kind: "allow" } | undefined;
+  let text: string;
+  let onDown: () => void;
+  let typedKeys: string[];
+  let withdrawn: number;
+  let answers: ((decision: Answer) => void)[];
+  let questions: TrustQuestions;
+
+  function hold() {
+    let settle: (decision: Answer) => void = () => undefined;
+    const decision = new Promise<Answer>((resolve) => (settle = resolve));
+    answers.push(settle);
+    const withdraw = () => {
+      withdrawn += 1;
+      settle(undefined);
+    };
+    return { decision, withdraw };
+  }
+
+  beforeEach(() => {
+    text = ON_NO;
+    onDown = () => undefined;
+    typedKeys = [];
+    withdrawn = 0;
+    answers = [];
+    const type = (key: string) => {
+      typedKeys.push(key);
+      if (key === "\x1b[B") {
+        onDown();
+      }
+    };
+    const session = { isStopping: false, describe: () => ({ cwd: FOLDER }), screen: async () => ({ text }), type, end: () => undefined };
+    questions = new TrustQuestions({
+      hostedSessions: () => [{ sessionId: "s" } as never],
+      sessionOf: () => session as never,
+      hasClaudeStarted: () => false,
+      isInFront: () => false,
+      log: () => undefined,
+      hold,
+    });
+  });
+
+  it("moves once and waits for Yes, however long Claude takes to draw it", async () => {
+    onDown = () => {
+      text = HALF_DRAWN;
+      setTimeout(() => (text = ON_NO), 300);
+      setTimeout(() => (text = ON_YES), 1_500);
+    };
+    await questions.check();
+    answers[0]({ kind: "allow" });
+    await waitUntil(() => typedKeys.length === 2, "Enter");
+    expect(typedKeys).toEqual(["\x1b[B", "\r"]);
+  });
+
+  it("asks again when the terminal doesn't take the answer, and never presses Enter on No", async () => {
+    await questions.check();
+    answers[0]({ kind: "allow" });
+    await new Promise((resolve) => setTimeout(resolve, 5_400));
+    expect(typedKeys).toEqual(["\x1b[B"]);
+    await questions.check();
+    expect(answers).toHaveLength(2);
+  });
+
+  it("keeps its card through one half-drawn screen, and asks again when the question comes back", async () => {
+    await questions.check();
+    text = HALF_DRAWN;
+    await questions.check();
+    text = ON_NO;
+    await questions.check();
+    expect(withdrawn).toBe(0);
+    text = "";
+    await questions.check();
+    await questions.check();
+    expect(withdrawn).toBe(1);
+    text = ON_NO;
+    await questions.check();
+    expect(answers).toHaveLength(2);
   });
 });
 

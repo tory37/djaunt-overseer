@@ -79,9 +79,9 @@ class ChatUiTest {
     @Test
     fun imagesAreOnlyAltTextAndOnlyWebLinksAreActionable() {
         compose.setContent {
-            Markdown("![chart](https://example.org/image) [open](https://example.org) <https://example.org/a> [https://claude.ai](https://claude.ai@example.org/b) [ignore](data:text/plain,unsafe)")
+            Markdown("![chart](https://example.org/image) [open](https://example.org) <https://example.org/a> <https://claude.ai@example.org/c> [https://claude.ai](https://claude.ai@example.org/b) [ignore](data:text/plain,unsafe)")
         }
-        val text = compose.onNodeWithText("chart open (example.org) https://example.org/a https://claude.ai (example.org) ignore").fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        val text = compose.onNodeWithText("chart open (example.org) https://example.org/a https://claude.ai@example.org/c (example.org) https://claude.ai (example.org) ignore").fetchSemanticsNode().config[SemanticsProperties.Text].single()
         val link = text.getLinkAnnotations(0, text.length).first()
         assertEquals("open", text.text.substring(link.start, link.end))
         assertEquals("https://example.org", (link.item as LinkAnnotation.Url).url)

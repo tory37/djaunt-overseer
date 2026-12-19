@@ -91,6 +91,9 @@ class PairedPcStoreTest {
         val other = store.add(HostAddress("other.example.ts.net", testHost().address, testHost().port), answer("two"))
         assertEquals(listOf(first, other), store.state.value.pcs)
         assertEquals("one", store.tokenOf(first.id)?.value)
+        val unnamed = store.add(HostAddress(null, "100.64.0.50", testHost().port), answer("three"))
+        store.add(HostAddress("third.example.ts.net", "100.64.0.50", testHost().port), answer("four"))
+        assertEquals("three", store.tokenOf(unnamed.id)?.value)
     }
 
     @Test

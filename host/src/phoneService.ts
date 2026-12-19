@@ -365,7 +365,7 @@ export class PhoneService implements PhoneAccess {
     }
     this.skippedChecks = 0;
     await this.watch.check();
-    await this.trustQuestions.check();
+    await this.trustQuestions.check().catch((error: Error) => this.options.log(`the trust check failed: ${error.name}`));
     this.pushSessions();
     this.notifyFinished();
   }

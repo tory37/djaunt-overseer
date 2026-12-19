@@ -6,8 +6,7 @@ import { visibleLine } from "./visibleText";
 
 const DOWN = "\x1b[B";
 const ENTER = "\r";
-const MOVE_TRIES = 4;
-const MOVE_WAIT_MS = 1_000;
+const ANSWER_WAIT_MS = 5_000;
 const POLL_MS = 50;
 // Claude's whole question, without spaces and at the very end of the screen. The sign in front of a choice is its cursor.
 // Words that Claude adds, such as a warning about this folder, make it another question, which only the terminal shows.
@@ -38,26 +37,25 @@ export async function trustChoiceOn(session: Pick<HostSession, "screen">, folder
   return yesCursor ? "yes" : "no";
 }
 
-async function waitForYes(session: Screen, folder: string): Promise<void> {
-  const deadlineMs = Date.now() + MOVE_WAIT_MS;
-  while ((await trustChoiceOn(session, folder)) === "no" && Date.now() < deadlineMs) {
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-  }
-}
-
-// Presses Enter only while Yes is seen to be chosen, because Claude starts on No.
+// Presses Enter only while Yes is seen to be chosen, because Claude starts on No. It moves once: a slow Claude would take
+// a second press as a move back. While Claude draws the question again, neither choice is marked for a moment.
 async function chooseYes(session: Screen, folder: string): Promise<boolean> {
-  for (let move = 0; move <= MOVE_TRIES; move++) {
+  const deadlineMs = Date.now() + ANSWER_WAIT_MS;
+  let hasMoved = false;
+  while (Date.now() < deadlineMs) {
     const choice = await trustChoiceOn(session, folder);
-    if (choice === undefined || session.isStopping) {
+    if (session.isStopping) {
       return false;
     }
     if (choice === "yes") {
       session.type(ENTER);
       return true;
     }
-    session.type(DOWN);
-    await waitForYes(session, folder);
+    if (choice === "no" && !hasMoved) {
+      session.type(DOWN);
+      hasMoved = true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   return false;
 }
@@ -78,6 +76,7 @@ export class TrustQuestions {
   // Kept, because the file of a running Claude can be out of reach for a moment.
   private readonly startedSessions = new WeakSet<HostSession>();
   private readonly held = new Map<HostSession, HeldAsk>();
+  private readonly missedSessions = new WeakSet<HostSession>();
 
   constructor(private readonly options: TrustQuestionsOptions) {}
 
@@ -94,9 +93,10 @@ export class TrustQuestions {
   private async checkSession(session: HostSession): Promise<void> {
     const folder = session.describe()?.cwd;
     if (folder === undefined || (await trustChoiceOn(session, folder)) === undefined) {
-      this.held.get(session)?.withdraw();
+      this.miss(session);
       return;
     }
+    this.missedSessions.delete(session);
     // Asked once: whoever moved it to the terminal answers it there.
     if (session.isStopping || this.askedSessions.has(session) || this.options.isInFront(session)) {
       return;
@@ -109,12 +109,23 @@ export class TrustQuestions {
     }
   }
 
+  // Once can be a question that is being drawn again. One that comes back later is asked again.
+  private miss(session: HostSession): void {
+    const held = this.held.get(session);
+    if (held !== undefined && this.missedSessions.has(session)) {
+      this.askedSessions.delete(session);
+      held.withdraw();
+    }
+    this.missedSessions.add(session);
+  }
+
   private async applyAnswer(session: HostSession, folder: string, held: HeldAsk): Promise<void> {
     const decision = await held.decision;
     this.held.delete(session);
     if (decision?.kind === "deny") {
       session.end();
     } else if (decision?.kind === "allow" && !(await chooseYes(session, folder))) {
+      this.askedSessions.delete(session);
       this.options.log("the trust question was allowed, but its terminal didn't take the answer");
     }
   }

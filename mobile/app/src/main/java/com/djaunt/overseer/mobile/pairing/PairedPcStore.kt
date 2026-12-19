@@ -110,7 +110,7 @@ class PairedPcStore(private val file: File, private val cipher: TokenCipher) {
 
     // The name is what gets dialed. A code with another name and this computer's address must not take its place.
     private fun isSameHost(pc: SavedPc, host: HostAddress) =
-        if (host.name != null && pc.hostName != null) pc.hostName == host.name else host.address != null && pc.address == host.address
+        if (host.name != null) pc.hostName == host.name else host.address != null && pc.address == host.address
 
     @Synchronized
     private fun save(changed: SavedPcs) {

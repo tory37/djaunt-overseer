@@ -165,7 +165,7 @@ Answers:
 | `decision` | For | Also send |
 |---|---|---|
 | `allow` | `permission` | Nothing. It allows this one use, except with `isFolderTrust`. There is no "always allow". |
-| `deny` | Both kinds | `message`, optional, up to 4,000 characters, which Claude reads |
+| `deny` | Both kinds | `message`, optional, up to 4,000 characters, which Claude reads, except with `isFolderTrust` |
 | `answer` | `question` | `answers`: one `{"selected": [<option indexes>], "text": "<free text>"}` for each question, in order |
 
 Every question needs an answer. With `isMultiSelect: false` that is one option or a text. Otherwise it is any number of options, and a text if wanted.
