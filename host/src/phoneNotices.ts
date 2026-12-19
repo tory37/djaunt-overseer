@@ -13,6 +13,7 @@ export interface PhoneNoticesOptions {
   sender: PushSender;
   // A phone stopped taking notices.
   onPhoneGone: () => void;
+  log: (message: string) => void;
 }
 
 // Tells phones that a session wants attention. Google delivers it, so it says which session by its id and nothing else.
@@ -56,6 +57,7 @@ export class PhoneNotices {
   private async sendTo({ phoneId, pushToken }: { phoneId: string; pushToken: string }, kind: NoticeKind, sessionId?: string): Promise<string> {
     const data = { kind, phoneId, ...(sessionId === undefined ? {} : { sessionId }) };
     const result = await this.options.sender.send(pushToken, { data, lifetimeSeconds: LIFETIME_SECONDS[kind] });
+    this.options.log(`notification "${kind}": ${result}`);
     if (result === "phoneGone") {
       this.options.phones.forgetPushToken(pushToken);
       this.options.onPhoneGone();

@@ -137,6 +137,7 @@ export class PhoneService implements PhoneAccess {
       phones: this.phones,
       sender: options.pushSender ?? new FirebaseSender({ keyPath: FIREBASE_KEY_PATH, log: options.log }),
       onPhoneGone: () => this.asks.phonesChanged(),
+      log: options.log,
     });
     this.asks = new PhoneAsks({
       holdLimitMs: options.askHoldLimitMs,

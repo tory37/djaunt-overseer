@@ -51,6 +51,7 @@ describe("a question while the app is closed", () => {
     await waitForNote("decidedBy");
     expect(rig.notes().find(({ decidedBy }) => decidedBy !== undefined)).toMatchObject({ decidedBy: "hook", decision: { behavior: "allow" } });
     expect(pushKinds()).toEqual(["needsAnswer"]);
+    expect(rig.logLines.filter((line) => line.includes("notification"))).toEqual(['notification "needsAnswer": sent']);
   });
 
   it("is told to a phone that leaves without an answer", async () => {
