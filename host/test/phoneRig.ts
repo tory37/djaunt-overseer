@@ -5,9 +5,11 @@ import * as net from "net";
 import * as os from "os";
 import * as path from "path";
 import WebSocket from "ws";
+import { AgyUsageAnswer } from "../../src/agyLimits";
+import { rolloutDayDirs } from "../../src/codexRollout";
 import { HostConnection } from "../src/hostConnection";
 import { HostEndpoint, newHostEndpoint, removeHostEndpoint, writeHostEndpoint } from "../src/hostEndpoint";
-import { claudeSettingsPath } from "../src/hostFiles";
+import { claudeSettingsFor } from "../src/limitsStatusLine";
 import { writeClaudeSettings } from "../src/permissionHook";
 import { PHONE_AIS, PHONE_PROTOCOL_VERSION } from "../src/phoneProtocol";
 import { PhoneService } from "../src/phoneService";
@@ -58,8 +60,9 @@ function posixPath(file: string): string {
   return file.replace(/\\/g, "/");
 }
 
+// A stand-in can be in the middle of writing the last line, so only whole lines count.
 export function readLines(file: string): string[] {
-  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n") : [];
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").slice(0, -1) : [];
 }
 
 export class PhoneRig {
@@ -75,6 +78,8 @@ export class PhoneRig {
   isTailscaleInstalled = true;
   clockOffsetMs = 0;
   askHoldLimitMs = 60_000;
+  agyUsage: AgyUsageAnswer = { gap: "notInstalled" };
+  agyUsageAsks = 0;
   phoneReturnMs = 300;
   cliLookup: Promise<void> = Promise.resolve();
   host!: SessionHost;
@@ -109,7 +114,7 @@ export class PhoneRig {
     this.host = new SessionHost({
       token: this.endpoint.token,
       helperScript: HELPER_SCRIPT,
-      claudeSettingsPath: claudeSettingsPath(this.directory),
+      claudeSettingsFor: (folder) => claudeSettingsFor(this.directory, path.join(this.home, ".claude"), folder),
       onProblem: (line) => this.logLines.push(line),
       onSnapshot: (snapshot, publisherPid) => this.phones.publish(snapshot, publisherPid),
     });
@@ -124,6 +129,11 @@ export class PhoneRig {
       agyCommand: () => this.cliLookup.then(() => "agy"),
       linkCheckMs: 150,
       sessionCheckMs: 100,
+      usageCheckMs: 100,
+      askAgyUsage: async () => {
+        this.agyUsageAsks += 1;
+        return this.agyUsage;
+      },
       askHoldLimitMs: this.askHoldLimitMs,
       phoneReturnMs: this.phoneReturnMs,
       nowMs: () => Date.now() + this.clockOffsetMs,
@@ -201,6 +211,19 @@ export class PhoneRig {
     const directory = path.join(this.home, "tools");
     fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(path.join(directory, `${name}.json`), JSON.stringify({ toolName, toolInput, isShownAtOnce }));
+  }
+
+  writeClaudeLimits(sessionId: string, limits: object): void {
+    const directory = path.join(this.home, ".claude", "overseer", "limits");
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, `${sessionId}.json`), `${JSON.stringify(limits)}\n`);
+  }
+
+  writeCodexLimits(measuredAtMs: number, rateLimits: object): void {
+    const directory = path.join(this.home, ".codex", "sessions", ...rolloutDayDirs(Date.now(), 1)[0].split("/"));
+    fs.mkdirSync(directory, { recursive: true });
+    const record = { timestamp: new Date(measuredAtMs).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: rateLimits } };
+    fs.appendFileSync(path.join(directory, "rollout-limits.jsonl"), `${JSON.stringify(record)}\n`);
   }
 
   writeClaudeTranscript(sessionId: string, records: object[], folder = this.project): string {

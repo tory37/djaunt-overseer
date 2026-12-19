@@ -104,7 +104,7 @@ describe("a session from start to resume", () => {
   it("starts with a name and a prompt, answers, suspends and resumes in the host", async () => {
     const { body } = await phone.startSession({ name: "Fix it", prompt: "first prompt" });
     const start = await startedNote(body.sessionId);
-    const hookArgs = ["--settings", path.join(rig.directory, "claude-settings.json")];
+    const hookArgs = ["--settings", path.join(rig.directory, "claude-settings-limits.json")];
     expect(start.args).toEqual([...hookArgs, "--session-id", body.sessionId, "-n", "Fix it", "first prompt"]);
     expect(start.cwd).toBe(rig.project);
     expect((await phone.prompt(body.sessionId, "say hello")).status).toBe(200);

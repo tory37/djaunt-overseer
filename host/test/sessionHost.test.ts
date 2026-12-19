@@ -14,6 +14,8 @@ const SAMPLE_PROGRAM = path.join(__dirname, "fixtures", "sampleProgram.js");
 const HELPER_SCRIPT = path.join(__dirname, "..", "dist", "host", "src", "cli.js");
 const SIZE = { cols: 100, rows: 30 };
 const FLOOD_ROUNDS = 12;
+// A round takes 3 seconds on a quiet computer and has taken 20 on a busy one.
+const FLOOD_LIMIT_MS = 60_000;
 const BACKLOG_CEILING_BYTES = 12 * 1024 * 1024;
 
 let workDir: string;
@@ -376,7 +378,7 @@ describe("bad and slow clients", () => {
     expect(await control.listSessions()).toHaveLength(1);
   });
 
-  it("drops output for a client that stops reading, then redraws it when it reads again", { timeout: 120_000 }, async () => {
+  it("drops output for a client that stops reading, then redraws it when it reads again", { timeout: 300_000 }, async () => {
     await startSample("one");
     const reader = await AttachedClient.attach("one");
     const stalled = await AttachedClient.attach("one");
@@ -385,7 +387,9 @@ describe("bad and slow clients", () => {
     for (let round = 0; round < FLOOD_ROUNDS; round++) {
       reader.messages.length = 0;
       reader.type("f");
-      await waitUntil(() => reader.messages.some((message) => "data" in message && message.data.includes("flood-done")), "the flood");
+      // The end mark can arrive split over two messages.
+      const received = () => reader.messages.map((message) => ("data" in message ? message.data : "")).join("");
+      await waitUntil(() => received().includes("flood-done"), "the flood", FLOOD_LIMIT_MS);
     }
     expect(host.largestClientBacklogBytes()).toBeGreaterThan(0);
     expect(host.largestClientBacklogBytes()).toBeLessThan(BACKLOG_CEILING_BYTES);

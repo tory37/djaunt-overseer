@@ -12,6 +12,8 @@ import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.ReleaseNote
 import com.djaunt.overseer.mobile.api.SavedCommand
 import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.api.UsageGap
+import com.djaunt.overseer.mobile.api.UsageWindowKind
 import com.djaunt.overseer.mobile.connection.AskCard
 import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
@@ -27,12 +29,17 @@ import com.djaunt.overseer.mobile.screens.PcRow
 import com.djaunt.overseer.mobile.screens.SessionListState
 import com.djaunt.overseer.mobile.screens.SessionListStatus
 import com.djaunt.overseer.mobile.screens.ToolStatus
+import com.djaunt.overseer.mobile.screens.UsageCard
+import com.djaunt.overseer.mobile.screens.UsageRow
+import com.djaunt.overseer.mobile.screens.UsageState
+import com.djaunt.overseer.mobile.screens.UsageStatus
 import com.djaunt.overseer.mobile.screens.sessionGroupsOf
 import com.djaunt.overseer.mobile.screens.sessionRowOf
 import com.djaunt.overseer.mobile.update.AvailableUpdate
 import com.djaunt.overseer.mobile.update.UpdateState
 
 private const val SAMPLE_TIME_MS = 1_767_323_041_000
+private const val MINUTE_MS = 60_000L
 
 /** Ready-made states for previews and screenshots. Copy one and change a field for the state you need. */
 object SampleData {
@@ -178,6 +185,46 @@ object SampleData {
             notes = listOf(ReleaseNote(5, "1.0.5", "Reconnects faster after the computer wakes.")),
         ),
         isOffered = true,
+    )
+
+    private val claudeUsage = UsageCard(Ai.Claude, listOf(shortWindow(42.0, ageMinutes = 2), weeklyWindow(61.5, ageMinutes = 2)))
+    private val gptUsage = UsageCard(Ai.Gpt, listOf(shortWindow(18.0, ageMinutes = 190), weeklyWindow(33.0, ageMinutes = 190)))
+    private val antigravityUsage = UsageCard(
+        Ai.Antigravity,
+        listOf("Gemini Models", "Claude and GPT models").flatMap { group ->
+            listOf(shortWindow(0.0, ageMinutes = 0, group), weeklyWindow(28.2, ageMinutes = 0, group))
+        },
+    )
+
+    /** A fresh AI, one with old numbers, and one with two sets of limits. */
+    val usage = UsageState(UsageStatus.Showing, listOf(claudeUsage, gptUsage, antigravityUsage))
+    val usageLoading = UsageState(isRefreshing = true)
+    val usageMissing = usage.copy(
+        cards = listOf(
+            UsageCard(Ai.Claude, gap = UsageGap.NoData),
+            UsageCard(Ai.Gpt, listOf(shortWindow(null, ageMinutes = 400), weeklyWindow(33.0, ageMinutes = 400))),
+            UsageCard(Ai.Antigravity, gap = UsageGap.NotInstalled),
+        ),
+    )
+    val usageRefreshing = usage.copy(isRefreshing = true)
+    val usageOffline = usage.copy(refreshFailure = HostFailure.Unreachable)
+    val usageUnavailable = UsageState(UsageStatus.Unavailable(HostFailure.Unreachable))
+    val usageHostTooOld = UsageState(UsageStatus.Unavailable(HostFailure.HostTooOld))
+
+    private fun shortWindow(usedPercent: Double?, ageMinutes: Int, group: String? = null) =
+        usageRow(UsageWindowKind.Short, 5 * 60, usedPercent, ageMinutes, group, resetsInMinutes = 135)
+
+    private fun weeklyWindow(usedPercent: Double?, ageMinutes: Int, group: String? = null) =
+        usageRow(UsageWindowKind.Weekly, 7 * 24 * 60, usedPercent, ageMinutes, group, resetsInMinutes = 3 * 24 * 60)
+
+    private fun usageRow(kind: UsageWindowKind, windowMinutes: Int, usedPercent: Double?, ageMinutes: Int, group: String?, resetsInMinutes: Int) = UsageRow(
+        kind,
+        windowMinutes,
+        group,
+        usedPercent,
+        resetsAtMs = if (usedPercent == null) null else SAMPLE_TIME_MS + resetsInMinutes * MINUTE_MS,
+        measuredAtMs = SAMPLE_TIME_MS - ageMinutes * MINUTE_MS,
+        ageMs = ageMinutes * MINUTE_MS,
     )
 
     private fun asking(card: AskCard) = chat.copy(

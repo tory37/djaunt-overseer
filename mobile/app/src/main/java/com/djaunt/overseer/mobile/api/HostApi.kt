@@ -21,6 +21,9 @@ interface HostApi {
 
     suspend fun resume(sessionId: String)
 
+    /** The computer reads its usage limits again, which can take some seconds. */
+    suspend fun usage(): UsageReport
+
     suspend fun appRelease(): AppRelease?
 
     suspend fun downloadApp(output: OutputStream, onProgress: (receivedBytes: Long) -> Unit)

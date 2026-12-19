@@ -18,6 +18,7 @@ import com.djaunt.overseer.mobile.api.PromptRequest
 import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.api.StartOptions
 import com.djaunt.overseer.mobile.api.StartRequest
+import com.djaunt.overseer.mobile.api.UsageReport
 import java.io.OutputStream
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -61,6 +62,8 @@ class FakeHostApi : HostApi {
     var release: Result<AppRelease?> = Result.success(null)
     var apk: Result<ByteArray> = unanswered()
     var releaseChecks = 0
+    val usageAnswers = ArrayDeque<Result<UsageReport>>()
+    var usageChecks = 0
 
     fun addPage(before: String?, page: ChatPage) = pages.getOrPut(before) { ArrayDeque() }.addLast(Result.success(page))
 
@@ -90,6 +93,11 @@ class FakeHostApi : HostApi {
     override suspend fun suspendSession(sessionId: String) = act("suspend")
 
     override suspend fun resume(sessionId: String) = act("resume")
+
+    override suspend fun usage(): UsageReport {
+        usageChecks += 1
+        return (usageAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
+    }
 
     override suspend fun appRelease(): AppRelease? {
         releaseChecks += 1

@@ -96,6 +96,8 @@ class HostClient(private val router: HostRouter) {
 
         override suspend fun resume(sessionId: String) = act(sessionId, "resume")
 
+        override suspend fun usage(): UsageReport = get<UsageAnswer>("/v1/usage").usage
+
         override suspend fun appRelease(): AppRelease? = get<AppReleaseAnswer>("/v1/app").release
 
         override suspend fun downloadApp(output: OutputStream, onProgress: (Long) -> Unit) =

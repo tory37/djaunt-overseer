@@ -17,6 +17,7 @@ class ConnectionFixture(test: TestScope, dir: File, isPaired: Boolean = true) {
     val isActive = MutableStateFlow(true)
     val isTailscaleOn = MutableStateFlow(true)
     val pcId: String? = if (isPaired) store.add(testHost(), PairAnswer("phone-1", "token", "PC", 1)).id else null
+    var phoneNowMs = 42L
     val connection = HostConnection(
         store,
         apiOf = { pc -> api.takeIf { store.tokenOf(pc.id) != null } },
@@ -24,7 +25,7 @@ class ConnectionFixture(test: TestScope, dir: File, isPaired: Boolean = true) {
         isTailscaleOn = isTailscaleOn,
         scope = test.backgroundScope,
         delays = ReconnectDelays(firstMs = 1_000, longestMs = 30_000),
-        nowMs = { 42 },
+        nowMs = { phoneNowMs },
     )
     val outbox = PromptOutbox(test.backgroundScope, apiOf = { api })
     val askDesk = AskDesk(test.backgroundScope, connection, apiOf = { api })

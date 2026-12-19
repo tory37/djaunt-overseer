@@ -33,6 +33,7 @@ class AppContainerTest {
         assertEquals(SessionListStatus.NoPc, container.sessionList().state.value.status)
         assertEquals(LockGate.Open, container.appLock.state.value.gate)
         assertNull(container.chat("s1"))
+        assertNull(container.usage())
         container.updater.checkNow()
         assertEquals(CheckResult.NoPc, container.updater.state.value.checkResult)
     }

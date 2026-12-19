@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { LIMITS_SCRIPT_NAME } from "../../src/claudeStatusLine";
 import { isSnapshot, SidebarSnapshot } from "./protocol";
 
 export const HOST_SCRIPT_NAME = "cli.js";
@@ -8,6 +9,7 @@ const LOG_FILE_NAME = "host.log";
 const SNAPSHOT_FILE_NAME = "sidebar.json";
 const PHONES_FILE_NAME = "phones.json";
 const CLAUDE_SETTINGS_FILE_NAME = "claude-settings.json";
+const CLAUDE_SETTINGS_WITH_LIMITS_FILE_NAME = "claude-settings-limits.json";
 const APP_FOLDER_NAME = "app";
 const OWNER_ONLY_FILE_MODE = 0o600;
 const START_SCRIPT_NAME = "start-host.js";
@@ -35,6 +37,20 @@ export function phonesPath(directory: string): string {
 
 export function claudeSettingsPath(directory: string): string {
   return path.join(directory, CLAUDE_SETTINGS_FILE_NAME);
+}
+
+export function claudeSettingsWithLimitsPath(directory: string): string {
+  return path.join(directory, CLAUDE_SETTINGS_WITH_LIMITS_FILE_NAME);
+}
+
+export function limitsScriptPath(directory: string): string {
+  return path.join(directory, LIMITS_SCRIPT_NAME);
+}
+
+export function removeClaudeSettings(directory: string): void {
+  for (const filePath of [claudeSettingsPath(directory), claudeSettingsWithLimitsPath(directory), limitsScriptPath(directory)]) {
+    fs.rmSync(filePath, { force: true });
+  }
 }
 
 export function appFolderPath(directory: string): string {

@@ -1,10 +1,12 @@
 import * as fs from "fs";
+import { defaultClaudeHome } from "../../src/paths";
 import { startHostHidden } from "./hiddenStart";
 import { HostConnection } from "./hostConnection";
 import { createHostDir, HostEndpoint, newHostEndpoint, readHostEndpoint, removeHostEndpoint, writeHostEndpoint } from "./hostEndpoint";
-import { claudeSettingsPath, hostLogPath, readHostBuild, snapshotPath, startScriptPath } from "./hostFiles";
+import { hostLogPath, readHostBuild, removeClaudeSettings, snapshotPath, startScriptPath } from "./hostFiles";
 import { lockHostDir } from "./hostLock";
 import { openHostLog } from "./hostLog";
+import { claudeSettingsFor } from "./limitsStatusLine";
 import { writeClaudeSettings } from "./permissionHook";
 import { PhoneService, phoneServiceOptions } from "./phoneService";
 import { HostEndReason, SessionHost } from "./sessionHost";
@@ -44,7 +46,7 @@ export async function serve(directory: string, hostScript: string, buildDir: str
     if (reason === "drained") {
       fs.rmSync(snapshotPath(directory), { force: true });
     }
-    fs.rmSync(claudeSettingsPath(directory), { force: true });
+    removeClaudeSettings(directory);
     unlockHostDir();
     if (reason === "replaced" && fs.existsSync(startScriptPath(directory))) {
       await startHostHidden(directory).catch((error: Error) => log(error.message));
@@ -55,7 +57,7 @@ export async function serve(directory: string, hostScript: string, buildDir: str
     token: endpoint.token,
     helperScript: hostScript,
     buildHash: readHostBuild(buildDir)?.contentHash,
-    claudeSettingsPath: claudeSettingsPath(directory),
+    claudeSettingsFor: (folder) => claudeSettingsFor(directory, defaultClaudeHome(), folder),
     onFinished: (reason) => void stop(reason),
     onProblem: log,
     onSnapshot: (snapshot, publisherPid) => phones.publish(snapshot, publisherPid),

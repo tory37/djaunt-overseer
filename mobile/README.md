@@ -48,11 +48,12 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | Chat | `ChatScreenModel`, `screens/Chat.kt` | `chat(sessionId)` | `status`, `session`, `items`, `outgoing`, `hasOlder`, `isLoadingOlder`, `didOlderFail`, `connectionFailure`, `pendingAction`, `actionFailure`, `commands`, `asks` | `loadOlder`, `sendPrompt`, `retryPrompt`, `discardPrompt`, `allow`, `deny`, `answerQuestions`, `dismissAsk`, `stop`, `suspendSession`, `resume`, `dismissActionFailure`, `loadCommands`, `retryConnection` | `SampleChat` |
 | New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `ais`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `chooseAi`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
 | Terminal | `TerminalScreenModel`, `screens/Terminal.kt` | `terminal(sessionId)` | `status: StateFlow<TerminalStatus>`, `output: Flow<TerminalOutput>` | `attach(cols, rows)`, `resize`, `type`, `press(TerminalKey)`, `detach` | `SampleTerminal` |
+| Usage limits | `UsageScreenModel`, `screens/Usage.kt` | `usage()` | `status`, `cards: List<UsageCard>`, `isRefreshing`, `refreshFailure` | `refresh`, `dismissRefreshFailure` | `SampleUsage` |
 | Updates | `UpdateScreenModel`, `update/AppUpdater.kt` | `updater` | `installedVersionName`, `available`, `isOffered`, `isChecking`, `checkResult`, `install` | `checkNow`, `dismissCheckResult`, `notNow`, `install`, `cancelDownload` | `SampleUpdates` |
 | App lock | `AppLockScreenModel`, `lock/AppLock.kt` | `appLock` | `isEnabled`, `gate`, `canAsk` | `setEnabled`, `unlock(ownerCheck)` | `SampleAppLock` |
 | Theme | `ThemeChoice`, `theme/ThemeChoice.kt` | `theme` | `current: StateFlow<OverseerTheme>` | `choose(theme)` | none: use `OverseerTheme` |
 
-`chat`, `newSession` and `terminal` return null when the selected computer has to be paired again, so look at `PcListState.selected` and its `needsPairing` first. Create them with `viewModel(key = sessionId) { ... }`, never outside a view model store: they start work at once.
+`chat`, `newSession`, `terminal` and `usage` return null when the selected computer has to be paired again, so look at `PcListState.selected` and its `needsPairing` first. Create them with `viewModel(key = sessionId) { ... }`, never outside a view model store: they start work at once.
 
 ## What each state means
 
@@ -96,6 +97,21 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 - While offline the last asks stay, so turn the buttons off when `connectionFailure` is set.
 - A prompt is refused while an ask is open. Opening the terminal moves the ask there.
 - A closed card leaves after 15 seconds, or with `dismissAsk`.
+
+### Usage limits
+
+Each `UsageCard` is one AI, with a `UsageRow` per window. All times are on the phone's clock already, and `ageMs` updates every 30 seconds.
+
+| State | Sample | Show |
+| --- | --- | --- |
+| Numbers | `usage` | `usedPercent`, `resetsAtMs` and the age of each row. Antigravity has two rows per `group`. |
+| The window has reset since | `usageMissing` (GPT's short window) | `usedPercent` is null: say that it has reset. Never 0%. |
+| No numbers for an AI | `usageMissing` (Claude, Antigravity) | `gap`: `NoData`, `NotInstalled`, `TooOld` (update the Antigravity CLI), `Failed`, `Unknown` |
+| Refreshing | `usageRefreshing`, `usageLoading` | `isRefreshing` |
+| A refresh failed | `usageOffline` | The cards stay. `refreshFailure` has the reason. |
+| Nothing to show | `usageUnavailable`, `usageHostTooOld` | `status` is `Unavailable(failure)` |
+
+It refreshes once when it starts, so create it with the screen. Claude and GPT numbers change only when a session runs on the computer.
 
 ## Rules for screens
 

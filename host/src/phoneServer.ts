@@ -3,6 +3,7 @@ import * as http from "http";
 import * as net from "net";
 import { pipeline } from "stream/promises";
 import { WebSocketServer } from "ws";
+import { UsageReport } from "../../src/usageLimits";
 import { readPublishedApp } from "./appRelease";
 import { isCursor, readChatPage } from "./chatReader";
 import { LiveConnection } from "./liveConnection";
@@ -55,6 +56,9 @@ export interface PhoneServerOptions {
   asks: PhoneAsks;
   identity: () => TailnetIdentity | undefined;
   refreshSessions: () => Promise<void>;
+  refreshUsage: () => Promise<UsageReport>;
+  knownUsage: () => UsageReport | undefined;
+  onLive: () => void;
   markSeen: (sessionId: string) => void;
   onPaired: () => void;
   logFailure: (error: unknown) => void;
@@ -295,6 +299,8 @@ export class PhoneServer {
         return { sessions: sessions.list() };
       case "GET /v1/asks":
         return { asks: asks.list() };
+      case "GET /v1/usage":
+        return { usage: await this.options.refreshUsage() };
       case "GET /v1/start-options":
         return sessions.startOptions();
       case "POST /v1/sessions": {
@@ -401,7 +407,7 @@ export class PhoneServer {
       return;
     }
     this.webSockets.handleUpgrade(request, socket, head, (webSocket) => {
-      const { sessions, asks, markSeen, logFailure } = this.options;
+      const { sessions, asks, markSeen, logFailure, knownUsage, onLive } = this.options;
       const connection = new LiveConnection(phoneId, webSocket, {
         transcriptOf: (sessionId) => sessions.transcriptOf(sessionId),
         hostSessionOf: (sessionId) => sessions.hostSessionOf(sessionId),
@@ -417,6 +423,11 @@ export class PhoneServer {
       socket.on("drain", () => connection.drained());
       connection.send({ type: "sessions", sessions: sessions.list() });
       connection.send({ type: "asks", asks: asks.list() });
+      const usage = knownUsage();
+      if (usage !== undefined) {
+        connection.send({ type: "usage", usage });
+      }
+      onLive();
     });
   }
 

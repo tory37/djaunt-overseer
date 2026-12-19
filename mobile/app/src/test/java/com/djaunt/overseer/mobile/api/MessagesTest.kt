@@ -36,6 +36,7 @@ class MessagesTest {
             "GET /v1/sessions" to serializer<SessionsAnswer>(),
             "GET /v1/asks" to serializer<AsksAnswer>(),
             "POST /v1/sessions/:id/asks/:askId/answer" to serializer<NoContent>(),
+            "GET /v1/usage" to serializer<UsageAnswer>(),
             "GET /v1/start-options" to serializer<StartOptions>(),
             "GET /v1/sessions/:id/messages" to serializer<ChatPage>(),
             "POST /v1/sessions" to serializer<StartAnswer>(),
@@ -53,7 +54,7 @@ class MessagesTest {
         assertFalse(errors.any { it.error == HostErrorCode.Unknown })
         api.getValue("liveRequests").jsonArray.forEach { assertReads(LiveRequest.serializer(), it) }
         val events = api.getValue("liveEvents").jsonArray.map { assertReads(LiveEvent.serializer(), it) }
-        assertEquals(10, events.map { it.javaClass }.toSet().size)
+        assertEquals(11, events.map { it.javaClass }.toSet().size)
         for (ai in listOf("claude", "codex", "agy")) {
             readFixture("chat-$ai.json").getValue("messages").jsonArray.forEach { assertReads(ChatMessage.serializer(), it) }
         }
@@ -82,6 +83,13 @@ class MessagesTest {
         assertEquals(PhoneAsk.Unknown("a", "s", 1, "f"), HostJson.decodeFromString<PhoneAsk>(ask))
         val closed = """{"type":"askClosed","askId":"a","sessionId":"s","outcome":"paused"}"""
         assertEquals(LiveEvent.AskClosed("a", "s", AskOutcome.Unknown), HostJson.decodeFromString<LiveEvent>(closed))
+    }
+
+    @Test
+    fun aWindowOrReasonOfANewerHostStillReads() {
+        val window = """{"kind":"monthly","windowMinutes":43200,"group":null,"usedPercent":5,"resetsAtMs":null,"measuredAtMs":1}"""
+        val usage = HostJson.decodeFromString<UsageReport>("""{"readAtMs":1,"ais":[{"ai":"claude","windows":[$window],"unavailable":"resting"}]}""")
+        assertEquals(AiUsage(Ai.Claude, listOf(UsageWindow(UsageWindowKind.Other, 43_200, null, 5.0, null, 1)), UsageGap.Unknown), usage.ais.single())
     }
 
     @Test

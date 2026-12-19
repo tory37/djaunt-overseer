@@ -29,13 +29,17 @@ export function writeClaudeSettings(directory: string, nodePath: string, hostScr
   writePrivateJson(claudeSettingsPath(directory), { hooks: { PermissionRequest: [{ hooks: [hook] }] } });
 }
 
+export function isClaudeLaunch({ args }: SessionLaunch): boolean {
+  const command = args.at(-1) ?? "";
+  return command === CLAUDE_COMMAND || command.startsWith(`${CLAUDE_COMMAND} `);
+}
+
 // Claude does not start with a settings file that is missing.
 export function withPermissionHook(launch: SessionLaunch, settingsPath: string, askKey: string): SessionLaunch | undefined {
-  const command = launch.args.at(-1) ?? "";
-  const isClaude = command === CLAUDE_COMMAND || command.startsWith(`${CLAUDE_COMMAND} `);
-  if (!isClaude || !fs.existsSync(settingsPath)) {
+  if (!isClaudeLaunch(launch) || !fs.existsSync(settingsPath)) {
     return undefined;
   }
+  const command = launch.args.at(-1) ?? "";
   const hookedCommand = `${CLAUDE_COMMAND} --settings ${quoteForShell(settingsPath)}${command.slice(CLAUDE_COMMAND.length)}`;
   return { ...launch, args: [...launch.args.slice(0, -1), hookedCommand], env: { ...launch.env, [ASK_KEY_ENV_VAR]: askKey } };
 }

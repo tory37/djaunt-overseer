@@ -77,6 +77,11 @@ async function run(rig: PhoneRig, command: Command): Promise<unknown> {
       return writeTools(rig);
     case "decisions":
       return claudeDecisions(rig, 2);
+    case "writeUsage": {
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const five_hour = { used_percentage: command.usedPercent, resets_at: nowSeconds + 3600 };
+      return rig.writeClaudeLimits("one", { api_ms: 1, measured_at: nowSeconds, five_hour });
+    }
     case "publishApp":
       return publishApp(rig, command);
     default:

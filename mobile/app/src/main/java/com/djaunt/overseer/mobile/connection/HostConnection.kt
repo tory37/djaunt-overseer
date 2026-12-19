@@ -9,6 +9,7 @@ import com.djaunt.overseer.mobile.api.LiveRequest
 import com.djaunt.overseer.mobile.api.LiveSignal
 import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.PhoneSession
+import com.djaunt.overseer.mobile.api.UsageReport
 import com.djaunt.overseer.mobile.pairing.PairedPc
 import com.djaunt.overseer.mobile.pairing.PairedPcStore
 import kotlin.math.min
@@ -46,6 +47,9 @@ sealed interface ConnectionStatus {
 /** One open live connection. A listener subscribes to [events] before it sends what makes them come. */
 class LiveChannel(val send: (LiveRequest) -> Boolean, val events: SharedFlow<LiveEvent>)
 
+/** [receivedAtMs] is the phone's clock, and [UsageReport.readAtMs] the computer's at about the same moment. */
+data class ReceivedUsage(val report: UsageReport, val receivedAtMs: Long)
+
 data class ClosedAsk(val ask: PhoneAsk, val outcome: AskOutcome)
 
 data class ReconnectDelays(val firstMs: Long = 1_000, val longestMs: Long = 30_000) {
@@ -72,6 +76,7 @@ class HostConnection(
     private val _status = MutableStateFlow(firstStatusOf(store.state.value.selected))
     private val _sessions = MutableStateFlow<List<PhoneSession>?>(null)
     private val _asks = MutableStateFlow<List<PhoneAsk>>(emptyList())
+    private val _usage = MutableStateFlow<ReceivedUsage?>(null)
     private val _closedAsks = MutableSharedFlow<ClosedAsk>(extraBufferCapacity = CLOSED_ASKS_BUFFERED)
     private val _lastOnlineAtMs = MutableStateFlow<Long?>(null)
     private val _live = MutableStateFlow<LiveChannel?>(null)
@@ -85,6 +90,9 @@ class HostConnection(
     /** What the computer's Claude sessions wait for. Kept while it is offline, like [sessions]. */
     val asks: StateFlow<List<PhoneAsk>> = _asks
     val closedAsks: SharedFlow<ClosedAsk> = _closedAsks
+
+    /** The selected computer's last usage limits, kept while it is offline. Null until some arrive. */
+    val usage: StateFlow<ReceivedUsage?> = _usage
     val lastOnlineAtMs: StateFlow<Long?> = _lastOnlineAtMs
     val live: StateFlow<LiveChannel?> = _live
 
@@ -109,6 +117,7 @@ class HostConnection(
             followedPcId = pc?.id
             _sessions.value = null
             _asks.value = emptyList()
+            _usage.value = null
             _lastOnlineAtMs.value = null
         }
         _status.value = firstStatusOf(pc)
@@ -149,6 +158,9 @@ class HostConnection(
                             onFirstList()
                             _sessions.value = signal.event.sessions
                             _status.value = ConnectionStatus.Online
+                        }
+                        if (signal.event is LiveEvent.Usage) {
+                            _usage.value = ReceivedUsage(signal.event.usage, nowMs())
                         }
                         followAsks(signal.event)
                         events.emit(signal.event)

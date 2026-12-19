@@ -10,6 +10,7 @@ import { HostConnection } from "../../host/src/hostConnection";
 import { createHostDir, HOST_DIR_ENV_VAR, newHostEndpoint, readHostEndpoint, writeHostEndpoint } from "../../host/src/hostEndpoint";
 import { HostRequest, SessionLaunch } from "../../host/src/protocol";
 import { signInProof } from "../../host/src/signIn";
+import { isolatedEnvironment } from "../../host/test/isolatedEnvironment";
 import { addRowsForHostedSessions } from "../../src/hostedSessionRows";
 import { readHostedSessions, refreshHostedSessions } from "../../src/hostedSessions";
 import { Registry } from "../../src/registry";
@@ -95,7 +96,8 @@ function startedClis(): CliNote[] {
 }
 
 async function startHost(): Promise<void> {
-  host = spawn(process.execPath, [path.join(hostScriptDir, "cli.js"), "serve", hostDirectory], { stdio: "ignore", windowsHide: true });
+  const hostArgs = [path.join(hostScriptDir, "cli.js"), "serve", hostDirectory];
+  host = spawn(process.execPath, hostArgs, { env: isolatedEnvironment(workDir), stdio: "ignore", windowsHide: true });
   await waitUntil(async () => (await readHostEndpoint(hostDirectory)) !== undefined, "the host to start");
 }
 

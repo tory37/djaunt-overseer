@@ -4,6 +4,7 @@ import com.djaunt.overseer.mobile.api.AskOutcome
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.QuestionAnswer
+import com.djaunt.overseer.mobile.api.UsageGap
 import com.djaunt.overseer.mobile.connection.AskDesk
 import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.connection.HostConnection
@@ -26,6 +27,8 @@ import com.djaunt.overseer.mobile.screens.StartStatus
 import com.djaunt.overseer.mobile.screens.TerminalOutput
 import com.djaunt.overseer.mobile.screens.TerminalStatus
 import com.djaunt.overseer.mobile.screens.TerminalViewModel
+import com.djaunt.overseer.mobile.screens.UsageState
+import com.djaunt.overseer.mobile.screens.UsageViewModel
 import com.djaunt.overseer.mobile.update.hexOf
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
@@ -194,6 +197,19 @@ class HostEndToEndTest {
         runBlocking { api.downloadApp(apk) { } }
         assertEquals(release!!.sha256, hexOf(MessageDigest.getInstance("SHA-256").digest(apk.toByteArray())))
     }
+
+    @Test
+    fun showsUsageLimitsAndTheirChanges() {
+        rig.run("writeUsage", "usedPercent" to JsonPrimitive(23.5))
+        pair()
+        val usage = UsageViewModel(apiOf(selectedPc()), connection)
+        val state = usage.state.awaitState("the limits") { usedPercentOf(it) == 23.5 }
+        assertEquals(listOf(null, UsageGap.NoData, UsageGap.NotInstalled), state.cards.map { it.gap })
+        rig.run("writeUsage", "usedPercent" to JsonPrimitive(60))
+        usage.state.awaitState("the change") { usedPercentOf(it) == 60.0 }
+    }
+
+    private fun usedPercentOf(state: UsageState) = state.cards.firstOrNull()?.rows?.firstOrNull()?.usedPercent
 
     private fun pair(): String {
         val link = rig.run("offerPairing").jsonPrimitive.content

@@ -4,8 +4,8 @@ import { TerminalSize } from "../src/protocol";
 const WAIT_LIMIT_MS = 20_000;
 const POLL_MS = 20;
 
-export async function waitUntil(isDone: () => boolean | Promise<boolean>, what: string): Promise<void> {
-  const deadlineMs = Date.now() + WAIT_LIMIT_MS;
+export async function waitUntil(isDone: () => boolean | Promise<boolean>, what: string, limitMs = WAIT_LIMIT_MS): Promise<void> {
+  const deadlineMs = Date.now() + limitMs;
   while (!(await isDone())) {
     if (Date.now() > deadlineMs) {
       throw new Error(`Timed out waiting for ${what}`);

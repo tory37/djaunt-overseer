@@ -72,6 +72,8 @@ import { PortraitIcons } from "./portraitIcons";
 import { registerSceneEventCommands, SceneEventDirector } from "./sceneEvents";
 import { registerTabSpotlightSync } from "./tabSpotlightSync";
 import { SessionTreeProvider } from "./tree";
+import { UsageMonitor } from "./usageMonitor";
+import { UsageReader } from "./usageReader";
 import { ShownSessionTitle, shownSessionTitle } from "./sessionTitle";
 import { doneStatusOf } from "./sessionStatuses";
 import { configuredStatuses, SessionStatusDecorations, sessionStatusFor } from "./sessionStatusView";
@@ -89,6 +91,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const sessionIndex = new SessionIndex(claudeHome, context.globalStorageUri.fsPath, log);
   useCliAdoptionStore(context.workspaceState);
   const liveMonitor = new LiveSessionMonitor(claudeHome, defaultCodexHome(), defaultAgyHome(), log);
+  const usageMonitor = new UsageMonitor(new UsageReader({ claudeHome, codexHome: defaultCodexHome() }), log);
   const registry = new Registry(context.globalState);
   const findIndexedSession = (sessionId: string) =>
     sessionIndex.currentSessions.find((session) => session.sessionId === sessionId);
@@ -440,6 +443,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     sessionIndex,
     liveMonitor,
+    usageMonitor,
     linkService,
     linkStatusService,
     jiraService,

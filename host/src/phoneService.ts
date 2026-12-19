@@ -1,9 +1,12 @@
 import * as os from "os";
+import { AgyUsageAnswer, askAgyUsage } from "../../src/agyLimits";
 import { defaultAgyHome } from "../../src/agySessions";
 import { AGY_BINARY_NAME, CODEX_BINARY_NAME, cachedForMs, CLAUDE_BINARY_NAME } from "../../src/aiChoice";
 import { resolveAgyCommand, resolveCliBinary } from "../../src/cliBinaries";
 import { defaultCodexHome } from "../../src/codexSessions";
 import { defaultClaudeHome } from "../../src/paths";
+import { UsageReport } from "../../src/usageLimits";
+import { isSameUsage, UsageReader } from "../../src/usageReader";
 import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, snapshotPath, writePrivateJson } from "./hostFiles";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
@@ -23,6 +26,7 @@ const PHONE_PORT = 47653;
 const LINK_CHECK_MS = 15_000;
 const SESSION_CHECK_MS = 1_500;
 const CHECKS_SKIPPED_WITHOUT_PHONE = 10;
+const USAGE_CHECK_MS = 60_000;
 const PHONE_RETURN_MS = 10_000;
 const INSTALLED_CLIS_CACHE_MS = 5 * 60_000;
 
@@ -37,6 +41,8 @@ export interface PhoneServiceOptions {
   agyCommand: () => Promise<string | undefined>;
   linkCheckMs: number;
   sessionCheckMs: number;
+  askAgyUsage: () => Promise<AgyUsageAnswer>;
+  usageCheckMs: number;
   askHoldLimitMs: number;
   phoneReturnMs: number;
   nowMs: () => number;
@@ -64,6 +70,8 @@ export function phoneServiceOptions(): Omit<PhoneServiceOptions, "directory" | "
     agyCommand: resolveAgyCommand,
     linkCheckMs: LINK_CHECK_MS,
     sessionCheckMs: SESSION_CHECK_MS,
+    askAgyUsage,
+    usageCheckMs: USAGE_CHECK_MS,
     askHoldLimitMs: ASK_HOLD_LIMIT_MS,
     phoneReturnMs: PHONE_RETURN_MS,
     nowMs: Date.now,
@@ -76,11 +84,14 @@ export class PhoneService implements PhoneAccess {
   private readonly watch: LiveSessionWatch;
   private readonly asks: PhoneAsks;
   private readonly sessions: PhoneSessions;
+  private readonly usageReader: UsageReader;
   private snapshot: PublishedSnapshot | undefined;
   private link: TailnetLink | undefined;
   private server: PhoneServer | undefined;
   private serverChange: Promise<void> = Promise.resolve();
   private sessionTimer: NodeJS.Timeout | undefined;
+  private usageTimer: NodeJS.Timeout | undefined;
+  private pushedUsage: UsageReport | undefined;
   private skippedChecks = 0;
   private lastPushed = "";
 
@@ -89,6 +100,7 @@ export class PhoneService implements PhoneAccess {
     this.phones = new PairedPhones(phonesPath(directory), nowMs);
     this.desk = new PairingDesk(nowMs);
     this.snapshot = readSnapshot(directory);
+    this.usageReader = new UsageReader({ claudeHome: homes.claude, codexHome: homes.codex, askAgy: options.askAgyUsage, nowMs });
     this.watch = new LiveSessionWatch(homes, () => host.hostedSessions());
     this.asks = new PhoneAsks({
       holdLimitMs: options.askHoldLimitMs,
@@ -124,10 +136,12 @@ export class PhoneService implements PhoneAccess {
     this.link = new TailnetLink({ port, checkMs: linkCheckMs, findTailscale: find, log });
     this.refresh();
     this.sessionTimer = setInterval(() => void this.checkSessions().catch((error: unknown) => this.logFailure(error)), this.options.sessionCheckMs);
+    this.usageTimer = setInterval(() => this.checkUsage(), this.options.usageCheckMs);
   }
 
   async close(): Promise<void> {
     clearInterval(this.sessionTimer);
+    clearInterval(this.usageTimer);
     this.desk.withdraw();
     this.asks.releaseAll();
     this.server?.cutOff();
@@ -223,6 +237,9 @@ export class PhoneService implements PhoneAccess {
         await this.watch.check();
         this.pushSessions();
       },
+      refreshUsage: () => this.refreshUsage({ isAskedFor: true }),
+      knownUsage: () => this.usageReader.report(),
+      onLive: () => this.checkUsage(),
       markSeen: (sessionId) => this.watch.markSeen(sessionId),
       onPaired: () => this.refresh(),
       logFailure: (error) => this.logFailure(error),
@@ -244,6 +261,21 @@ export class PhoneService implements PhoneAccess {
     this.skippedChecks = 0;
     await this.watch.check();
     this.pushSessions();
+  }
+
+  private checkUsage(): void {
+    if ((this.server?.liveCount ?? 0) > 0) {
+      void this.refreshUsage().catch((error: unknown) => this.logFailure(error));
+    }
+  }
+
+  private async refreshUsage(request?: { isAskedFor: boolean }): Promise<UsageReport> {
+    const usage = await this.usageReader.check(request);
+    if (!isSameUsage(usage, this.pushedUsage)) {
+      this.pushedUsage = usage;
+      this.server?.push({ type: "usage", usage });
+    }
+    return usage;
   }
 
   private pushSessions(): void {

@@ -234,6 +234,47 @@ data class AnswerRequest(
     val answers: List<QuestionAnswer>? = null,
 )
 
+@Serializable(with = UsageWindowKind.Serializer::class)
+enum class UsageWindowKind(override val wireName: String) : WireNamed {
+    Short("short"),
+    Weekly("weekly"),
+    Other("other");
+
+    object Serializer : WireNameSerializer<UsageWindowKind>("UsageWindowKind", { entries }, { Other })
+}
+
+/** Why an AI has no numbers at all. */
+@Serializable(with = UsageGap.Serializer::class)
+enum class UsageGap(override val wireName: String) : WireNamed {
+    NoData("noData"),
+    NotInstalled("notInstalled"),
+    TooOld("tooOld"),
+    Failed("failed"),
+    Unknown("unknown");
+
+    object Serializer : WireNameSerializer<UsageGap>("UsageGap", { entries }, { Unknown })
+}
+
+/** Times are the computer's. [usedPercent] is null when the window has reset since it was measured. */
+@Serializable
+data class UsageWindow(
+    val kind: UsageWindowKind,
+    val windowMinutes: Int,
+    val group: String?,
+    val usedPercent: Double?,
+    val resetsAtMs: Long?,
+    val measuredAtMs: Long,
+)
+
+@Serializable
+data class AiUsage(val ai: Ai, val windows: List<UsageWindow>, val unavailable: UsageGap?)
+
+@Serializable
+data class UsageReport(val readAtMs: Long, val ais: List<AiUsage>)
+
+@Serializable
+data class UsageAnswer(val usage: UsageReport)
+
 @Serializable
 @JsonClassDiscriminator("kind")
 sealed interface ChatMessage {
@@ -318,6 +359,10 @@ sealed interface LiveEvent {
     @Serializable
     @SerialName("asks")
     data class Asks(val asks: List<PhoneAsk>) : LiveEvent
+
+    @Serializable
+    @SerialName("usage")
+    data class Usage(val usage: UsageReport) : LiveEvent
 
     @Serializable
     @SerialName("askClosed")

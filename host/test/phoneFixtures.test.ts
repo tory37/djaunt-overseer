@@ -8,7 +8,7 @@ import { Answer, Phone, PhoneRig } from "./phoneRig";
 
 const FIXTURE_DIR = path.join(__dirname, "fixtures", "phone");
 const SAVED_SESSION_ID = "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f";
-const HOST_MESSAGES = ["sessions", "asks", "askClosed", "messages", "attached", "screen", "output", "exit", "chatReset", "error"];
+const HOST_MESSAGES = ["sessions", "usage", "asks", "askClosed", "messages", "attached", "screen", "output", "exit", "chatReset", "error"];
 
 function readFixture<Content>(fileName: string): Content {
   return JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, fileName), "utf8")) as Content;
@@ -97,6 +97,16 @@ describe("the sample API messages", () => {
     await phone.startSession({ prompt: "use-tool question" });
     await socket.sees("asks", isAsked(2));
     const asks = await phone.get("/v1/asks");
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    rig.writeClaudeLimits(SAVED_SESSION_ID, {
+      measured_at: nowSeconds - 120,
+      five_hour: { used_percentage: 23.5, resets_at: nowSeconds + 3600 },
+      seven_day: { used_percentage: 41.2, resets_at: nowSeconds + 86_400 },
+    });
+    rig.writeCodexLimits(Date.now() - 7_200_000, {
+      primary: { used_percent: 62.5, window_minutes: 300, resets_at: nowSeconds - 60 },
+      secondary: { used_percent: 18.5, window_minutes: 10_080, resets_at: nowSeconds + 86_400 },
+    });
     const answers: Record<string, Answer> = {
       "POST /v1/pair": paired,
       "POST /v1/sessions": started,
@@ -104,6 +114,7 @@ describe("the sample API messages", () => {
       "GET /v1/sessions": sessions,
       "GET /v1/asks": asks,
       "POST /v1/sessions/:id/asks/:askId/answer": await phone.answer(asks.body.asks[0], { decision: "deny" }),
+      "GET /v1/usage": await phone.get("/v1/usage"),
       "GET /v1/start-options": await phone.get("/v1/start-options"),
       "GET /v1/app": await phone.get("/v1/app"),
       "GET /v1/sessions/:id/messages": await phone.get(`/v1/sessions/${SAVED_SESSION_ID}/messages`),

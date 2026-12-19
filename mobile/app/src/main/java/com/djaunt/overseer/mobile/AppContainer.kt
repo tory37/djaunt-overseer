@@ -24,6 +24,7 @@ import com.djaunt.overseer.mobile.screens.PairingViewModel
 import com.djaunt.overseer.mobile.screens.PcListViewModel
 import com.djaunt.overseer.mobile.screens.SessionListViewModel
 import com.djaunt.overseer.mobile.screens.TerminalViewModel
+import com.djaunt.overseer.mobile.screens.UsageViewModel
 import com.djaunt.overseer.mobile.theme.ThemeChoice
 import com.djaunt.overseer.mobile.update.AndroidAppInstaller
 import com.djaunt.overseer.mobile.update.AppUpdater
@@ -79,7 +80,7 @@ class AppContainer(context: Context) {
 
     fun sessionList() = SessionListViewModel(store, connection, outbox.prompts)
 
-    /** This and the next two are for the selected computer, and null when it has to be paired again. */
+    /** This and the next three are for the selected computer, and null when it has to be paired again. */
     fun chat(sessionId: String): ChatViewModel? {
         val pc = store.state.value.selected ?: return null
         return apiOf(pc)?.let { ChatViewModel(pc.id, sessionId, it, connection, outbox, askDesk) }
@@ -88,6 +89,8 @@ class AppContainer(context: Context) {
     fun newSession(): NewSessionViewModel? = selectedApi()?.let { NewSessionViewModel(it) }
 
     fun terminal(sessionId: String): TerminalViewModel? = selectedApi()?.let { TerminalViewModel(sessionId, it, connection) }
+
+    fun usage(): UsageViewModel? = selectedApi()?.let { UsageViewModel(it, connection) }
 
     private fun selectedApi(): HostApi? = store.state.value.selected?.let(::apiOf)
 

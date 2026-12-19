@@ -57,6 +57,7 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `GET /v1/sessions` | | `{sessions}` |
 | `GET /v1/asks` | | `{asks}` |
 | `POST /v1/sessions/:id/asks/:askId/answer` | `{requestId, decision, message?, answers?}` | `{}` |
+| `GET /v1/usage` | | `{usage}`, up to about 20 seconds later |
 | `GET /v1/start-options` | | `{folders, ais, commands}` |
 | `POST /v1/sessions` | `{requestId, folder, cli, name?, prompt?}` | `{sessionId}` |
 | `GET /v1/sessions/:id/messages?before=&limit=` | | `{messages, before, after}` |
@@ -125,6 +126,28 @@ Every question needs an answer. With `isMultiSelect: false` that is one option o
 
 The first answer wins. `askGone` means the ask was answered, moved or closed already, or belongs to another session. The host holds an ask only while a phone has a live connection, for 2 minutes at most, and never while its VS Code tab is in front. Opening the session's terminal or typing in it moves the ask to the terminal, also when a phone does that. Nothing but an answer ever allows or denies: an ask that ends in any other way is asked in the terminal as usual.
 
+### Usage limits
+
+How much of each AI's limits is used. The numbers are the last ones each AI gave this computer, so show their age.
+
+```json
+{"readAtMs": 1767323100000, "ais": [
+ {"ai": "claude", "unavailable": null, "windows": [
+  {"kind": "short", "windowMinutes": 300, "group": null, "usedPercent": 23.5,
+   "resetsAtMs": 1767326700000, "measuredAtMs": 1767322980000}]},
+ {"ai": "agy", "unavailable": "notInstalled", "windows": []}]}
+```
+
+- `kind`: `short` (a day or less), `weekly` or `other`. An AI can report one, both or none.
+- `group`: the models that share the limit, or `null`. Antigravity has a short and a weekly window for each of its groups.
+- `usedPercent`: 0 to 100. `null` means the window has reset since it was measured, so the number is unknown. Never show it as 0%.
+- `resetsAtMs` can be `null`. The window has then reset at the latest `windowMinutes` after `measuredAtMs`.
+- A window can reset while the phone is offline. Take its number off the screen then.
+- `readAtMs` is the computer's clock when it sent this. The difference to the phone's clock corrects all the other times.
+- `unavailable` is set only when `windows` is empty: `noData` (no session has reported any lately), `notInstalled`, `tooOld` (agy before 1.5.22) or `failed`.
+- Claude and Codex numbers change only when a session runs. The host asks Antigravity every 5 minutes while a phone is connected, and for this request when the last time is over a minute ago.
+- A host that doesn't know this request answers `notFound`: Overseer on the computer needs an update.
+
 ## App updates
 
 The host offers the app that `mobile/scripts/publish-app.mjs` put in the `app` folder of its data directory. It offers one version, the newest.
@@ -182,6 +205,7 @@ From the host:
 |---|---|
 | `sessions` with `sessions` | The whole list: on connect and after every change. |
 | `asks` with `asks` | All pending asks of every session: on connect and after every change. |
+| `usage` with `usage` | All usage limits (see "Usage limits"): soon after connecting and after every change. |
 | `askClosed` with `askId`, `sessionId`, `outcome` | That ask ended: `allowed`, `denied`, `answered`, `movedToTerminal`, `expired` (both: the terminal may still ask it), or `withdrawn` (Claude no longer asks, or it was answered on the computer). |
 | `messages` with `sessionId`, `messages`, `after` | New chat messages. |
 | `chatReset` with `sessionId` | Load the chat again. The watch ended. |

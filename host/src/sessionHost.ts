@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as net from "net";
 import { DeskPresence } from "./deskPresence";
 import { HostSession, SessionClient } from "./hostSession";
-import { withPermissionHook } from "./permissionHook";
+import { isClaudeLaunch, withPermissionHook } from "./permissionHook";
 import { HeldAsk } from "./phoneAsks";
 import { AskOutcome } from "./phoneProtocol";
 import {
@@ -52,8 +52,8 @@ export interface SessionHostOptions {
   token: string;
   helperScript: string;
   buildHash?: string;
-  // Holds the hook that lets a phone answer Claude.
-  claudeSettingsPath?: string;
+  // The settings file for a Claude that starts in this folder. It holds the hook that lets a phone answer Claude.
+  claudeSettingsFor?: (folder: string) => string;
   onFinished?: (reason: HostEndReason) => void;
   onProblem?: (message: string) => void;
   onSnapshot?: (snapshot: SidebarSnapshot, publisherPid: number) => void;
@@ -363,8 +363,8 @@ export class SessionHost {
       throw new HostRefusal(`The folder ${launch.cwd} does not exist`, "notStarted");
     }
     const askKey = randomUUID();
-    const { claudeSettingsPath } = this.options;
-    const hookedLaunch = claudeSettingsPath === undefined ? undefined : withPermissionHook(launch, claudeSettingsPath, askKey);
+    const settingsPath = isClaudeLaunch(launch) ? this.options.claudeSettingsFor?.(launch.cwd) : undefined;
+    const hookedLaunch = settingsPath === undefined ? undefined : withPermissionHook(launch, settingsPath, askKey);
     const session = new HostSession(hookedLaunch ?? launch, this.options.helperScript, {
       onEnded: () => {
         this.sessionByAskKey.delete(askKey);

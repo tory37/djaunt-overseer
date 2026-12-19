@@ -22,6 +22,8 @@ import com.djaunt.overseer.mobile.screens.SessionListState
 import com.djaunt.overseer.mobile.screens.TerminalOutput
 import com.djaunt.overseer.mobile.screens.TerminalScreenModel
 import com.djaunt.overseer.mobile.screens.TerminalStatus
+import com.djaunt.overseer.mobile.screens.UsageScreenModel
+import com.djaunt.overseer.mobile.screens.UsageState
 import com.djaunt.overseer.mobile.update.UpdateScreenModel
 import com.djaunt.overseer.mobile.update.UpdateState
 import kotlinx.coroutines.flow.Flow
@@ -129,6 +131,14 @@ class SampleTerminal(initial: TerminalStatus = TerminalStatus.Attached) : Termin
     override fun type(text: String) = true
 
     override fun detach() = Unit
+}
+
+class SampleUsage(initial: UsageState = SampleData.usage) : UsageScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun refresh() = Unit
+
+    override fun dismissRefreshFailure() = state.update { it.copy(refreshFailure = null) }
 }
 
 class SampleUpdates(initial: UpdateState = SampleData.update) : UpdateScreenModel {

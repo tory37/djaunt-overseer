@@ -60,6 +60,15 @@ export async function resolveAgyCommand(): Promise<string | undefined> {
   return installPath !== undefined && fs.existsSync(installPath) ? newAgySessionCommand(installPath) : undefined;
 }
 
+// For running agy itself, without a shell. The install path comes first, because asking the login shell is slow.
+export async function resolveAgyBinary(): Promise<string | undefined> {
+  const installPath = agyWindowsInstallPath(process.platform, process.env);
+  if (installPath !== undefined && fs.existsSync(installPath)) {
+    return installPath;
+  }
+  return resolveCliBinary(AGY_BINARY_NAME).catch(() => undefined);
+}
+
 export function execFileText(file: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(file, args, { timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {

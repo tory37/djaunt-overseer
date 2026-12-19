@@ -1,3 +1,4 @@
+import { UsageReport } from "../../src/usageLimits";
 import { AskContent, PairingOffer, parseObject, SavedPrompt, SessionState, TerminalSize } from "./protocol";
 
 export const PHONE_PROTOCOL_VERSION = 1;
@@ -121,6 +122,7 @@ export type LiveEvent =
   | { type: "asks"; asks: PhoneAsk[] }
   | { type: "askClosed"; askId: string; sessionId: string; outcome: AskOutcome }
   | { type: "messages"; sessionId: string; messages: ChatMessage[]; after: string }
+  | { type: "usage"; usage: UsageReport }
   | { type: "chatReset"; sessionId: string }
   | { type: "attached"; sessionId: string }
   | { type: "screen"; data: string }

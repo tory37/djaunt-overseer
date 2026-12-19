@@ -77,6 +77,30 @@
       ]
     },
     "POST /v1/sessions/:id/asks/:askId/answer": {},
+    "GET /v1/usage": {
+      "usage": {
+        "readAtMs": 1767323100000,
+        "ais": [
+          {
+            "ai": "claude",
+            "windows": [
+              { "kind": "short", "windowMinutes": 300, "group": null, "usedPercent": 23.5, "resetsAtMs": 1767326700000, "measuredAtMs": 1767322980000 },
+              { "kind": "weekly", "windowMinutes": 10080, "group": null, "usedPercent": 41.2, "resetsAtMs": 1767409500000, "measuredAtMs": 1767322980000 }
+            ],
+            "unavailable": null
+          },
+          {
+            "ai": "codex",
+            "windows": [
+              { "kind": "short", "windowMinutes": 300, "group": null, "usedPercent": null, "resetsAtMs": 1767323040000, "measuredAtMs": 1767315900000 },
+              { "kind": "weekly", "windowMinutes": 10080, "group": null, "usedPercent": 18.5, "resetsAtMs": 1767409500000, "measuredAtMs": 1767315900000 }
+            ],
+            "unavailable": null
+          },
+          { "ai": "agy", "windows": [], "unavailable": "notInstalled" }
+        ]
+      }
+    },
     "GET /v1/start-options": {
       "folders": ["C:\\Code\\app"],
       "ais": ["claude", "codex", "agy"],
@@ -117,6 +141,21 @@
   "liveEvents": [
     { "type": "sessions", "sessions": [] },
     { "type": "asks", "asks": [] },
+    {
+      "type": "usage",
+      "usage": {
+        "readAtMs": 1767323100000,
+        "ais": [
+          {
+            "ai": "agy",
+            "windows": [
+              { "kind": "weekly", "windowMinutes": 10080, "group": "Gemini Models", "usedPercent": 28.2, "resetsAtMs": null, "measuredAtMs": 1767323040000 }
+            ],
+            "unavailable": null
+          }
+        ]
+      }
+    },
     {
       "type": "askClosed",
       "askId": "1a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e61",
