@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.connection.OutgoingPrompt
+import com.djaunt.overseer.mobile.connection.AskCard
 import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.screens.ChatItem
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
@@ -62,12 +63,22 @@ internal fun ChatHistory(
     model: ChatScreenModel,
     terminal: () -> Unit,
     modifier: Modifier = Modifier,
+    request: AskCard? = null,
+    card: @Composable () -> Unit = {},
 ) {
     val lastMessage = state.items.lastOrNull()
     val lastPrompt = state.outgoing.lastOrNull()
-    val empty = lastMessage == null && lastPrompt == null
-    val end = state.items.size + state.outgoing.size + (if (state.hasOlder) 1 else 0) + (if (empty) 1 else 0)
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = end)
+    val empty = lastMessage == null && lastPrompt == null && request == null
+    val tail = state.items.size + state.outgoing.size + (if (state.hasOlder) 1 else 0) + (if (empty) 1 else 0)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = tail)
+    LaunchedEffect(request) {
+        if (request != null) list.scrollToItem(tail)
+    }
+    val showJump by remember(request) {
+        derivedStateOf {
+            list.canScrollForward && (request == null || list.layoutInfo.visibleItemsInfo.none { it.key == "request" })
+        }
+    }
     val anchor = remember { HistoryAnchor() }
     val documents = remember { MarkdownDocuments() }
     val nearTop by remember { derivedStateOf { list.firstVisibleItemIndex <= 1 } }
@@ -78,8 +89,8 @@ internal fun ChatHistory(
         val height = constraints.maxHeight
         SideEffect {
             val changed = anchor.height != height || anchor.lastMessage != lastMessage || anchor.lastPrompt != lastPrompt
-            if (anchor.height != null && changed && !list.canScrollForward) {
-                list.requestScrollToItem(end)
+            if (request == null && anchor.height != null && changed && !list.canScrollForward) {
+                list.requestScrollToItem(tail)
             }
             anchor.height = height
             anchor.lastMessage = lastMessage
@@ -110,18 +121,19 @@ internal fun ChatHistory(
                 items(state.outgoing, key = { "outgoing-${it.id}" }) {
                     Outgoing(it, model, state, terminal)
                 }
+                if (request != null) item(key = "request") { card() }
                 item(key = "history-end") { Spacer(Modifier.height(1.dp)) }
             }
-            if (list.canScrollForward) {
+            if (showJump) {
                 HorizontalDivider(color = palette.line)
                 Row(
                     Modifier.fillMaxWidth().background(palette.surface)
-                        .clickable(role = Role.Button) { list.requestScrollToItem(end) }.heightIn(min = 48.dp),
+                        .clickable(role = Role.Button) { list.requestScrollToItem(tail) }.heightIn(min = 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Glyph("latest", palette.info)
-                    Text("Jump to latest", color = palette.info, style = type.control)
+                    Text(if (request == null) "Jump to latest" else "View request", color = palette.info, style = type.control)
                 }
             }
         }

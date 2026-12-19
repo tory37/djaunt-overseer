@@ -15,8 +15,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,7 +31,7 @@ import com.djaunt.overseer.mobile.screens.ChatStatus
 import com.djaunt.overseer.mobile.screens.SessionRow
 
 @Composable
-fun ChatBody(
+internal fun ChatBody(
     model: ChatScreenModel,
     draft: String,
     edit: (String) -> Unit,
@@ -39,11 +41,17 @@ fun ChatBody(
     pair: () -> Unit,
     update: () -> Unit,
     back: () -> Unit,
+    pcName: String = "this PC",
+    askDrafts: AskDrafts = remember(model) { AskDrafts() },
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val session = state.session
     var commands by rememberSaveable { mutableStateOf(false) }
-    when (val status = state.status) {
+    val pending = state.openAsks.isNotEmpty()
+    val hasCards = state.asks.isNotEmpty()
+    LaunchedEffect(pending) { if (pending) commands = false }
+    val display = if (hasCards && state.status != ChatStatus.SessionGone) ChatStatus.Showing else state.status
+    when (val status = display) {
         ChatStatus.SessionGone -> Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -65,8 +73,8 @@ fun ChatBody(
                         Problem(it, model::retryConnection, pair, update)
                     }
                 }
-                ChatHistory(state, model, terminal, Modifier.weight(1f).fillMaxWidth())
-                if (session != null) {
+                Conversation(state, model, terminal, pcName, askDrafts)
+                if (session != null && !hasCards) {
                     Composer(model, state, session, draft, edit, compact) {
                         model.loadCommands()
                         commands = true
@@ -99,7 +107,7 @@ fun ChatBody(
             }
         }
     }
-    if (commands && session?.canPrompt == true && state.status != ChatStatus.SessionGone) {
+    if (commands && !pending && session?.canPrompt == true && state.status != ChatStatus.SessionGone) {
         CommandSheet(state.commands, "Send", { commands = false }, model::sendPrompt)
     }
     state.actionFailure?.let {

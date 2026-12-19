@@ -58,7 +58,7 @@ internal class HelmetMotion(private val random: Random = Random.Default) {
         val target = when {
             !reduced && state.roams() -> roam(state, dt)
             state == HelmetPose.Offline -> Head(y = -.21f, pitch = .25f, yaw = -.5f, jaw = 0f)
-            state == HelmetPose.Waiting -> Head(x = 0f, y = 0f, yaw = if (reduced) -.35f else 0f, jaw = 0f)
+            state == HelmetPose.Waiting -> Head(x = 0f, y = 0f, yaw = 0f, jaw = 0f)
             state == HelmetPose.Talking -> Head(pitch = .04f, jaw = .45f)
             else -> rest
         }

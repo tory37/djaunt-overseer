@@ -17,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -74,10 +76,12 @@ internal class MarkdownDocuments : LruCache<String, Node>(256 * 1024) {
 
 private fun Node.children() = generateSequence(firstChild) { it.next }
 
+private val LocalLinksEnabled = staticCompositionLocalOf { true }
+
 @Composable
-internal fun Markdown(source: String, documents: MarkdownDocuments = remember { MarkdownDocuments() }) {
+internal fun Markdown(source: String, documents: MarkdownDocuments = remember { MarkdownDocuments() }, linksEnabled: Boolean = true) {
     val document = remember(source, documents) { requireNotNull(documents.get(source)) }
-    Blocks(document)
+    CompositionLocalProvider(LocalLinksEnabled provides linksEnabled) { Blocks(document) }
 }
 
 @Composable
@@ -150,10 +154,11 @@ private fun MarkdownTable(table: TableBlock) {
 @Composable
 private fun inlineText(parent: Node): AnnotatedString {
     val colors = palette
-    return remember(parent, colors) { buildAnnotatedString { appendChildren(parent, colors) } }
+    val links = LocalLinksEnabled.current
+    return remember(parent, colors, links) { buildAnnotatedString { appendChildren(parent, colors, links) } }
 }
 
-private fun AnnotatedString.Builder.appendChildren(parent: Node, colors: ThemeColors) {
+private fun AnnotatedString.Builder.appendChildren(parent: Node, colors: ThemeColors, links: Boolean) {
     parent.children().forEach { node ->
         when (node) {
             is MarkdownText -> append(node.literal)
@@ -163,18 +168,18 @@ private fun AnnotatedString.Builder.appendChildren(parent: Node, colors: ThemeCo
             is Code -> withStyle(
                 SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, background = colors.raised, color = colors.info),
             ) { append(node.literal) }
-            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendChildren(node, colors) }
-            is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendChildren(node, colors) }
+            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendChildren(node, colors, links) }
+            is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendChildren(node, colors, links) }
             is Link -> {
                 val uri = node.destination.toUri()
                 val style = TextLinkStyles(SpanStyle(color = colors.info, textDecoration = TextDecoration.Underline))
-                if (uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank()) {
-                    withLink(LinkAnnotation.Url(node.destination, style)) { appendChildren(node, colors) }
+                if (links && uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank()) {
+                    withLink(LinkAnnotation.Url(node.destination, style)) { appendChildren(node, colors, links) }
                 } else {
-                    appendChildren(node, colors)
+                    appendChildren(node, colors, links)
                 }
             }
-            else -> appendChildren(node, colors)
+            else -> appendChildren(node, colors, links)
         }
     }
 }

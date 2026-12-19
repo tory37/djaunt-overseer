@@ -141,11 +141,13 @@ private fun Unlocked(
     val inSession = page == Page.Chat || page == Page.Terminal
     val chat = if (canConnect && inSession) remember(pc.id, id) { models.chat(id) } else null
     val chatState = chat?.state?.collectAsStateWithLifecycle()?.value
-    val waiting = chatState?.outgoing?.any { (it.status as? SendStatus.Failed)?.needsTerminal == true } == true
+    val waiting = chatState?.session?.needsAnswer == true || chatState?.openAsks?.isNotEmpty() == true ||
+        chatState?.outgoing?.any { (it.status as? SendStatus.Failed)?.needsTerminal == true } == true
     val pose = when {
         list.status is SessionListStatus.Unavailable || chatState?.connectionFailure != null -> HelmetPose.Offline
         page == Page.Chat && waiting -> HelmetPose.Waiting
         page == Page.Chat -> if (chatState?.session?.state == SessionState.Working) HelmetPose.Talking else HelmetPose.Idle
+        list.groups.any { group -> group.rows.any { it.needsAnswer } } -> HelmetPose.Waiting
         list.isAnyWorking -> HelmetPose.Talking
         waiting || list.needsTerminal.isNotEmpty() -> HelmetPose.Waiting
         else -> HelmetPose.Idle
@@ -194,7 +196,8 @@ private fun Unlocked(
                     val row = chatState?.session
                     Header(row?.title ?: "Chat", back, sub = { row?.let { Metadata(it, waiting) } }, menu = { actions = true })
                     ChatBody(chat, nav.draft(pc.id), { nav.edit(pc.id, it) }, actions, { actions = false },
-                        { nav.go(Page.Terminal) }, pair, models.updates::checkNow, back)
+                        { nav.go(Page.Terminal) }, pair, models.updates::checkNow, back, name,
+                        requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts)
                 }
                 Page.Terminal -> {
                     val terminal = if (canConnect) remember(pc.id, id) { models.terminal(id) } else null

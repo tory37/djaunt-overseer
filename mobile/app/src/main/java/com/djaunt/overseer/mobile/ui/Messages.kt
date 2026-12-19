@@ -24,6 +24,13 @@ fun Blank(icon: String, title: String, message: String = "") {
 
 @Composable
 fun EmptyHint() {
+    Box(Modifier.fillMaxWidth().padding(16.dp, 32.dp), contentAlignment = Alignment.Center) {
+        HintBubble("No sessions yet. Start one below.")
+    }
+}
+
+@Composable
+internal fun HintBubble(message: String, modifier: Modifier = Modifier) {
     val paper = if (comic) palette.text else palette.raised
     val shape = if (comic) RoundedCornerShape(20.dp) else corner
     val tail = if (comic) Modifier.drawBehind {
@@ -34,8 +41,6 @@ fun EmptyHint() {
             close()
         }, paper)
     } else Modifier
-    Box(Modifier.fillMaxWidth().padding(16.dp, 32.dp), contentAlignment = Alignment.Center) {
-        Text("No sessions yet. Start one below.", tail.background(paper, shape).padding(16.dp, 12.dp),
-            color = if (comic) palette.ink else palette.text, style = type.bubble)
-    }
+    Text(message, modifier.then(tail).background(paper, shape).padding(16.dp, 12.dp),
+        color = if (comic) palette.ink else palette.text, style = type.bubble)
 }
