@@ -255,6 +255,25 @@ class PhoneTest {
     @Test @Config(qualifiers = "w915dp-h412dp-land-mdpi")
     fun attachmentThemesLandscape() = attachmentThemes("-landscape")
 
+    // About what the keyboard leaves of a phone held upright.
+    private fun typing(suffix: String) {
+        nav.chat("1")
+        show()
+        compose.runOnIdle { chat.state.value = ready }
+        compose.onNode(hasSetTextAction()).performTextInput("The box keeps its full width while I type, so I can read more than two words of it.")
+        shot("typing$suffix")
+        shot("typing-with-files$suffix") { chat.state.value = ready.copy(attachments = SampleData.chatWithUploads.attachments) }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h430dp-port-mdpi")
+    fun typingAboveTheKeyboard() = typing("")
+
+    @Test @Config(qualifiers = "w360dp-h430dp-port-mdpi")
+    fun typingAboveTheKeyboardAtDoubleText() {
+        scale = 2f
+        typing("-large")
+    }
+
     @Test fun attachmentStates() {
         nav.chat("1")
         show()

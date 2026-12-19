@@ -124,7 +124,10 @@ class AttachmentUiTest {
         compose.onNode(hasSetTextAction()).performClick().assertIsFocused()
         for (height in listOf(560.dp, 480.dp, 340.dp, 915.dp)) {
             compose.runOnIdle { windowHeight = height }
-            compose.onNode(hasSetTextAction()).assertIsFocused()
+            compose.onNode(hasSetTextAction()).assertIsFocused().assertWidthIsAtLeast(350.dp)
+            val fieldBottom = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot().bottom
+            val tool = compose.onNodeWithContentDescription("Attach files").assertIsDisplayed()
+            assertTrue(tool.getUnclippedBoundsInRoot().top >= fieldBottom)
         }
     }
 

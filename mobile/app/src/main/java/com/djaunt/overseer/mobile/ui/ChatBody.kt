@@ -80,7 +80,7 @@ internal fun ChatBody(
         ChatStatus.Empty, ChatStatus.Showing -> BoxWithConstraints(Modifier.fillMaxSize()) {
             val warningLimit = maxHeight / 3
             val available = if (state.connectionFailure == null) maxHeight else maxHeight - warningLimit
-            val compact = available < 310.dp || (maxWidth > maxHeight && maxHeight < 420.dp)
+            val compact = maxWidth >= 600.dp && available < 420.dp
             Column {
                 state.connectionFailure?.let {
                     Column(Modifier.heightIn(max = warningLimit).verticalScroll(rememberScrollState())) {
@@ -157,7 +157,7 @@ private fun Composer(
                 val hint = if (compact && largeText) "Message…" else "Message ${session.ai.displayName}…"
                 val lines = when {
                     compact -> if (largeText || available < 220.dp) 1 else 2
-                    state.attachments.isNotEmpty() && largeText -> 2
+                    available < 310.dp || (state.attachments.isNotEmpty() && largeText) -> 2
                     else -> 4
                 }
                 PromptRow(
@@ -184,8 +184,8 @@ private fun Composer(
     }
 }
 
-// The keyboard makes the chat short enough for the compact form. The field is the same node in both forms, because a new one
-// would lose focus and close the keyboard again.
+// The keyboard can make a wide screen short enough for the compact form. The field is the same node in both forms, because a
+// new one would lose focus and close the keyboard again.
 @Composable
 private fun PromptRow(
     compact: Boolean,
