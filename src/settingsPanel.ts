@@ -77,6 +77,7 @@ type PanelMessage =
   | { type: "setMobileEnabled"; isEnabled: boolean }
   | { type: "removeMobile" }
   | { type: "pairPhone" }
+  | { type: "copyPairingLink" }
   | { type: "cancelPairing" }
   | { type: "revokePhone"; phoneId: string }
   | { type: "setSessionStatuses"; statuses: unknown }
@@ -273,6 +274,9 @@ export class SettingsPanel {
         return;
       case "pairPhone":
         await this.dependencies.mobileSwitch.pairPhone();
+        return;
+      case "copyPairingLink":
+        await this.dependencies.mobileSwitch.copyPairingLink();
         return;
       case "cancelPairing":
         await this.dependencies.mobileSwitch.cancelPairing();
@@ -605,6 +609,7 @@ ${comicCss}
         <div id="pairing" hidden>
           <p class="note muted">Scan this in the Overseer app. <span id="pairing-expires"></span></p>
           <p class="note"><img id="pairing-qr" alt="Pairing code"></p>
+          <button id="copy-pairing-link">Copy link</button>
           <button id="cancel-pairing">Cancel pairing</button>
         </div>
       </div>
@@ -919,6 +924,7 @@ ${comicCss}
     pairButton.disabled = true;
     vscodeApi.postMessage({ type: "pairPhone" });
   });
+  document.getElementById("copy-pairing-link").addEventListener("click", () => vscodeApi.postMessage({ type: "copyPairingLink" }));
   document.getElementById("cancel-pairing").addEventListener("click", () => vscodeApi.postMessage({ type: "cancelPairing" }));
 
   function phoneRow(phone) {

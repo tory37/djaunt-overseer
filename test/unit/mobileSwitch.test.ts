@@ -5,7 +5,7 @@ import { HostStatus, PairedPhone, PairingOffer } from "../../host/src/protocol";
 import { SetupOutcome } from "../../src/hostSetupLock";
 import { mobileStateOf, mobileStateText } from "../../src/mobileState";
 import { MobileSwitch } from "../../src/mobileSwitch";
-import { fake, window } from "../fakes/vscode";
+import { env, fake, window } from "../fakes/vscode";
 
 const SETTING = "overseer.mobile.enabled";
 
@@ -115,6 +115,16 @@ describe("pairing a phone", () => {
     await mobileSwitch.pairPhone();
     host.hostStatus = { sessionCount: 1, isDraining: true, phones: [pixel] };
     expect(await mobileSwitch.readOverview()).toMatchObject({ phones: undefined, pairing: undefined });
+  });
+
+  it("copies the pairing link only while a code is showing", async () => {
+    const writeText = vi.spyOn(env.clipboard, "writeText");
+    const mobileSwitch = await openRunning();
+    await mobileSwitch.copyPairingLink();
+    expect(writeText).not.toHaveBeenCalled();
+    await mobileSwitch.pairPhone();
+    await mobileSwitch.copyPairingLink();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^overseer:\/\/pair\?.*host=100\.101\.102\.103.*secret=s/));
   });
 
   it("says why the host can't pair, and passes a revoke on", async () => {

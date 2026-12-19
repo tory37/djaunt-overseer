@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { pairingLink } from "../host/src/phoneProtocol";
 import { PairedPhone, PairingOffer } from "../host/src/protocol";
 import { HostLifecycle } from "./hostLifecycle";
 import { ENABLED_SETTING, MOBILE_UNSUPPORTED_REASON, MobileState, mobileStateOf, mobileStateText, sessionCountText } from "./mobileState";
@@ -67,6 +68,13 @@ export class MobileSwitch implements vscode.Disposable {
       void vscode.window.showErrorMessage(`Overseer Mobile: ${error instanceof Error ? error.message : String(error)}`);
     }
     this.stateChange.fire();
+  }
+
+  // For a phone that can't scan. The app takes the whole link in place of the QR code.
+  async copyPairingLink(): Promise<void> {
+    if (this.pairing !== undefined) {
+      await vscode.env.clipboard.writeText(pairingLink(this.pairing.offer));
+    }
   }
 
   async cancelPairing(): Promise<void> {

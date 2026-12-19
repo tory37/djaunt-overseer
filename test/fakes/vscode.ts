@@ -160,6 +160,7 @@ export const extensions = {
 };
 
 export const env = {
+  clipboard: { writeText: async (_text: string): Promise<void> => undefined },
   openExternal: async (uri: Uri) => {
     fake.opened.push(uri.toString());
     return true;
