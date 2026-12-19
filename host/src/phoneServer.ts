@@ -13,6 +13,7 @@ import { PhoneSessions } from "./phoneSessions";
 import { isSessionId } from "./protocol";
 import { RequestLedger } from "./requestLedger";
 import { TailnetIdentity } from "./tailnetLink";
+import { TakeOvers } from "./takeOvers";
 import { TokenBucket } from "./tokenBucket";
 
 const LOCAL_ADDRESS = "127.0.0.1";
@@ -22,7 +23,7 @@ const APP_RELEASE_PATH = "/v1/app";
 const APP_APK_PATH = "/v1/app/apk";
 const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
 const APK_STALL_LIMIT_MS = 60_000;
-const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume)$/;
+const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume|take-over|take-over\/cancel)$/;
 const ASK_PATH = /^\/v1\/sessions\/([^/]+)\/asks\/([\w-]+)\/answer$/;
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_BODY_BYTES = 512 * 1024;
@@ -53,6 +54,7 @@ export interface PhoneServerOptions {
   desk: PairingDesk;
   sessions: PhoneSessions;
   asks: PhoneAsks;
+  takeOvers: TakeOvers;
   identity: () => TailnetIdentity | undefined;
   refreshSessions: () => Promise<void>;
   markSeen: (sessionId: string) => void;
@@ -275,7 +277,7 @@ export class PhoneServer {
       return undefined;
     }
     requireProtocol(headerOf(request, PROTOCOL_HEADER));
-    const { sessions, asks, refreshSessions, computerName } = this.options;
+    const { sessions, asks, takeOvers, refreshSessions, computerName } = this.options;
     const [, askingSessionId, askId] = ASK_PATH.exec(pathname) ?? [];
     if (request.method === "POST" && askId !== undefined) {
       const sessionId = this.sessionIdFrom(askingSessionId);
@@ -319,6 +321,30 @@ export class PhoneServer {
         return this.afterChange(sessions.suspend(this.sessionIdFrom(encodedId), permit).then(() => ({})));
       case "POST /v1/sessions/:id/resume":
         return this.afterChange(sessions.resume(this.sessionIdFrom(encodedId), permit).then(() => ({})));
+      case "GET /v1/sessions/:id/take-over":
+        await refreshSessions();
+        return takeOvers.check(this.sessionIdFrom(encodedId));
+      case "POST /v1/sessions/:id/take-over": {
+        const sessionId = this.sessionIdFrom(encodedId);
+        const body = await readBody(request);
+        const { when } = body;
+        if (when !== "now" && when !== "idle") {
+          throw new PhoneError("badRequest", "A take over happens now or idle");
+        }
+        return this.ledger.once(phoneId, requestIdOf(body), async () => {
+          await refreshSessions();
+          await takeOvers.begin(sessionId, when, permit);
+          return {};
+        });
+      }
+      case "POST /v1/sessions/:id/take-over/cancel": {
+        const sessionId = this.sessionIdFrom(encodedId);
+        const body = await readBody(request);
+        return this.ledger.once(phoneId, requestIdOf(body), async () => {
+          takeOvers.cancel(sessionId);
+          return {};
+        });
+      }
       default:
         throw new PhoneError("notFound", "There is no such request");
     }

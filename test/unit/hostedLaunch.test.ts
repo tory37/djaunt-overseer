@@ -10,6 +10,7 @@ import { HostConnection } from "../../host/src/hostConnection";
 import { createHostDir, HOST_DIR_ENV_VAR, newHostEndpoint, readHostEndpoint, writeHostEndpoint } from "../../host/src/hostEndpoint";
 import { HostRequest, SessionLaunch } from "../../host/src/protocol";
 import { signInProof } from "../../host/src/signIn";
+import { isolatedEnvironment } from "../../host/test/isolatedEnvironment";
 import { addRowsForHostedSessions } from "../../src/hostedSessionRows";
 import { readHostedSessions, refreshHostedSessions } from "../../src/hostedSessions";
 import { Registry } from "../../src/registry";
@@ -23,6 +24,7 @@ import {
   isSessionRunningHere,
   killSession,
   matchTerminalsToSessions,
+  replaceTakenOverTab,
   resumeSession,
   sendSlashCommand,
   sessionKeyboard,
@@ -95,7 +97,8 @@ function startedClis(): CliNote[] {
 }
 
 async function startHost(): Promise<void> {
-  host = spawn(process.execPath, [path.join(hostScriptDir, "cli.js"), "serve", hostDirectory], { stdio: "ignore", windowsHide: true });
+  const hostArgs = [path.join(hostScriptDir, "cli.js"), "serve", hostDirectory];
+  host = spawn(process.execPath, hostArgs, { env: isolatedEnvironment(workDir), stdio: "ignore", windowsHide: true });
   await waitUntil(async () => (await readHostEndpoint(hostDirectory)) !== undefined, "the host to start");
 }
 
@@ -167,6 +170,22 @@ describe.runIf(CAN_RUN_HOST)("with the switch on and a running host", { timeout:
   });
   afterAll(() => fs.rmSync(hostScriptDir, { recursive: true, force: true }));
   beforeEach(startHost);
+
+  it("shows a session that a phone took over in a hosted tab, without taking the focus, and closes only Overseer's old tab", async () => {
+    const launchPids = [10, 20];
+    const oldTab = Object.assign(new FakeTerminal({ env: { OVERSEER_SESSION_ID: SESSION_ID } }), { processId: Promise.resolve(20) });
+    const otherTab = Object.assign(new FakeTerminal({}), { processId: Promise.resolve(30) });
+    window.terminals = [oldTab, otherTab];
+    expect(await replaceTakenOverTab(SESSION_ID, "Old work", launchPids)).toBeUndefined();
+    expect(window.terminals).toEqual([oldTab, otherTab]);
+    await askHost({ type: "start", launch: standInLaunch() });
+    const hostedTab = await replaceTakenOverTab(SESSION_ID, "Old work", launchPids);
+    expect(window.terminals).toEqual([otherTab, hostedTab]);
+    expect(createdTabs()[0]).toMatchObject({ name: "Old work", location: { preserveFocus: true } });
+    expect(createdTabs()[0].shellArgs).toContain("tab");
+    expect(await replaceTakenOverTab(SESSION_ID, "Old work", launchPids)).toBe(hostedTab);
+    expect(createdTabs()).toHaveLength(1);
+  });
 
   it("starts the CLI in the host with its command intact, and opens a tab that shows it", async () => {
     const prompt = "it's \"quoted\" $HOME `date` \\ 100% \u00e9\u{1F600}";

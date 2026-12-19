@@ -21,6 +21,13 @@ interface HostApi {
 
     suspend fun resume(sessionId: String)
 
+    suspend fun checkTakeOver(sessionId: String): TakeOverCheck
+
+    /** Returns once it runs or waits. The session list shows the rest. */
+    suspend fun takeOver(sessionId: String, request: TakeOverRequest)
+
+    suspend fun cancelTakeOver(sessionId: String, request: CancelTakeOverRequest)
+
     suspend fun appRelease(): AppRelease?
 
     suspend fun downloadApp(output: OutputStream, onProgress: (receivedBytes: Long) -> Unit)

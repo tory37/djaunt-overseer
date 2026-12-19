@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { HostConnection } from "../../host/src/hostConnection";
 import { HostEndpoint, readHostEndpoint } from "../../host/src/hostEndpoint";
 import { claudeSettingsPath, readHostBuild, startScriptPath } from "../../host/src/hostFiles";
+import { isolateHostScript } from "../../host/test/isolatedEnvironment";
 import { npmFailureReason } from "../../src/hostInstall";
 import { HostLifecycle } from "../../src/hostLifecycle";
 import { hasLoginEntry, removeLoginEntry } from "../../src/hostLoginEntry";
@@ -23,6 +24,7 @@ const TEST_TIMEOUT_MS = 180_000;
 let buildsDir: string;
 let shippedDir: string;
 let applySwitchScript: string;
+let installEnvironment: NodeJS.ProcessEnv;
 let workDir: string;
 let directory: string;
 let loginEntryName: string;
@@ -40,7 +42,8 @@ async function waitUntil(isDone: () => boolean | Promise<boolean>, what: string)
 }
 
 function lifecycleOf(changes: { shippedDir?: string; environment?: NodeJS.ProcessEnv } = {}): HostLifecycle {
-  return new HostLifecycle({ directory, shippedDir, loginEntryName, log: (message) => logLines.push(message), ...changes });
+  const log = (message: string): number => logLines.push(message);
+  return new HostLifecycle({ directory, shippedDir, loginEntryName, environment: installEnvironment, log, ...changes });
 }
 
 async function hostEndpoint(): Promise<HostEndpoint> {
@@ -93,6 +96,9 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
     const buildScript = pathToFileURL(path.join(REPO_DIR, "scripts", "buildHost.mjs")).href;
     const { buildHost } = (await import(buildScript)) as { buildHost: (outputDir: string) => Promise<void> };
     await buildHost(shippedDir);
+    isolateHostScript(path.join(shippedDir, "cli.js"), buildsDir);
+    const npmFiles = { npm_config_cache: path.join(buildsDir, "npm-cache"), npm_config_userconfig: path.join(buildsDir, ".npmrc") };
+    installEnvironment = { ...process.env, ...npmFiles };
     applySwitchScript = path.join(buildsDir, "applySwitch.js");
     await esbuild.build({
       entryPoints: [path.join(REPO_DIR, "test", "fixtures", "applySwitch.ts")],
@@ -142,6 +148,7 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
     expect(await lifecycle.apply(() => true)).toEqual({ isTurnedOn: true });
     expect(await hasLoginEntry(loginEntryName)).toBe(true);
     const { pid: hostPid } = await hostEndpoint();
+    await expect(lifecycle.offerPairing()).rejects.toThrow("Tailscale isn't installed on this computer.");
     const sessionPid = await startSession("one");
 
     expect(await lifecycle.apply(() => false)).toEqual({ isTurnedOn: false });
@@ -176,7 +183,7 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
   it("installs and starts once when several windows turn it on together", async () => {
     const runs = await Promise.all(
       Array.from({ length: 4 }, () =>
-        promisify(execFile)(process.execPath, [applySwitchScript, directory, shippedDir, loginEntryName, "on"]),
+        promisify(execFile)(process.execPath, [applySwitchScript, directory, shippedDir, loginEntryName, "on"], { env: installEnvironment }),
       ),
     );
     const output = runs.map(({ stdout }) => stdout);
@@ -226,6 +233,7 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
     await waitUntil(async () => (await lifecycle.status()) !== undefined, "the login entry to start the host");
     const { pid } = await hostEndpoint();
     expect(pid).not.toBe(firstHostPid);
+    await expect(lifecycle.offerPairing()).rejects.toThrow("Tailscale isn't installed on this computer.");
     expect(powershell(`(Get-Process -Id ${pid}).MainWindowHandle`)).toBe("0");
   });
 

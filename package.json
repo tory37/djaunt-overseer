@@ -582,6 +582,11 @@
         "category": "Overseer"
       },
       {
+        "command": "overseer.cancelTakeOver",
+        "title": "Cancel a Phone's Waiting Take Over",
+        "category": "Overseer"
+      },
+      {
         "command": "overseer.removeMobile",
         "title": "Remove Overseer Mobile from This Computer",
         "category": "Overseer"

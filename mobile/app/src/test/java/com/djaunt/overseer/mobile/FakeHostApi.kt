@@ -3,6 +3,7 @@ package com.djaunt.overseer.mobile
 import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.AnswerRequest
 import com.djaunt.overseer.mobile.api.AppRelease
+import com.djaunt.overseer.mobile.api.CancelTakeOverRequest
 import com.djaunt.overseer.mobile.api.ChatMessage
 import com.djaunt.overseer.mobile.api.ChatPage
 import com.djaunt.overseer.mobile.api.HostApi
@@ -14,10 +15,13 @@ import com.djaunt.overseer.mobile.api.LiveRequest
 import com.djaunt.overseer.mobile.api.LiveSignal
 import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.PhoneSession
+import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.PromptRequest
 import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.api.StartOptions
 import com.djaunt.overseer.mobile.api.StartRequest
+import com.djaunt.overseer.mobile.api.TakeOverCheck
+import com.djaunt.overseer.mobile.api.TakeOverRequest
 import java.io.OutputStream
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -57,6 +61,8 @@ class FakeHostApi : HostApi {
     val startAnswers = ArrayDeque<Result<String>>()
     val actions = mutableListOf<String>()
     val actionAnswers = ArrayDeque<Result<Unit>>()
+    val takeOvers = mutableListOf<TakeOverRequest>()
+    val takeOverChecks = ArrayDeque<Result<TakeOverCheck>>()
     var options: Result<StartOptions> = Result.success(StartOptions(listOf("C:\\Code\\app"), listOf(Ai.Claude, Ai.Gpt), emptyList()))
     var release: Result<AppRelease?> = Result.success(null)
     var apk: Result<ByteArray> = unanswered()
@@ -90,6 +96,15 @@ class FakeHostApi : HostApi {
     override suspend fun suspendSession(sessionId: String) = act("suspend")
 
     override suspend fun resume(sessionId: String) = act("resume")
+
+    override suspend fun checkTakeOver(sessionId: String) = (takeOverChecks.removeFirstOrNull() ?: unanswered()).getOrThrow()
+
+    override suspend fun takeOver(sessionId: String, request: TakeOverRequest) {
+        takeOvers += request
+        act("takeOver")
+    }
+
+    override suspend fun cancelTakeOver(sessionId: String, request: CancelTakeOverRequest) = act("cancelTakeOver")
 
     override suspend fun appRelease(): AppRelease? {
         releaseChecks += 1
@@ -131,4 +146,5 @@ fun phoneSession(
     isHosted: Boolean = true,
     launchId: String? = null,
     needsAnswer: Boolean = false,
-) = PhoneSession(id, launchId, title, group, status = null, Ai.Claude, "C:\\Code\\app", state, isHosted, needsAnswer)
+    takeOver: PhoneTakeOver? = null,
+) = PhoneSession(id, launchId, title, group, status = null, Ai.Claude, "C:\\Code\\app", state, isHosted, needsAnswer, takeOver)

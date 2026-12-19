@@ -29,7 +29,7 @@ A failed request answers `{"error": "<code>", "message": "<text to show>"}`.
 | 401 | `unauthorized`: never paired, or revoked. Forget the token and pair again. |
 | 403 | `pairingRefused`, `browserBlocked`, `wrongHost` |
 | 404 | `notFound` |
-| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `chatChanged` |
+| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `chatChanged`, `cantTakeOver`, `takeOverStarted` |
 | 413 | `tooLarge` |
 | 426 | `updateNeeded`, with `update` (`"phone"` or `"computer"`: the side to update) and the host's `protocol` |
 | 429 | `tooManyRequests` |
@@ -64,6 +64,9 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `POST /v1/sessions/:id/stop` | | `{}` |
 | `POST /v1/sessions/:id/suspend` | | `{}`, up to about 25 seconds later |
 | `POST /v1/sessions/:id/resume` | | `{}` |
+| `GET /v1/sessions/:id/take-over` | | `{canTakeOver, reason, activity, backgroundWork}` |
+| `POST /v1/sessions/:id/take-over` | `{requestId, when}` | `{}` |
+| `POST /v1/sessions/:id/take-over/cancel` | `{requestId}` | `{}` |
 | `GET /v1/app` | | `{release}`, or `{release: null}` |
 | `GET /v1/app/apk` | | The APK's bytes |
 
@@ -80,10 +83,33 @@ In sidebar order. Sessions the sidebar doesn't have yet come last, with `group: 
 
 - `ai`: `claude`, `codex` or `agy`. `group`, `status` and `folder` can be `null`.
 - `state`: `working`, `ready` (finished, not looked at yet), `idle`, `suspended`. Reading a chat marks it as looked at while VS Code is closed.
-- `isHosted: false`: read-only. Only the chat can be read, and a suspended session can be resumed, which makes it hosted.
+- `isHosted: false`: read-only. Only the chat can be read. A suspended session can be resumed and a running one taken over (see "Taking over"); both make it hosted.
+- `takeOver`: missing, or how a take over of this session goes (see "Taking over").
 - `launchId`: a new Codex or Antigravity session has no id of its own until its first prompt. Until then `sessionId` is the launch id. Both ids work in every request.
 - `needsAnswer: true`: Claude waits for an answer that a phone can give (see "Asks"). The field is missing otherwise, and `state` keeps its own value.
 - After `/clear`, a hosted Claude session shows up under a new `sessionId`.
+
+### Taking over
+
+Moves a running session with `isHosted: false` into the host: its program on the computer ends, and the same chat is resumed in the host.
+
+Ask `GET .../take-over` first and show the user what it says:
+
+- `canTakeOver: false`: `reason` is the text to show. The host only ends a program that it can prove to be this session's. It can't for `codex` and `agy`, whose files don't name their program.
+- `activity`: `idle` (safe now), `busy` (a turn runs), `background` (`backgroundWork` counts `subagents`, `shells`, `monitors` and `wakeups`, which end with the program), or `unknown` (the chat doesn't tell, and `backgroundWork` is `null`).
+- A text that was typed on the computer but not sent is always lost, and the host can't see if there is one. Say so before the user confirms.
+
+Then send `when`:
+
+- `"now"` ends the program at once, also in the middle of a turn.
+- `"idle"` waits until the turn and all background work are over, for up to 4 hours. The wait goes on without the phone. It ends when every phone that asked for it is removed, or when Overseer Mobile is turned off. Cancel it with `.../take-over/cancel`, or on the computer.
+
+`{}` means it was proven and has started or waits. `cantTakeOver` means nothing was changed. The rest is in the session list, so follow it over the live connection. `takeOver` is:
+
+- `{"stage": "waiting", "endsAtMs"}`: a second request joins it, and `"now"` ends the wait early.
+- `{"stage": "running"}`: the state can be `suspended` for a moment, so don't offer Resume. Cancelling gets `takeOverStarted`.
+- `{"stage": "failed", "message"}`: show the message. The session either still runs as before, or is `suspended` and can be resumed. `cancel` clears the message, and so does another try.
+- Missing with `isHosted: true`: done.
 
 ### Starting
 

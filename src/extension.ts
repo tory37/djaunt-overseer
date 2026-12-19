@@ -50,6 +50,7 @@ import { addRowsForHostedSessions } from "./hostedSessionRows";
 import { sidebarSnapshot } from "./sidebarSnapshot";
 import { SnapshotPublisher } from "./snapshotPublisher";
 import { FrontTabPublisher } from "./frontTabPublisher";
+import { TakeOverWatcher } from "./takeOverWatcher";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
 import { HostLifecycle } from "./hostLifecycle";
@@ -432,6 +433,7 @@ export function activate(context: vscode.ExtensionContext): void {
     mobileSwitch,
     snapshotPublisher,
     frontTabPublisher,
+    new TakeOverWatcher((message) => log.appendLine(`[mobile] ${message}`)),
     onDidChangeHostedSessions(showHostedSessions),
     onDidChangeHostedSessions(() => void frontTabPublisher.publish()),
     mobileSwitch.onDidChangeState(() => {

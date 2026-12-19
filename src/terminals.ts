@@ -679,9 +679,13 @@ function showRunningSession(sessionId: string, title: string): vscode.Terminal |
   return showHostedSession(sessionId, title);
 }
 
-function showHostedSession(sessionId: string, title: string): vscode.Terminal | undefined {
+interface TabOptions {
+  isFocusKept?: boolean;
+}
+
+function showHostedSession(sessionId: string, title: string, options?: TabOptions): vscode.Terminal | undefined {
   const { cwd, cli } = hostedSession(sessionId) ?? {};
-  return openHostTab({ title, sessionId, cwd, cliName: cli === CLAUDE_BINARY_NAME ? undefined : cli });
+  return openHostTab({ title, sessionId, cwd, cliName: cli === CLAUDE_BINARY_NAME ? undefined : cli }, options);
 }
 
 // Undefined when the host does not run the session.
@@ -699,7 +703,30 @@ export async function attachHostedSession(sessionId: string, title: string, log:
   return showHostedSession(sessionId, title);
 }
 
-function openHostTab(tab: { title: string; sessionId: string; cwd?: string; cliName?: string }): vscode.Terminal | undefined {
+// The old tab can still be open for a moment, or for good when Claude ran in a shell of the user's, which stays.
+// Undefined when the host does not run the session.
+export async function replaceTakenOverTab(sessionId: string, title: string, launchPids: number[]): Promise<vscode.Terminal | undefined> {
+  await refreshHostedSessions();
+  if (hostedSession(sessionId) === undefined) {
+    return undefined;
+  }
+  for (const terminal of vscode.window.terminals.filter((candidate) => sessionIdOfTerminal(candidate) === sessionId)) {
+    if (!launchPids.includes((await terminal.processId) ?? 0)) {
+      return terminal;
+    }
+    if (envSessionIdOf(terminal) === undefined) {
+      terminalTrackings.delete(terminal);
+    } else {
+      terminal.dispose();
+    }
+  }
+  return showHostedSession(sessionId, title, { isFocusKept: true });
+}
+
+function openHostTab(
+  tab: { title: string; sessionId: string; cwd?: string; cliName?: string },
+  options: TabOptions = {},
+): vscode.Terminal | undefined {
   const tabClient = hostTabClient();
   if (tabClient === undefined) {
     return undefined;
@@ -710,7 +737,7 @@ function openHostTab(tab: { title: string; sessionId: string; cwd?: string; cliN
     shellPath: tabClient.nodePath,
     shellArgs: [tabClient.scriptPath, "tab", tab.sessionId],
     env: { ...cliEnvOf(tab.cliName), [SESSION_ID_ENV_VAR]: tab.sessionId, [HOST_DIR_ENV_VAR]: hostDir() },
-  });
+  }, options);
 }
 
 // The CLI runs as the shell's own command, so exiting it ends the process and VS Code closes the tab.
@@ -735,13 +762,13 @@ function launchCliTerminal(
   });
 }
 
-function openCliTab(options: vscode.TerminalOptions): vscode.Terminal {
+function openCliTab(options: vscode.TerminalOptions, { isFocusKept = false }: TabOptions = {}): vscode.Terminal {
   const terminal = vscode.window.createTerminal({
     ...options,
-    location: { viewColumn: activeEditorColumn() },
+    location: { viewColumn: activeEditorColumn(), ...(isFocusKept ? { preserveFocus: true } : {}) },
     iconPath: new vscode.ThemeIcon("terminal"),
     color: new vscode.ThemeColor(TERMINAL_ICON_COLOR_ID),
   });
-  terminal.show();
+  terminal.show(isFocusKept);
   return terminal;
 }

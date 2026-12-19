@@ -74,6 +74,7 @@ export class FakeStatusBarItem {
 }
 export const QuickPickItemKind = { Separator: -1 };
 
+const terminalOpen = new EventEmitter<unknown>();
 const terminalClose = new EventEmitter<unknown>();
 
 export class FakeTerminal {
@@ -207,6 +208,7 @@ export const window = {
     window.terminals.push(terminal);
     return terminal;
   },
+  onDidOpenTerminal: terminalOpen.event,
   onDidCloseTerminal: terminalClose.event,
   createStatusBarItem: () => {
     const statusBarItem = new FakeStatusBarItem();

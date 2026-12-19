@@ -69,6 +69,7 @@ enum class HostErrorCode(override val wireName: String) : WireNamed {
     AskTooLong("askTooLong"),
     BadRequest("badRequest"),
     BrowserBlocked("browserBlocked"),
+    CantTakeOver("cantTakeOver"),
     ChatChanged("chatChanged"),
     CliNotInstalled("cliNotInstalled"),
     FolderMissing("folderMissing"),
@@ -79,6 +80,7 @@ enum class HostErrorCode(override val wireName: String) : WireNamed {
     NotHosted("notHosted"),
     NotRunning("notRunning"),
     PairingRefused("pairingRefused"),
+    TakeOverStarted("takeOverStarted"),
     TooLarge("tooLarge"),
     TooManyRequests("tooManyRequests"),
     Unauthorized("unauthorized"),
@@ -117,9 +119,57 @@ data class PhoneSession(
     val state: SessionState,
     val isHosted: Boolean,
     val needsAnswer: Boolean = false,
+    val takeOver: PhoneTakeOver? = null,
 ) {
     fun hasId(id: String) = sessionId == id || launchId == id
 }
+
+@Serializable(with = TakeOverStage.Serializer::class)
+enum class TakeOverStage(override val wireName: String) : WireNamed {
+    Waiting("waiting"),
+    Running("running"),
+    Failed("failed"),
+    Unknown("unknown");
+
+    object Serializer : WireNameSerializer<TakeOverStage>("TakeOverStage", { entries }, { Unknown })
+}
+
+/** Only a wait has [endsAtMs], and only a failure has a [message]. */
+@Serializable
+data class PhoneTakeOver(val stage: TakeOverStage, val endsAtMs: Long? = null, val message: String? = null)
+
+/** [Unknown]: the computer can't tell whether something runs in the background. */
+@Serializable(with = TakeOverActivity.Serializer::class)
+enum class TakeOverActivity(override val wireName: String) : WireNamed {
+    Idle("idle"),
+    Busy("busy"),
+    Background("background"),
+    Unknown("unknown");
+
+    object Serializer : WireNameSerializer<TakeOverActivity>("TakeOverActivity", { entries }, { Unknown })
+}
+
+@Serializable
+data class BackgroundWork(val subagents: Int, val shells: Int, val monitors: Int, val wakeups: Int)
+
+/** [reason] says why the computer can't take the session over. */
+@Serializable
+data class TakeOverCheck(val canTakeOver: Boolean, val reason: String?, val activity: TakeOverActivity, val backgroundWork: BackgroundWork?)
+
+@Serializable
+enum class TakeOverTime {
+    @SerialName("now")
+    Now,
+
+    @SerialName("idle")
+    WhenIdle,
+}
+
+@Serializable
+data class TakeOverRequest(val requestId: String, @SerialName("when") val time: TakeOverTime)
+
+@Serializable
+data class CancelTakeOverRequest(val requestId: String)
 
 @Serializable
 data class SessionsAnswer(val sessions: List<PhoneSession>)

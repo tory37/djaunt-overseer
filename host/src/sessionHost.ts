@@ -21,6 +21,7 @@ import {
   PROTOCOL_VERSION,
   SessionLaunch,
   SidebarSnapshot,
+  TakeOverNotice,
 } from "./protocol";
 import { HostRefusal } from "./hostConnection";
 import { isSameProof, newNonce, signInProof } from "./signIn";
@@ -44,6 +45,8 @@ export interface PhoneAccess {
   revokePhone(phoneId: string): void;
   holdAsk(session: HostSession, content: AskContent): HeldAsk | undefined;
   releaseAsks(session: HostSession, outcome: AskOutcome): void;
+  takeOvers(): TakeOverNotice[];
+  cancelTakeOver(sessionId: string): void;
 }
 
 export type HostEndReason = "shutdown" | "drained" | "replaced";
@@ -86,6 +89,7 @@ class SocketClient implements SessionClient {
 export class SessionHost {
   private readonly sessions = new Map<string, HostSession>();
   private readonly sessionByAskKey = new Map<string, HostSession>();
+  private readonly reservedIds = new Set<string>();
   private readonly desk = new DeskPresence();
   private readonly sockets = new Set<net.Socket>();
   private readonly server = net.createServer((socket) => this.accept(socket));
@@ -195,7 +199,7 @@ export class SessionHost {
   private async handle(client: SocketClient, message: SignedInMessage): Promise<void> {
     switch (message.type) {
       case "list":
-        client.send({ type: "reply", requestId: message.requestId, sessions: this.hostedSessions() });
+        client.send({ type: "reply", requestId: message.requestId, sessions: this.hostedSessions(), takeOvers: this.phones?.takeOvers() ?? [] });
         return;
       case "status":
         client.send({ type: "reply", requestId: message.requestId, status: this.status() });
@@ -244,6 +248,9 @@ export class SessionHost {
         break;
       case "revokePhone":
         this.phones?.revokePhone(message.phoneId);
+        break;
+      case "cancelTakeOver":
+        this.phones?.cancelTakeOver(message.sessionId);
         break;
       case "replaceWhenIdle":
         this.isReplacedWhenIdle = true;
@@ -324,9 +331,13 @@ export class SessionHost {
     }
     if (this.isDraining) {
       this.finish("drained");
-    } else if (this.isReplacedWhenIdle) {
+    } else if (this.isReplacedWhenIdle && !this.isTakingOver()) {
       this.finish("replaced");
     }
+  }
+
+  private isTakingOver(): boolean {
+    return (this.phones?.takeOvers() ?? []).some(({ stage }) => stage === "waiting" || stage === "running");
   }
 
   private finish(reason: HostEndReason): void {
@@ -352,7 +363,7 @@ export class SessionHost {
     await this.waitForEarlierProgram(launch.sessionId);
     permit?.throwIfAborted();
     // A phone and VS Code can ask at the same moment.
-    if (this.sessions.has(launch.sessionId)) {
+    if (this.sessions.has(launch.sessionId) || this.reservedIds.has(launch.sessionId)) {
       throw alreadyRunning(launch.sessionId);
     }
     this.requireUnfinished();
@@ -381,6 +392,12 @@ export class SessionHost {
       this.sessionByAskKey.set(askKey, session);
     }
     await session.started;
+  }
+
+  // Until release is called, nothing can start the session: its program outside the host is still ending.
+  reserveSession(sessionId: string): () => void {
+    this.reservedIds.add(sessionId);
+    return () => this.reservedIds.delete(sessionId);
   }
 
   // Two programs on one transcript corrupt it, so a session starts again only once its last program is gone.

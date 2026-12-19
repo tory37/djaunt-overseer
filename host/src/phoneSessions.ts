@@ -22,7 +22,7 @@ import { PublishedSnapshot } from "./hostFiles";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
 import { PhoneAsks } from "./phoneAsks";
-import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, StartOptions } from "./phoneProtocol";
+import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, StartOptions } from "./phoneProtocol";
 import { typePrompt, withoutKeyPresses } from "./promptTyping";
 import { HostedSession, isSessionId, SnapshotSession } from "./protocol";
 import { SessionHost } from "./sessionHost";
@@ -48,6 +48,13 @@ export interface PhoneSessionsOptions {
   launchEnvironment: Record<string, string>;
   installedClis: () => Promise<PhoneAi[]>;
   agyCommand: () => Promise<string | undefined>;
+  takeOverOf: (sessionId: string, isHosted: boolean) => PhoneTakeOver | undefined;
+}
+
+export interface ResumePlan {
+  transcriptFile: string;
+  folder: string;
+  cliCommand: string;
 }
 
 // Git Bash rewrites an argument that looks like a path before it starts a Windows program. A space in front stops that,
@@ -174,6 +181,12 @@ export class PhoneSessions {
     if (session.state !== "suspended") {
       throw new PhoneError("alreadyRunning", "The session is already running");
     }
+    const plan = await this.planResume(session);
+    permit.throwIfAborted();
+    await this.launchResumed(session, plan, "", permit);
+  }
+
+  async planResume(session: PhoneSession): Promise<ResumePlan> {
     const transcript = await this.options.transcripts.find(session.ai, session.sessionId);
     if (transcript === undefined) {
       throw new PhoneError("notFound", "The session has no saved chat to resume");
@@ -182,10 +195,12 @@ export class PhoneSessions {
     if (folder === null || !isLocalFolder(folder)) {
       throw new PhoneError("folderMissing", "The session's folder is gone");
     }
-    const cliCommand = await this.resumeCommand(session);
-    permit.throwIfAborted();
-    this.freeHostedId(session.sessionId);
-    await this.launch({ sessionId: session.sessionId, ai: session.ai, name: session.title, folder, cliCommand }, permit);
+    return { transcriptFile: transcript.file, folder, cliCommand: await this.resumeCommand(session) };
+  }
+
+  async launchResumed({ sessionId, ai, title }: PhoneSession, plan: ResumePlan, extraOptions: string, permit: AbortSignal): Promise<void> {
+    this.freeHostedId(sessionId);
+    await this.launch({ sessionId, ai, name: title, folder: plan.folder, cliCommand: `${plan.cliCommand}${extraOptions}` }, permit);
   }
 
   async start(request: Record<string, unknown>, permit: AbortSignal): Promise<string> {
@@ -210,6 +225,7 @@ export class PhoneSessions {
     const ai = hosted?.cli ?? saved?.cli;
     const phoneAi = isPhoneAi(ai) ? ai : "claude";
     const isLaunchIdKept = hosted !== undefined && isCliLaunchId(hosted.launchId);
+    const takeOver = this.options.takeOverOf(sessionId, hosted !== undefined);
     return {
       sessionId,
       ...(isLaunchIdKept ? { launchId: hosted.launchId } : {}),
@@ -221,6 +237,7 @@ export class PhoneSessions {
       state: this.stateOf(sessionId, saved, hosted !== undefined),
       isHosted: hosted !== undefined,
       ...(hosted !== undefined && this.options.asks.isWaiting(this.options.host.sessionOf(hosted.sessionId)) ? { needsAnswer: true } : {}),
+      ...(takeOver === undefined ? {} : { takeOver }),
     };
   }
 

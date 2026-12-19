@@ -40,6 +40,9 @@ class MessagesTest {
             "GET /v1/sessions/:id/messages" to serializer<ChatPage>(),
             "POST /v1/sessions" to serializer<StartAnswer>(),
             "POST /v1/sessions/:id/stop" to serializer<NoContent>(),
+            "GET /v1/sessions/:id/take-over" to serializer<TakeOverCheck>(),
+            "POST /v1/sessions/:id/take-over" to serializer<NoContent>(),
+            "POST /v1/sessions/:id/take-over/cancel" to serializer<NoContent>(),
             "GET /v1/app" to serializer<AppReleaseAnswer>(),
         )
         val samples = api.getValue("responses").jsonObject
@@ -82,6 +85,12 @@ class MessagesTest {
         assertEquals(PhoneAsk.Unknown("a", "s", 1, "f"), HostJson.decodeFromString<PhoneAsk>(ask))
         val closed = """{"type":"askClosed","askId":"a","sessionId":"s","outcome":"paused"}"""
         assertEquals(LiveEvent.AskClosed("a", "s", AskOutcome.Unknown), HostJson.decodeFromString<LiveEvent>(closed))
+    }
+
+    @Test
+    fun aTakeOverIsAskedInTheHostsWords() {
+        assertEquals("""{"requestId":"r","when":"now"}""", HostJson.encodeToString(TakeOverRequest("r", TakeOverTime.Now)))
+        assertEquals("""{"requestId":"r","when":"idle"}""", HostJson.encodeToString(TakeOverRequest("r", TakeOverTime.WhenIdle)))
     }
 
     @Test

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostConnection } from "../src/hostConnection";
 import { HOST_DIR_ENV_VAR, HostEndpoint, readHostEndpoint } from "../src/hostEndpoint";
 import { openHostLog } from "../src/hostLog";
+import { isolatedEnvironment } from "./isolatedEnvironment";
 import { descendantNames } from "./processTree";
 import { TestTerminal, waitUntil } from "./testTerminal";
 
@@ -65,9 +66,7 @@ function startSample(sessionId = "one"): void {
 beforeEach(async () => {
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "overseer-host-cli-"));
   const hostDir = path.join(workDir, "host");
-  // A real Tailscale on this computer must never be found from a test.
-  const pathWithoutTailscale = (process.env.PATH ?? "").split(path.delimiter).filter((directory) => !/tailscale/i.test(directory));
-  environment = { ...process.env, ProgramFiles: workDir, PATH: pathWithoutTailscale.join(path.delimiter), [HOST_DIR_ENV_VAR]: hostDir };
+  environment = { ...isolatedEnvironment(workDir), [HOST_DIR_ENV_VAR]: hostDir };
   spawn(process.execPath, [CLI, "serve"], { env: environment, detached: true, stdio: "ignore", windowsHide: true }).unref();
   await waitUntil(async () => (await readHostEndpoint(hostDir)) !== undefined, "the host to start");
   endpoint = (await readHostEndpoint(hostDir)) as HostEndpoint;

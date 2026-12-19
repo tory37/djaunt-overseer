@@ -8,14 +8,16 @@ import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, snapshotPat
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
 import { PairedPhones, PairingDesk } from "./pairedPhones";
+import { OutsidePrograms, windowsPrograms } from "./outsidePrograms";
 import { ASK_HOLD_LIMIT_MS } from "./permissionHook";
 import { HeldAsk, PhoneAsks } from "./phoneAsks";
 import { AskOutcome, PhoneAi } from "./phoneProtocol";
 import { PhoneServer } from "./phoneServer";
 import { PhoneSessions } from "./phoneSessions";
-import { AskContent, HostStatus, PairingOffer, SidebarSnapshot } from "./protocol";
+import { AskContent, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
 import { PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
+import { TakeOvers } from "./takeOvers";
 import { CliHomes, TranscriptFiles } from "./transcriptFiles";
 
 // Not one of the three ports Tailscale Funnel can open to the internet.
@@ -25,6 +27,11 @@ const SESSION_CHECK_MS = 1_500;
 const CHECKS_SKIPPED_WITHOUT_PHONE = 10;
 const PHONE_RETURN_MS = 10_000;
 const INSTALLED_CLIS_CACHE_MS = 5 * 60_000;
+const TAKE_OVER_CHECK_MS = 2_000;
+const TAKE_OVER_WAIT_LIMIT_MS = 4 * 60 * 60_000;
+const TAKE_OVER_START_LIMIT_MS = 30_000;
+// Long enough for every VS Code window to see it.
+const TAKE_OVER_DONE_SHOWN_MS = 60_000;
 
 export interface PhoneServiceOptions {
   directory: string;
@@ -39,6 +46,10 @@ export interface PhoneServiceOptions {
   sessionCheckMs: number;
   askHoldLimitMs: number;
   phoneReturnMs: number;
+  outsidePrograms: OutsidePrograms;
+  takeOverCheckMs: number;
+  takeOverWaitLimitMs: number;
+  takeOverStartLimitMs: number;
   nowMs: () => number;
   log: (message: string) => void;
 }
@@ -66,6 +77,10 @@ export function phoneServiceOptions(): Omit<PhoneServiceOptions, "directory" | "
     sessionCheckMs: SESSION_CHECK_MS,
     askHoldLimitMs: ASK_HOLD_LIMIT_MS,
     phoneReturnMs: PHONE_RETURN_MS,
+    outsidePrograms: windowsPrograms,
+    takeOverCheckMs: TAKE_OVER_CHECK_MS,
+    takeOverWaitLimitMs: TAKE_OVER_WAIT_LIMIT_MS,
+    takeOverStartLimitMs: TAKE_OVER_START_LIMIT_MS,
     nowMs: Date.now,
   };
 }
@@ -76,6 +91,7 @@ export class PhoneService implements PhoneAccess {
   private readonly watch: LiveSessionWatch;
   private readonly asks: PhoneAsks;
   private readonly sessions: PhoneSessions;
+  private readonly moves: TakeOvers;
   private snapshot: PublishedSnapshot | undefined;
   private link: TailnetLink | undefined;
   private server: PhoneServer | undefined;
@@ -113,6 +129,21 @@ export class PhoneService implements PhoneAccess {
       launchEnvironment: options.launchEnvironment,
       installedClis: options.installedClis,
       agyCommand: options.agyCommand,
+      takeOverOf: (sessionId, isHosted) => this.moves.shownOnPhone(sessionId, isHosted),
+    });
+    this.moves = new TakeOvers({
+      host,
+      sessions: this.sessions,
+      programs: options.outsidePrograms,
+      claudeHome: homes.claude,
+      checkSessions: () => this.watch.check(),
+      onChange: () => this.pushSessions(),
+      log: options.log,
+      nowMs,
+      checkMs: options.takeOverCheckMs,
+      waitLimitMs: options.takeOverWaitLimitMs,
+      startLimitMs: options.takeOverStartLimitMs,
+      doneShownMs: TAKE_OVER_DONE_SHOWN_MS,
     });
   }
 
@@ -131,6 +162,7 @@ export class PhoneService implements PhoneAccess {
     this.desk.withdraw();
     this.asks.releaseAll();
     this.server?.cutOff();
+    this.moves.cancelAll();
     this.link?.stop();
     this.link = undefined;
     await this.applyServer();
@@ -182,6 +214,15 @@ export class PhoneService implements PhoneAccess {
     this.asks.release(session, outcome);
   }
 
+  takeOvers(): TakeOverNotice[] {
+    const windowPid = this.snapshot?.publisherPid;
+    return this.moves.notices().map((notice) => ({ ...notice, ...(windowPid === undefined ? {} : { windowPid }) }));
+  }
+
+  cancelTakeOver(sessionId: string): void {
+    this.moves.cancelOnComputer(sessionId);
+  }
+
   private refresh(): void {
     void this.applyServer()
       .then(() => this.link?.check())
@@ -218,6 +259,7 @@ export class PhoneService implements PhoneAccess {
       desk: this.desk,
       sessions: this.sessions,
       asks: this.asks,
+      takeOvers: this.moves,
       identity: () => this.link?.identity,
       refreshSessions: async () => {
         await this.watch.check();

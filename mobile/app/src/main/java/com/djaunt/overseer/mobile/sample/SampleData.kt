@@ -5,13 +5,18 @@ import com.djaunt.overseer.mobile.api.AskField
 import com.djaunt.overseer.mobile.api.AskOption
 import com.djaunt.overseer.mobile.api.AskOutcome
 import com.djaunt.overseer.mobile.api.AskQuestion
+import com.djaunt.overseer.mobile.api.BackgroundWork
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.PhoneSession
+import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.ReleaseNote
 import com.djaunt.overseer.mobile.api.SavedCommand
 import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.api.TakeOverActivity
+import com.djaunt.overseer.mobile.api.TakeOverCheck
+import com.djaunt.overseer.mobile.api.TakeOverStage
 import com.djaunt.overseer.mobile.connection.AskCard
 import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
@@ -26,6 +31,7 @@ import com.djaunt.overseer.mobile.screens.PcListState
 import com.djaunt.overseer.mobile.screens.PcRow
 import com.djaunt.overseer.mobile.screens.SessionListState
 import com.djaunt.overseer.mobile.screens.SessionListStatus
+import com.djaunt.overseer.mobile.screens.TakeOverAdvice
 import com.djaunt.overseer.mobile.screens.ToolStatus
 import com.djaunt.overseer.mobile.screens.sessionGroupsOf
 import com.djaunt.overseer.mobile.screens.sessionRowOf
@@ -111,7 +117,30 @@ object SampleData {
     val chatEmpty = ChatState(ChatStatus.Empty, sessionRowOf(sessions[6]))
     val chatGone = ChatState(ChatStatus.SessionGone)
     val chatSuspended = chat.copy(session = sessionRowOf(sessions[4]))
-    val chatReadOnly = chat.copy(session = sessionRowOf(sessions[5]))
+    val chatReadOnly = chat.copy(session = sessionRowOf(sessions[5]), takeOverAdvice = checked(TakeOverActivity.Idle))
+    val chatReadOnlyBusy = chatReadOnly.copy(takeOverAdvice = checked(TakeOverActivity.Busy))
+    val chatReadOnlyBackground =
+        chatReadOnly.copy(takeOverAdvice = checked(TakeOverActivity.Background, BackgroundWork(subagents = 2, shells = 1, monitors = 0, wakeups = 0)))
+    val chatReadOnlyUnknown = chatReadOnly.copy(takeOverAdvice = checked(TakeOverActivity.Unknown, work = null))
+    val chatReadOnlyUnprovable = chatReadOnly.copy(
+        takeOverAdvice = TakeOverAdvice.Checked(
+            TakeOverCheck(false, "Antigravity doesn't record which program runs a session, so Overseer can't tell which one to end. Reply on the computer.", TakeOverActivity.Unknown, null),
+        ),
+    )
+    val takeOverWait = PhoneTakeOver(TakeOverStage.Waiting, endsAtMs = SAMPLE_TIME_MS + 14_400_000)
+    val chatTakeOverWaiting = takingOver(takeOverWait)
+    val chatTakeOverRunning = takingOver(PhoneTakeOver(TakeOverStage.Running))
+    val chatTakeOverRefused =
+        takingOver(PhoneTakeOver(TakeOverStage.Failed, message = "The session didn't finish in time, so the wait ended. Nothing was changed."))
+    val chatTakeOverResumeFailed = chat.copy(
+        session = sessionRowOf(sessions[5].copy(
+            state = SessionState.Suspended,
+            takeOver = PhoneTakeOver(
+                TakeOverStage.Failed,
+                message = "The session ended, but it couldn't be resumed. The session is suspended. Resume it here or on the computer.",
+            ),
+        )),
+    )
     val chatOffline = chat.copy(connectionFailure = HostFailure.Unreachable)
     val chatWithSendingPrompt = chat.copy(outgoing = listOf(outgoing(SendStatus.Sending)))
     val chatWithFailedPrompt = chat.copy(outgoing = listOf(outgoing(SendStatus.Failed(HostFailure.Unreachable))))
@@ -179,6 +208,11 @@ object SampleData {
         ),
         isOffered = true,
     )
+
+    private fun checked(activity: TakeOverActivity, work: BackgroundWork? = BackgroundWork(0, 0, 0, 0)) =
+        TakeOverAdvice.Checked(TakeOverCheck(canTakeOver = true, reason = null, activity, work))
+
+    private fun takingOver(takeOver: PhoneTakeOver) = chatReadOnly.copy(session = sessionRowOf(sessions[5].copy(takeOver = takeOver)))
 
     private fun asking(card: AskCard) = chat.copy(
         session = sessionRowOf(sessions[0].copy(needsAnswer = card.status !is AskStatus.Closed)),

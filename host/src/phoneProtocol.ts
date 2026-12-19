@@ -13,6 +13,7 @@ export type PhoneErrorCode =
   | "askTooLong"
   | "badRequest"
   | "browserBlocked"
+  | "cantTakeOver"
   | "chatChanged"
   | "cliNotInstalled"
   | "folderMissing"
@@ -23,6 +24,7 @@ export type PhoneErrorCode =
   | "notHosted"
   | "notRunning"
   | "pairingRefused"
+  | "takeOverStarted"
   | "tooLarge"
   | "tooManyRequests"
   | "unauthorized"
@@ -35,6 +37,7 @@ const STATUS_BY_ERROR_CODE: Record<PhoneErrorCode, number> = {
   askTooLong: 409,
   badRequest: 400,
   browserBlocked: 403,
+  cantTakeOver: 409,
   chatChanged: 409,
   cliNotInstalled: 400,
   folderMissing: 409,
@@ -45,6 +48,7 @@ const STATUS_BY_ERROR_CODE: Record<PhoneErrorCode, number> = {
   notHosted: 409,
   notRunning: 409,
   pairingRefused: 403,
+  takeOverStarted: 409,
   tooLarge: 413,
   tooManyRequests: 429,
   unauthorized: 401,
@@ -79,6 +83,32 @@ export interface PhoneSession {
   state: SessionState;
   isHosted: boolean;
   needsAnswer?: true;
+  takeOver?: PhoneTakeOver;
+}
+
+// failed stays until someone dismisses it, tries again or hosts the session another way.
+export interface PhoneTakeOver {
+  stage: "waiting" | "running" | "failed";
+  endsAtMs?: number;
+  message?: string;
+}
+
+// What runs besides the turn itself, and ends with the program.
+export interface BackgroundWork {
+  subagents: number;
+  shells: number;
+  monitors: number;
+  wakeups: number;
+}
+
+// unknown: the chat doesn't tell whether anything runs in the background.
+export type TakeOverActivity = "idle" | "busy" | "background" | "unknown";
+
+export interface TakeOverCheck {
+  canTakeOver: boolean;
+  reason: string | null;
+  activity: TakeOverActivity;
+  backgroundWork: BackgroundWork | null;
 }
 
 export type PhoneAsk = { askId: string; sessionId: string; askedAtMs: number } & AskContent;

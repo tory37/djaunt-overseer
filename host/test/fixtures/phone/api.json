@@ -22,6 +22,17 @@
           "isHosted": false
         },
         {
+          "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e63",
+          "title": "Started in a terminal",
+          "group": "Work",
+          "status": null,
+          "ai": "claude",
+          "folder": "C:\\Code\\app",
+          "state": "working",
+          "isHosted": false,
+          "takeOver": { "stage": "waiting", "endsAtMs": 1767337441000 }
+        },
+        {
           "sessionId": "codex-launch-0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e60",
           "launchId": "codex-launch-0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e60",
           "title": "GPT",
@@ -89,6 +100,14 @@
     },
     "POST /v1/sessions": { "sessionId": "codex-launch-0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e60" },
     "POST /v1/sessions/:id/stop": {},
+    "GET /v1/sessions/:id/take-over": {
+      "canTakeOver": true,
+      "reason": null,
+      "activity": "busy",
+      "backgroundWork": { "subagents": 0, "shells": 0, "monitors": 0, "wakeups": 0 }
+    },
+    "POST /v1/sessions/:id/take-over": {},
+    "POST /v1/sessions/:id/take-over/cancel": {},
     "GET /v1/app": {
       "release": {
         "versionCode": 8,

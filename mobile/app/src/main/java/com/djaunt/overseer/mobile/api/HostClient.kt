@@ -96,6 +96,16 @@ class HostClient(private val router: HostRouter) {
 
         override suspend fun resume(sessionId: String) = act(sessionId, "resume")
 
+        override suspend fun checkTakeOver(sessionId: String): TakeOverCheck = get("/v1/sessions") {
+            addPathSegment(sessionId)
+            addPathSegment("take-over")
+        }
+
+        override suspend fun takeOver(sessionId: String, request: TakeOverRequest) = act(sessionId, "take-over", body = bodyOf(request))
+
+        override suspend fun cancelTakeOver(sessionId: String, request: CancelTakeOverRequest) =
+            act(sessionId, "take-over", "cancel", body = bodyOf(request))
+
         override suspend fun appRelease(): AppRelease? = get<AppReleaseAnswer>("/v1/app").release
 
         override suspend fun downloadApp(output: OutputStream, onProgress: (Long) -> Unit) =

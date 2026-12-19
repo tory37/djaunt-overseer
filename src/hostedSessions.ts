@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { HostConnection } from "../host/src/hostConnection";
 import { hostDir, readHostEndpoint } from "../host/src/hostEndpoint";
-import { HostedSession, HostRequest } from "../host/src/protocol";
+import { HostedSession, HostRequest, TakeOverNotice } from "../host/src/protocol";
 import { isProcessAlive } from "./processTable";
 
 const HOST_ANSWER_TIMEOUT_MS = 1_000;
@@ -60,6 +60,12 @@ export async function refreshHostedSessions(): Promise<boolean> {
     hostedSessionsChange.fire();
   }
   return true;
+}
+
+// Undefined when no host answers.
+export async function readTakeOvers(directory = hostDir()): Promise<TakeOverNotice[] | undefined> {
+  const reply = await withRunningHost(directory, HOST_ANSWER_TIMEOUT_MS, (connection) => connection.request({ type: "list" })).catch(() => undefined);
+  return reply && (reply.takeOvers ?? []);
 }
 
 export async function askHost(request: HostRequest, timeoutMs = HOST_ANSWER_TIMEOUT_MS): Promise<void> {

@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { pathToFileURL } from "url";
@@ -5,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chatMessagesOfLine } from "../src/chatMessages";
 import { ChatMessage, PHONE_AIS, PHONE_PROTOCOL_VERSION, PhoneAi, pairingLink } from "../src/phoneProtocol";
 import { Answer, Phone, PhoneRig } from "./phoneRig";
+import { waitUntil } from "./testTerminal";
 
 const FIXTURE_DIR = path.join(__dirname, "fixtures", "phone");
 const SAVED_SESSION_ID = "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f";
@@ -76,9 +78,14 @@ describe("the sample API messages", () => {
     const phone = new Phone(rig, paired.body.token);
     const folder = rig.project;
     rig.writeClaudeTranscript(SAVED_SESSION_ID, [{ type: "user", timestamp: "2026-01-02T03:04:01.000Z", message: { content: "Fix the failing test" } }]);
+    const outside = await rig.startOutside();
+    outside.type("stay busy\r");
     await rig.publish({
-      groups: [{ title: "Work", sessionIds: [SAVED_SESSION_ID] }],
-      sessions: [{ sessionId: SAVED_SESSION_ID, title: "Fix the build", state: "suspended", status: "Blocked", cli: "claude", folder }],
+      groups: [{ title: "Work", sessionIds: [SAVED_SESSION_ID, outside.sessionId] }],
+      sessions: [
+        { sessionId: SAVED_SESSION_ID, title: "Fix the build", state: "suspended", status: "Blocked", cli: "claude", folder },
+        { sessionId: outside.sessionId, title: "Started in a terminal", state: "working", cli: "claude", folder },
+      ],
       sessionCommands: [{ name: "Triage", prompt: "Triage {ticket link}" }],
     });
     const { publishRelease } = await import(pathToFileURL(path.join(__dirname, "..", "..", "mobile", "scripts", "releaseFolder.mjs")).href);
@@ -93,6 +100,10 @@ describe("the sample API messages", () => {
     rig.writeTool("question", "AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", options, multiSelect: false }] });
     await phone.startSession({ name: "Push it", prompt: "use-tool push" });
     await socket.sees("asks", isAsked(1));
+    const takeOverPath = `/v1/sessions/${outside.sessionId}/take-over`;
+    await waitUntil(async () => (await phone.get(takeOverPath)).body.activity === "busy", "the outside turn");
+    const takeOverCheck = await phone.get(takeOverPath);
+    const takeOver = await phone.post(takeOverPath, { requestId: randomUUID(), when: "idle" });
     const sessions = await phone.get("/v1/sessions");
     await phone.startSession({ prompt: "use-tool question" });
     await socket.sees("asks", isAsked(2));
@@ -107,6 +118,9 @@ describe("the sample API messages", () => {
       "GET /v1/start-options": await phone.get("/v1/start-options"),
       "GET /v1/app": await phone.get("/v1/app"),
       "GET /v1/sessions/:id/messages": await phone.get(`/v1/sessions/${SAVED_SESSION_ID}/messages`),
+      "GET /v1/sessions/:id/take-over": takeOverCheck,
+      "POST /v1/sessions/:id/take-over": takeOver,
+      "POST /v1/sessions/:id/take-over/cancel": await phone.post(`${takeOverPath}/cancel`, { requestId: randomUUID() }),
       "POST /v1/sessions/:id/stop": await phone.post(`/v1/sessions/${started.body.sessionId}/stop`),
     };
     expect(Object.keys(answers).sort()).toEqual(Object.keys(api.responses).sort());
