@@ -39,6 +39,7 @@ function readSavedPhones(filePath: string): SavedPhone[] {
 export class PairedPhones {
   private readonly phones: Map<string, SavedPhone>;
   private readonly lastSeenSavedAtMs = new Map<string, number>();
+  private isSaveDue = false;
 
   constructor(private readonly filePath: string, private readonly nowMs: () => number) {
     this.phones = new Map(readSavedPhones(filePath).map((phone) => [phone.phoneId, phone]));
@@ -87,9 +88,8 @@ export class PairedPhones {
   }
 
   remove(phoneId: string): void {
-    if (this.phones.delete(phoneId)) {
-      this.save();
-    }
+    this.phones.delete(phoneId);
+    this.save();
   }
 
   phoneIdOfToken(token: string): string | undefined {
@@ -110,8 +110,17 @@ export class PairedPhones {
     }
   }
 
+  // A virus scanner can hold the file for a moment, and a removed phone that stays in it would be back after a restart.
+  saveIfDue(): void {
+    if (this.isSaveDue) {
+      this.save();
+    }
+  }
+
   private save(): void {
+    this.isSaveDue = true;
     writePrivateJson(this.filePath, [...this.phones.values()]);
+    this.isSaveDue = false;
   }
 }
 

@@ -7,7 +7,7 @@ import { isPairingOver, pairingViewOf, PairingView, phonesViewOf, PhonesView } f
 
 const REMOVE_ANSWER = "End Sessions and Remove";
 
-type HostControl = Pick<HostLifecycle, "apply" | "remove" | "status" | "isTurnOffNeeded" | "offerPairing" | "withdrawPairing" | "revokePhone">;
+type HostControl = Pick<HostLifecycle, "apply" | "remove" | "status" | "isTurnOffNeeded" | "isTurnedOnElsewhere" | "offerPairing" | "withdrawPairing" | "revokePhone">;
 
 export interface MobileOverview {
   state: MobileState;
@@ -90,7 +90,7 @@ export class MobileSwitch implements vscode.Disposable {
     try {
       await this.host.revokePhone(phoneId);
     } catch (error) {
-      void vscode.window.showErrorMessage(`Overseer Mobile: the phone was not removed. ${error instanceof Error ? error.message : String(error)}`);
+      void vscode.window.showErrorMessage(`Overseer Mobile: removing the phone did not finish. ${error instanceof Error ? error.message : String(error)}`);
     }
     this.stateChange.fire();
   }
@@ -166,7 +166,7 @@ export class MobileSwitch implements vscode.Disposable {
     this.failure = undefined;
     if (!this.isSupported) {
       this.failure = this.isEnabled ? MOBILE_UNSUPPORTED_REASON : undefined;
-    } else if (this.isEnabled || this.host.isTurnOffNeeded()) {
+    } else if (this.isEnabled || (this.host.isTurnOffNeeded() && (isUserChange || !this.host.isTurnedOnElsewhere()))) {
       this.isWorking = true;
       this.stateChange.fire();
       try {

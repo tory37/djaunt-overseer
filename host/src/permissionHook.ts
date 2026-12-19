@@ -16,6 +16,8 @@ const HOST_SILENCE_LIMIT_MS = 3_000;
 const MAX_HOOK_INPUT_BYTES = 64 * 1024 * 1024;
 const STATUS_MESSAGE = "Asking your phone. Click here to answer on this PC";
 const CLAUDE_COMMAND = launchShellCommand("claude");
+// As quotedWords writes it for a session that was taken over.
+const OWN_SETTINGS_OPTION = " '--settings=";
 
 // Claude joins these hooks with the user's own. A hook with args runs without a shell, so its failure never blocks or allows anything.
 export function writeClaudeSettings(directory: string, nodePath: string, hostScript: string): void {
@@ -34,12 +36,13 @@ export function isClaudeLaunch({ args }: SessionLaunch): boolean {
   return command === CLAUDE_COMMAND || command.startsWith(`${CLAUDE_COMMAND} `);
 }
 
-// Claude does not start with a settings file that is missing.
+// Claude does not start with a settings file that is missing. Of two settings options only one would count, and the user's own can
+// hold limits, so it stays alone and Claude asks in its terminal.
 export function withPermissionHook(launch: SessionLaunch, settingsPath: string, askKey: string): SessionLaunch | undefined {
-  if (!isClaudeLaunch(launch) || !fs.existsSync(settingsPath)) {
+  const command = launch.args.at(-1) ?? "";
+  if (!isClaudeLaunch(launch) || command.includes(OWN_SETTINGS_OPTION) || !fs.existsSync(settingsPath)) {
     return undefined;
   }
-  const command = launch.args.at(-1) ?? "";
   const hookedCommand = `${CLAUDE_COMMAND} --settings ${quoteForShell(settingsPath)}${command.slice(CLAUDE_COMMAND.length)}`;
   return { ...launch, args: [...launch.args.slice(0, -1), hookedCommand], env: { ...launch.env, [ASK_KEY_ENV_VAR]: askKey } };
 }

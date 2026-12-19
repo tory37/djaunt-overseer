@@ -81,6 +81,27 @@ describe("a question while the app is closed", () => {
   });
 });
 
+describe("a question that nobody can be told about", () => {
+  it("goes to the terminal when Firebase fails", async () => {
+    await turnOn();
+    rig.pushResult = "failed";
+    await startAndAsk();
+    await waitForNote("isQuestionShown");
+    expect(pushKinds()).toEqual(["needsAnswer"]);
+  });
+
+  it("goes to the terminal while Tailscale is off", async () => {
+    await turnOn();
+    const { body } = await phone.startSession();
+    await settle();
+    rig.setTailscale({ backendState: "Stopped" });
+    await waitUntil(async () => (await rig.status()).phoneLink?.kind === "waiting", "the link to close");
+    await rig.ask({ type: "type", sessionId: body.sessionId, data: "use-tool push\r" });
+    await waitForNote("isQuestionShown");
+    expect(rig.pushes).toEqual([]);
+  });
+});
+
 describe("a finished turn", () => {
   it("is told once, after it stays finished", async () => {
     await turnOn();

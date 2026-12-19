@@ -41,9 +41,9 @@ async function waitUntil(isDone: () => boolean | Promise<boolean>, what: string,
   }
 }
 
-function lifecycleOf(changes: { shippedDir?: string; environment?: NodeJS.ProcessEnv } = {}): HostLifecycle {
+function lifecycleOf(changes: { shippedDir?: string; environment?: NodeJS.ProcessEnv; ownerId?: string } = {}): HostLifecycle {
   const log = (message: string): number => logLines.push(message);
-  return new HostLifecycle({ directory, shippedDir, startTaskName, environment: installEnvironment, log, ...changes });
+  return new HostLifecycle({ directory, shippedDir, startTaskName, ownerId: "this window", environment: installEnvironment, log, ...changes });
 }
 
 async function hostEndpoint(): Promise<HostEndpoint> {
@@ -148,13 +148,15 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
     const lifecycle = lifecycleOf();
     expect(await lifecycle.apply(() => true)).toEqual({ isTurnedOn: true });
     expect(await hasStartTask(startTaskName)).toBe(true);
+    expect(lifecycle.isTurnedOnElsewhere()).toBe(false);
+    expect(lifecycleOf({ ownerId: "another profile" }).isTurnedOnElsewhere()).toBe(true);
     const { pid: hostPid } = await hostEndpoint();
     await expect(lifecycle.offerPairing()).rejects.toThrow("Tailscale isn't installed on this computer.");
     const sessionPid = await startSession("one");
 
     expect(await lifecycle.apply(() => false)).toEqual({ isTurnedOn: false });
     expect(await hasStartTask(startTaskName)).toBe(false);
-    expect(lifecycle.isTurnOffNeeded()).toBe(false);
+    expect(lifecycle.isTurnOffNeeded() || lifecycleOf({ ownerId: "another profile" }).isTurnedOnElsewhere()).toBe(false);
     expect(await lifecycle.status()).toMatchObject({ isDraining: true, sessionCount: 1 });
     await expect(startSession("refused")).rejects.toThrow(/off/);
 

@@ -6,6 +6,7 @@ const lifecycle = new HostLifecycle({
   directory,
   shippedDir,
   startTaskName,
+  ownerId: "this window",
   log: (message) => console.log(message),
 });
 

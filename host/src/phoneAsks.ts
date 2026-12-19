@@ -30,7 +30,8 @@ export interface PhoneAsksOptions {
   isPhoneConnected: () => boolean;
   // A phone that isn't connected can still be told to come and answer.
   canNotifyPhone: () => boolean;
-  onUnseen: (sessionId: string) => void;
+  // Whether at least one phone was told.
+  notifyPhones: (sessionId: string) => Promise<boolean>;
   sessionIdOf: (session: HostSession) => string;
   onChange: () => void;
   onClosed: (closed: { askId: string; sessionId: string; outcome: AskOutcome }) => void;
@@ -147,9 +148,17 @@ export class PhoneAsks {
     }
     for (const ask of this.pending.values()) {
       if (!ask.isNotified) {
-        ask.isNotified = true;
-        this.options.onUnseen(this.options.sessionIdOf(ask.session));
+        void this.notifyOf(ask);
       }
+    }
+  }
+
+  // Claude never waits for a phone that nobody could tell.
+  private async notifyOf(ask: PendingAsk): Promise<void> {
+    ask.isNotified = true;
+    ask.isNotified = await this.options.notifyPhones(this.options.sessionIdOf(ask.session));
+    if (!ask.isNotified && !this.options.isPhoneConnected()) {
+      this.close(ask.askId, "movedToTerminal");
     }
   }
 

@@ -143,8 +143,8 @@ export class PhoneService implements PhoneAccess {
       holdLimitMs: options.askHoldLimitMs,
       phoneReturnMs: options.phoneReturnMs,
       isPhoneConnected: () => this.link !== undefined && this.phones.count > 0 && (this.server?.liveCount ?? 0) > 0,
-      canNotifyPhone: () => this.link !== undefined && this.notices.canReachPhone,
-      onUnseen: (sessionId) => this.notify("needsAnswer", sessionId),
+      canNotifyPhone: () => this.link?.state.kind === "open" && this.notices.canReachPhone,
+      notifyPhones: (sessionId) => this.notify("needsAnswer", sessionId),
       sessionIdOf: (session) => {
         const hosted = session.describe();
         return hosted === undefined ? "" : this.watch.currentIdOf(hosted);
@@ -236,14 +236,19 @@ export class PhoneService implements PhoneAccess {
   }
 
   revokePhone(phoneId: string): void {
-    this.phones.remove(phoneId);
     this.server?.disconnect(phoneId);
-    if (this.phones.count === 0) {
-      this.asks.releaseAll();
-    } else {
-      this.asks.phonesChanged();
+    try {
+      this.phones.remove(phoneId);
+    } catch (error) {
+      throw new Error("The phone is cut off, but that could not be saved yet. Overseer keeps trying.", { cause: error });
+    } finally {
+      if (this.phones.count === 0) {
+        this.asks.releaseAll();
+      } else {
+        this.asks.phonesChanged();
+      }
+      this.refresh();
     }
-    this.refresh();
   }
 
   holdAsk(session: HostSession, content: AskContent): HeldAsk | undefined {
@@ -317,6 +322,7 @@ export class PhoneService implements PhoneAccess {
   }
 
   private async checkSessions(): Promise<void> {
+    this.phones.saveIfDue();
     if (this.server === undefined) {
       return;
     }
@@ -342,11 +348,16 @@ export class PhoneService implements PhoneAccess {
       return;
     }
     const finished = this.sessions.list().filter(({ sessionId, isHosted, needsAnswer }) => finishedIds.includes(sessionId) && isHosted && !needsAnswer);
-    finished.forEach(({ sessionId }) => this.notify("finished", sessionId));
+    finished.forEach(({ sessionId }) => void this.notify("finished", sessionId));
   }
 
-  private notify(kind: "needsAnswer" | "finished", sessionId: string): void {
-    void this.notices.notify(kind, sessionId).catch((error: unknown) => this.logFailure(error));
+  private async notify(kind: "needsAnswer" | "finished", sessionId: string): Promise<boolean> {
+    try {
+      return await this.notices.notify(kind, sessionId);
+    } catch (error) {
+      this.logFailure(error);
+      return false;
+    }
   }
 
   private checkUsage(): void {

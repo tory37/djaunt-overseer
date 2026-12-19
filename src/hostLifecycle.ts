@@ -2,7 +2,7 @@ import * as fs from "fs";
 import { startHostHidden, startIfStoppedCommand, startScriptText } from "../host/src/hiddenStart";
 import { HostConnection } from "../host/src/hostConnection";
 import { readHostEndpoint } from "../host/src/hostEndpoint";
-import { HostBuild, hostLogPath, removeClaudeSettings, startScriptPath } from "../host/src/hostFiles";
+import { HostBuild, hostLogPath, ownerPath, removeClaudeSettings, startScriptPath } from "../host/src/hostFiles";
 import { HostRequest, HostStatus, PairingOffer } from "../host/src/protocol";
 import { ensureNewestHost, findNodeTools, hasUnfinishedInstall, removeOtherBuilds, removeUnfinishedInstall } from "./hostInstall";
 import { SetupOutcome, withSetupLock } from "./hostSetupLock";
@@ -20,6 +20,8 @@ export interface HostLifecycleOptions {
   directory: string;
   shippedDir: string;
   startTaskName: string;
+  // This edition and profile of VS Code. Each has its own setting, and all share one host.
+  ownerId: string;
   environment?: Environment;
   log: (message: string) => void;
 }
@@ -61,6 +63,16 @@ export class HostLifecycle {
     return fs.existsSync(startScriptPath(directory)) || hasUnfinishedInstall(directory);
   }
 
+  // Another edition or profile turned it on last, so a setting that is off here says nothing about it.
+  isTurnedOnElsewhere(): boolean {
+    const { directory, ownerId } = this.options;
+    try {
+      return fs.readFileSync(ownerPath(directory), "utf8") !== ownerId;
+    } catch {
+      return false;
+    }
+  }
+
   async status(): Promise<HostStatus | undefined> {
     try {
       return await this.withHost((connection) => connection.status());
@@ -99,13 +111,14 @@ export class HostLifecycle {
   }
 
   private async turnOn(): Promise<void> {
-    const { directory, shippedDir, startTaskName, environment = process.env, log } = this.options;
+    const { directory, shippedDir, startTaskName, ownerId, environment = process.env, log } = this.options;
     if ((await this.status())?.isDraining) {
       // A host that is already stopping refuses, and a new one starts below.
       await this.ask({ type: "cancelDrain" }).catch(() => undefined);
     }
     const tools = await findNodeTools(environment);
     const { build, buildDir } = await ensureNewestHost(shippedDir, directory, tools, environment, log);
+    fs.writeFileSync(ownerPath(directory), ownerId);
     fs.writeFileSync(startScriptPath(directory), startScriptText(tools.nodePath, buildDir, directory));
     await addStartTask(startTaskName, directory, startIfStoppedCommand(directory));
     await this.runBuild(build);
@@ -120,7 +133,10 @@ export class HostLifecycle {
       removeClaudeSettings(directory);
     }
     await removeUnfinishedInstall(directory);
+    await fs.promises.rm(ownerPath(directory), { force: true });
     await fs.promises.rm(startScriptPath(directory), { force: true });
+    // A host that was starting could not be asked above. From now on one either answers here or finds the script gone.
+    await this.ask({ type: "drain" }).catch(() => undefined);
   }
 
   private async runBuild(build: HostBuild): Promise<void> {

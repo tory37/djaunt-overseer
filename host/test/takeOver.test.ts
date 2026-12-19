@@ -324,6 +324,15 @@ describe("a take over that goes wrong", () => {
     rig.programs = { ...windowsPrograms, end: () => Promise.reject(new Error("broke off")) };
     await takeOver(claude.sessionId, "now");
     await stageIs(claude.sessionId, "failed");
+    const brokenOff = (): Promise<never> => Promise.reject(new Error("broke off"));
+    let checks = 0;
+    const inspect: typeof windowsPrograms.inspect = (identity) => (checks++ === 0 ? windowsPrograms.inspect(identity) : brokenOff());
+    rig.programs = { inspect, end: brokenOff };
+    await takeOver(claude.sessionId, "now");
+    await waitUntil(() => checks === 2, "the second check");
+    await stageIs(claude.sessionId, "failed");
+    const launch = { sessionId: claude.sessionId, file: process.execPath, args: ["-v"], cwd: path.join(rig.project, "gone"), env: {}, cols: 80, rows: 24 };
+    await expect(rig.ask({ type: "start", launch })).rejects.toThrow(/does not exist/);
     expect(claude.hasEnded()).toBe(false);
     expect(resumeNotes()).toEqual([]);
     expect((await cancel(claude.sessionId)).body).toEqual({});

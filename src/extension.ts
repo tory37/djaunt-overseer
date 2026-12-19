@@ -426,6 +426,7 @@ export function activate(context: vscode.ExtensionContext): void {
       directory: hostDir(),
       shippedDir: vscode.Uri.joinPath(context.extensionUri, "dist", "host").fsPath,
       startTaskName: startTaskNameFor(hostDir(), usualHostDir()),
+      ownerId: context.globalStorageUri.fsPath,
       log: (message) => log.appendLine(`[mobile] ${message}`),
     }),
   );

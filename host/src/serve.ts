@@ -20,7 +20,7 @@ async function isHostAnswering(endpoint: HostEndpoint): Promise<boolean> {
   }
 }
 
-export async function serve(directory: string, hostScript: string, buildDir: string): Promise<void> {
+export async function serve(directory: string, hostScript: string, buildDir: string, isOnlyWhileOn: boolean): Promise<void> {
   createHostDir(directory);
   const previousEndpoint = await readHostEndpoint(directory);
   if (previousEndpoint !== undefined && (await isHostAnswering(previousEndpoint))) {
@@ -69,6 +69,10 @@ export async function serve(directory: string, hostScript: string, buildDir: str
     writeClaudeSettings(directory, process.execPath, hostScript);
     await host.listen(endpoint.pipePath);
     writeHostEndpoint(directory, endpoint);
+    // From here on, turning off reaches this host. It was turned off before when the script is gone.
+    if (isOnlyWhileOn && !fs.existsSync(startScriptPath(directory))) {
+      await stop("drained");
+    }
     phones.open();
   } catch (error) {
     log(`failed to start: ${(error as Error).message}`);

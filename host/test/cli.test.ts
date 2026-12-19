@@ -102,6 +102,23 @@ describe("the hook file for Claude", () => {
   });
 });
 
+describe("a host that Windows starts", () => {
+  it("stops by itself when Mobile was turned off meanwhile, and runs on when it is on", async () => {
+    const hostDir = path.join(workDir, "started");
+    const startHost = (): ReturnType<typeof runCli> => runCli("serve", hostDir, "only-while-on");
+    expect(startHost()).toMatchObject({ status: 0, output: expect.stringContaining("stopped: drained") });
+    expect(await readHostEndpoint(hostDir)).toBeUndefined();
+    fs.writeFileSync(path.join(hostDir, "start-host.js"), "");
+    const host = spawn(process.execPath, [CLI, "serve", hostDir, "only-while-on"], { env: environment, stdio: "ignore", windowsHide: true });
+    await waitUntil(async () => (await readHostEndpoint(hostDir)) !== undefined, "the host to start");
+    const connection = await HostConnection.open((await readHostEndpoint(hostDir)) as HostEndpoint);
+    expect(await connection.status()).toMatchObject({ isDraining: false });
+    connection.close();
+    host.kill();
+    await waitUntil(() => host.exitCode !== null || host.signalCode !== null, "the host to stop");
+  });
+});
+
 describe("attach in a terminal tab", () => {
   it("shows the session, forwards keys untouched and exits with the session's exit code", async () => {
     startSample();

@@ -1,6 +1,7 @@
 import { parseArgs } from "util";
 import { attachTerminal, showSessionInTab } from "./attachClient";
 import { HostConnection } from "./hostConnection";
+import { ONLY_WHILE_ON } from "./hiddenStart";
 import { hostDir, readHostEndpoint } from "./hostEndpoint";
 import { PERMISSION_HOOK_COMMAND, runPermissionHook } from "./permissionHook";
 import { serve } from "./serve";
@@ -55,7 +56,7 @@ async function startSession(args: string[]): Promise<void> {
 async function run([command, ...args]: string[]): Promise<void> {
   const [sessionId] = args;
   if (command === "serve") {
-    await serve(args[0] ?? hostDir(), __filename, __dirname);
+    await serve(args[0] ?? hostDir(), __filename, __dirname, args[1] === ONLY_WHILE_ON);
   } else if (command === "check") {
     process.exit(await checkTerminalStarts());
   } else if (command === SESSION_HELPER_COMMAND) {

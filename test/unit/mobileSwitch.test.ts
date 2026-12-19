@@ -13,6 +13,7 @@ class FakeHost {
   applied: boolean[] = [];
   removals = 0;
   hasLeftovers = false;
+  isElsewhere = false;
   failure: string | undefined;
   hostStatus: HostStatus | undefined;
   finishApply: Promise<void> = Promise.resolve();
@@ -34,6 +35,9 @@ class FakeHost {
   revokePhone = vi.fn(async () => undefined);
   isTurnOffNeeded(): boolean {
     return this.hasLeftovers;
+  }
+  isTurnedOnElsewhere(): boolean {
+    return this.isElsewhere;
   }
 }
 
@@ -152,6 +156,17 @@ describe("with the switch off", () => {
   it("finishes turning off when the setting was changed while VS Code was closed", async () => {
     host.hasLeftovers = true;
     await openWindow();
+    expect(host.applied).toEqual([false]);
+  });
+});
+
+describe("with the switch on in another profile or edition", () => {
+  it("leaves the host alone when VS Code starts, and still turns it off when asked", async () => {
+    host.hasLeftovers = true;
+    host.isElsewhere = true;
+    const mobileSwitch = await openWindow();
+    expect(host.applied).toEqual([]);
+    await mobileSwitch.setEnabled(false);
     expect(host.applied).toEqual([false]);
   });
 });

@@ -35,10 +35,11 @@ export class PhoneNotices {
     return { canNotify: this.options.sender.isSetUp() };
   }
 
-  async notify(kind: Exclude<NoticeKind, "test">, sessionId: string): Promise<void> {
-    if (this.canReachPhone) {
-      await Promise.all(this.options.phones.pushTargets().map((target) => this.sendTo(target, kind, sessionId)));
-    }
+  // Whether at least one phone was told.
+  async notify(kind: Exclude<NoticeKind, "test">, sessionId: string): Promise<boolean> {
+    const targets = this.canReachPhone ? this.options.phones.pushTargets() : [];
+    const results = await Promise.all(targets.map((target) => this.sendTo(target, kind, sessionId)));
+    return results.includes("sent");
   }
 
   async test(phoneId: string): Promise<void> {

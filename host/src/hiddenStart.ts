@@ -6,6 +6,8 @@ import { HOST_SCRIPT_NAME, hostLockPath, startScriptPath } from "./hostFiles";
 const HIDDEN_WINDOW_STYLE = 0;
 const APPEND_MODE = 8;
 const ONLY_IF_STOPPED = "only-if-stopped";
+// Turning off deletes the start script, so a host that was still starting then finds it gone and stops.
+export const ONLY_WHILE_ON = "only-while-on";
 const PARENT_APP_ENV_VAR = /^(VSCODE_|ELECTRON_|NODE_OPTIONS$)/i;
 
 // JScript reads a script file in the system codepage, so every other character is escaped.
@@ -15,7 +17,7 @@ function asciiStringLiteral(text: string): string {
 
 // node.exe is a console program, so Windows opens a window for it unless Windows Script Host starts it hidden.
 export function startScriptText(nodePath: string, buildDir: string, directory: string): string {
-  const command = `"${nodePath}" "${path.join(buildDir, HOST_SCRIPT_NAME)}" serve "${directory}"`;
+  const command = `"${nodePath}" "${path.join(buildDir, HOST_SCRIPT_NAME)}" serve "${directory}" ${ONLY_WHILE_ON}`;
   return [
     "var isStopped = true;",
     `if (WScript.Arguments.length > 0 && WScript.Arguments(0) === "${ONLY_IF_STOPPED}") {`,

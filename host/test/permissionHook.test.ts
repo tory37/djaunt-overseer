@@ -5,6 +5,7 @@ import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostEndpoint, newHostEndpoint, writeHostEndpoint } from "../src/hostEndpoint";
 import { claudeSettingsPath } from "../src/hostFiles";
+import { quotedWords } from "../src/carriedOptions";
 import { withPermissionHook, writeClaudeSettings } from "../src/permissionHook";
 import { HELPER_SCRIPT } from "./phoneRig";
 
@@ -109,6 +110,12 @@ describe("a hosted launch", () => {
     for (const command of ["exec codex", "exec claude-other", "exec agy -i 'claude'", "claude"]) {
       expect(hookedCommand(command)).toBeUndefined();
     }
+  });
+
+  it("keeps the settings that the user started Claude with, and isn't fooled by a prompt", () => {
+    writeClaudeSettings(directory, "node", "cli.js");
+    expect(hookedCommand(`exec claude --resume 1${quotedWords(["--settings=C:/mine.json"])}`)).toBeUndefined();
+    expect(hookedCommand(`exec claude --session-id 1${quotedWords(["what does '--settings=x' do?"])}`)).toContain("--settings '");
   });
 
   it("has a hook that runs without a shell and outlasts the host's own limit", () => {

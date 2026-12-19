@@ -274,7 +274,10 @@ export class TakeOvers {
       const mustBeIdle = takeOver.time === "idle";
       this.show(takeOver, { stage: "running" });
       const release = this.options.host.reserveSession(takeOver.session.sessionId);
-      const outcome = await this.end(proof.identity, mustBeIdle);
+      const outcome = await this.end(proof.identity, mustBeIdle).catch((error: unknown) => {
+        release();
+        throw error;
+      });
       if (outcome.kind === "ended") {
         this.options.log(`a take over ended process ${proof.identity.pid}${outcome.isForced ? ", which didn't exit when asked" : ""}`);
         return release;
