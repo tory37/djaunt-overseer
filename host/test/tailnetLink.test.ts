@@ -74,7 +74,7 @@ describe("the open port", () => {
     const phone = await rig.pair();
     rig.setTailscale({ isServiceDown: true });
     await waitsBecause("isn't running");
-    expect(await isPortOpen(rig.port)).toBe(false);
+    await waitUntil(async () => !(await isPortOpen(rig.port)), "the port to close");
     rig.setTailscale({});
     await linkBecomes(({ kind }) => kind === "open", "the connection to return");
     expect((await phone.get("/v1/status")).status).toBe(200);
