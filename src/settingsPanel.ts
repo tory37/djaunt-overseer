@@ -56,7 +56,8 @@ interface LinkSettings {
   liveStatus: boolean;
 }
 
-type OverseerView = "sessions" | "terminals" | "repos";
+const OVERSEER_VIEWS = ["sessions", "terminals", "repos", "usage"] as const;
+type OverseerView = typeof OVERSEER_VIEWS[number];
 
 interface PanelState {
   sessionIcons: SessionIconRow[];
@@ -102,7 +103,6 @@ const LINK_SETTING_KEYS: Array<keyof LinkSettings> = [
   "prs.openOnly",
   "liveStatus",
 ];
-const OVERSEER_VIEWS: OverseerView[] = ["sessions", "terminals", "repos"];
 const CODICON_REFERENCE_URL = "https://microsoft.github.io/vscode-codicons/dist/codicon.html";
 const EXTENSION_SETTINGS_QUERY = "@ext:djaunt.djaunt-overseer";
 const MOBILE_STATE_REFRESH_MS = 5_000;
@@ -620,6 +620,7 @@ ${comicCss}
       <label class="switch"><input type="checkbox" id="view-sessions"> Sessions view</label>
       <label class="switch"><input type="checkbox" id="view-terminals"> Terminals view</label>
       <label class="switch"><input type="checkbox" id="view-repos"> Repos view</label>
+      <label class="switch"><input type="checkbox" id="view-usage"> Usage view</label>
       <label class="switch"><input type="checkbox" id="live-status"> Fetch live ticket and PR status</label>
       <label class="switch"><input type="checkbox" id="artifacts-enabled"> Artifact links</label>
       <label class="switch"><input type="checkbox" id="commits-enabled"> Commit links</label>
@@ -878,17 +879,17 @@ ${comicCss}
     );
   }
 
-  const VIEW_CHECKBOXES = { "view-sessions": "sessions", "view-terminals": "terminals", "view-repos": "repos" };
-  for (const [checkboxId, view] of Object.entries(VIEW_CHECKBOXES)) {
-    const checkbox = document.getElementById(checkboxId);
+  const views = ${JSON.stringify(OVERSEER_VIEWS)};
+  for (const view of views) {
+    const checkbox = document.getElementById("view-" + view);
     checkbox.addEventListener("change", () =>
       vscodeApi.postMessage({ type: "setViewVisible", view, isVisible: checkbox.checked }),
     );
   }
 
   function renderVisibleViews(visibleViews) {
-    for (const [checkboxId, view] of Object.entries(VIEW_CHECKBOXES)) {
-      document.getElementById(checkboxId).checked = visibleViews[view];
+    for (const view of views) {
+      document.getElementById("view-" + view).checked = visibleViews[view];
     }
   }
 

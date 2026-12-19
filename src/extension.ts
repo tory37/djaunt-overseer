@@ -74,6 +74,7 @@ import { registerSceneEventCommands, SceneEventDirector } from "./sceneEvents";
 import { registerTabSpotlightSync } from "./tabSpotlightSync";
 import { SessionTreeProvider } from "./tree";
 import { UsageMonitor } from "./usageMonitor";
+import { USAGE_PANEL_VIEW_ID, UsagePanelProvider } from "./usagePanel";
 import { UsageReader } from "./usageReader";
 import { ShownSessionTitle, shownSessionTitle } from "./sessionTitle";
 import { doneStatusOf } from "./sessionStatuses";
@@ -93,6 +94,7 @@ export function activate(context: vscode.ExtensionContext): void {
   useCliAdoptionStore(context.workspaceState);
   const liveMonitor = new LiveSessionMonitor(claudeHome, defaultCodexHome(), defaultAgyHome(), log);
   const usageMonitor = new UsageMonitor(new UsageReader({ claudeHome, codexHome: defaultCodexHome() }), log);
+  const usagePanelProvider = new UsagePanelProvider(context.extensionUri, usageMonitor);
   const registry = new Registry(context.globalState);
   const findIndexedSession = (sessionId: string) =>
     sessionIndex.currentSessions.find((session) => session.sessionId === sessionId);
@@ -446,6 +448,9 @@ export function activate(context: vscode.ExtensionContext): void {
     sessionIndex,
     liveMonitor,
     usageMonitor,
+    usagePanelProvider,
+    vscode.window.registerWebviewViewProvider(USAGE_PANEL_VIEW_ID, usagePanelProvider),
+    vscode.commands.registerCommand("overseer.refreshUsage", () => usagePanelProvider.refresh()),
     linkService,
     linkStatusService,
     jiraService,
