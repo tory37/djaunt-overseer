@@ -1597,7 +1597,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "description": "Run the Overseer host on this computer: a background process that starts at login, for Overseer Mobile. Off by default, and Settings Sync never copies it to another computer. Turning it on installs the host and needs Node.js 22 or later with npm. Windows only."
+          "description": "Run the Overseer host on this computer: a background process for Overseer Mobile that a scheduled task starts at login and keeps running. Off by default, and Settings Sync never copies it to another computer. Turning it on installs the host and needs Node.js 22 or later with npm. Windows only."
         },
         "overseer.links.jira.enabled": {
           "type": "boolean",

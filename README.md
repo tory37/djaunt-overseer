@@ -117,6 +117,24 @@ Mission control for Claude CLI sessions in VS Code. Find, group, suspend, and re
 - The view checks while visible. Use **Refresh Usage** in its title to check again. Claude and GPT numbers change when sessions run. Only Claude sessions run through Overseer Mobile supply Claude usage.
 - The view works with Mobile off. Hide it in **Overseer Settings → General**.
 
+### Mobile (optional, Windows)
+Use your sessions from an Android phone, over your own Tailscale network. Off by default, per computer, and never copied by Settings Sync.
+
+Set it up:
+1. Install Tailscale on the computer and the phone, and sign in to the same account on both.
+2. Run **Overseer: Turn On Overseer Mobile** in the Command Palette. It needs Node.js 22 or later with npm.
+3. Build and publish the app once. See `mobile/README.md`.
+4. Open **Overseer Settings → Mobile**, pair the phone with the QR code, and scan it in the app.
+
+How it works:
+- Sessions run in a background host instead of the VS Code tab. Closing a tab leaves the session running. **Suspend** ends it.
+- A scheduled task of your Windows account, **Overseer Mobile Host**, starts the host when you sign in and checks it every minute. After a crash the host comes back by itself. The sessions that ran in it have to be resumed.
+- The phone can take over a session that runs outside the host. Overseer ends it there and resumes it in the host.
+- Only paired phones on your tailnet reach the host. Remove one in **Overseer Settings → Mobile**.
+- Notifications go through Firebase and need your own free Firebase project. They say only that a session needs you or finished. Setup is in `mobile/README.md`.
+
+**Overseer: Turn Off Overseer Mobile** removes the scheduled task and stops the host after its last session. **Overseer: Remove Overseer Mobile from This Computer** also ends its sessions and deletes its folder, `%LOCALAPPDATA%\OverseerHost`.
+
 ### Session sidebar
 - The **Session** view in the Secondary Side Bar (Cmd+Option+B) follows the focused session: a Claude terminal or the preview tab. It opens once on its own, the first time a Claude terminal gets focus.
 - The header shows the session's name, state, folder, and branch.

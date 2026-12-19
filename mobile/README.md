@@ -19,6 +19,18 @@ node scripts/publish-app.mjs --notes "What changed"  # signs, then offers the ap
 - `publish-app.mjs --host-dir <folder>` writes somewhere other than this computer's host.
 - A debug build can't update itself, because it has another package name.
 
+## Notifications
+
+They need a Firebase project of your own. The free plan is enough.
+
+1. In the Firebase console, add an Android app with the package name `com.djaunt.overseer.mobile`. Save its `google-services.json` in the key folder (`~/.overseer-mobile`). The release build reads it there. Without it, the app builds and works, and has no notifications.
+2. On each computer that sends them, save a service account key (**Project settings → Service accounts → Generate new private key**) as `~/.overseer-mobile/firebase-service-account.json`. The host reads it for each message, so no restart is needed.
+3. Publish the app, then turn on **Settings → Notifications** on the phone.
+
+The service account key is a secret. Keep both files out of the repo. To stop, turn notifications off in the app, which ends the phone's address at Google, then delete the key in the Google Cloud console.
+
+A debug build never has notifications, because its package name isn't in the Firebase project. `notices/` holds the code. The host's side is in `../host/API.md`.
+
 ## How a screen gets its state
 
 `AppContainer` (from `OverseerMobileApp.container`) makes every state holder. A screen takes the interface, not the view model, so a preview or a screenshot test can pass the sample from `sample/SampleModels.kt`. `SampleData` has more states to pass to a sample, such as `sessionListTailscaleOff`.
@@ -50,6 +62,7 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | Terminal | `TerminalScreenModel`, `screens/Terminal.kt` | `terminal(sessionId)` | `status: StateFlow<TerminalStatus>`, `output: Flow<TerminalOutput>` | `attach(cols, rows)`, `resize`, `type`, `press(TerminalKey)`, `detach` | `SampleTerminal` |
 | Usage limits | `UsageScreenModel`, `screens/Usage.kt` | `usage()` | `status`, `cards: List<UsageCard>`, `isRefreshing`, `refreshFailure` | `refresh`, `dismissRefreshFailure` | `SampleUsage` |
 | Updates | `UpdateScreenModel`, `update/AppUpdater.kt` | `updater` | `installedVersionName`, `available`, `isOffered`, `isChecking`, `checkResult`, `install` | `checkNow`, `dismissCheckResult`, `notNow`, `install`, `cancelDownload` | `SampleUpdates` |
+| Notifications | `NotificationsScreenModel`, `notices/Notifications.kt` | `notifications` | `isAvailable`, `isEnabled`, `isAllowed`, `setup`, `test` | `setEnabled`, `checkAllowed`, `sendTest`, `dismissTest` | `SampleNotifications` |
 | App lock | `AppLockScreenModel`, `lock/AppLock.kt` | `appLock` | `isEnabled`, `gate`, `canAsk` | `setEnabled`, `unlock(ownerCheck)` | `SampleAppLock` |
 | Theme | `ThemeChoice`, `theme/ThemeChoice.kt` | `theme` | `current: StateFlow<OverseerTheme>` | `choose(theme)` | none: use `OverseerTheme` |
 
