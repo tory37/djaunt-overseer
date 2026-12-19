@@ -95,6 +95,9 @@ enum class HostErrorCode(override val wireName: String) : WireNamed {
 data class ErrorAnswer(val error: HostErrorCode, val message: String, val update: String? = null, val protocol: Int? = null)
 
 @Serializable
+data class UploadAnswer(val path: String)
+
+@Serializable
 data class PairRequest(val secret: String, val phoneName: String) {
     override fun toString() = "PairRequest"
 }

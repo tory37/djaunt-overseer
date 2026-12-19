@@ -154,7 +154,7 @@ class AskDeskTest {
 
     @Test
     fun aChatShowsOnlyItsOwnAsks() = withAsk(PERMISSION) { pc ->
-        fun chatOf(sessionId: String) = ChatViewModel(pc.pcId!!, sessionId, pc.api, pc.connection, pc.outbox, pc.askDesk)
+        fun chatOf(sessionId: String) = ChatViewModel(pc.pcId!!, sessionId, pc.api, pc.connection, pc.outbox, pc.askDesk, pc.fileTray)
         val chat = chatOf("1")
         val otherChat = chatOf("2")
         runCurrent()

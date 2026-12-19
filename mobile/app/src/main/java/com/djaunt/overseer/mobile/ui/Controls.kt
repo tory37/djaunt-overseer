@@ -198,6 +198,8 @@ fun HostFailure.messageForUser() = when (this) {
     HostFailure.Revoked -> "This phone was removed on the PC. Pair it again."
     HostFailure.AppTooOld -> "Update this app to reconnect."
     HostFailure.HostTooOld -> "Update Overseer on the PC, then try again."
+    HostFailure.FileUnreadable -> "This phone can’t read that file. Pick it again."
+    HostFailure.FileTooLarge -> "That file is over 50 MB."
     is HostFailure.Refused -> message
 }
 

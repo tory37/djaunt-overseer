@@ -14,6 +14,11 @@ sealed interface HostFailure {
 
     data object HostTooOld : HostFailure
 
+    /** The phone can't read the file any more, such as after it was moved. */
+    data object FileUnreadable : HostFailure
+
+    data object FileTooLarge : HostFailure
+
     /** [message] is written by the host, to be shown. */
     data class Refused(val code: HostErrorCode, val message: String) : HostFailure
 }

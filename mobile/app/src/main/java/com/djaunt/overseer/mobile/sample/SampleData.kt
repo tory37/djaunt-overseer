@@ -21,6 +21,8 @@ import com.djaunt.overseer.mobile.api.UsageGap
 import com.djaunt.overseer.mobile.api.UsageWindowKind
 import com.djaunt.overseer.mobile.connection.AskCard
 import com.djaunt.overseer.mobile.connection.AskStatus
+import com.djaunt.overseer.mobile.connection.Attachment
+import com.djaunt.overseer.mobile.connection.AttachmentStatus
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
 import com.djaunt.overseer.mobile.connection.OutgoingPrompt
 import com.djaunt.overseer.mobile.connection.SendStatus
@@ -181,6 +183,26 @@ object SampleData {
             AskQuestion("Tests", "Which tests should I add?", listOf(AskOption("Last attempt", ""), AskOption("Declined refund", "")), isMultiSelect = true),
         ),
     )
+    private fun attachment(name: String, sizeBytes: Long?, status: AttachmentStatus) = Attachment(name, "pc", "session", name, sizeBytes, status)
+
+    private val readyFile = attachment("google-services.json", 712, AttachmentStatus.Ready("C:\\uploads\\1\\google-services.json"))
+    private val readyPhoto = attachment("IMG_20260102_094210.jpg", 3_412_000, AttachmentStatus.Ready("C:\\uploads\\2\\IMG_20260102_094210.jpg"))
+    private val uploadingPhoto = attachment("Screenshot of the checkout page after the refund.png", 2_400_000, AttachmentStatus.Uploading(1_000_000))
+
+    val chatWithFile = chat.copy(attachments = listOf(readyFile))
+    val chatWithUploads = chat.copy(
+        attachments = listOf(readyFile, uploadingPhoto, attachment("Notes", sizeBytes = null, AttachmentStatus.Uploading(96_000))),
+    )
+    val chatWithFailedUploads = chat.copy(
+        attachments = listOf(
+            readyPhoto,
+            attachment("recording.mp4", 91_000_000, AttachmentStatus.Failed(HostFailure.FileTooLarge)),
+            attachment("report.pdf", 480_000, AttachmentStatus.Failed(HostFailure.Unreachable)),
+            attachment("old.csv", 2_000, AttachmentStatus.Failed(HostFailure.HostTooOld)),
+        ),
+    )
+    val chatWithManyFiles = chat.copy(attachments = (1..9).map { readyPhoto.copy(id = "photo-$it", name = "IMG_000$it.jpg") })
+
     val chatWithPermission = asking(AskCard(permissionAsk))
     val chatWithHostilePermission = asking(AskCard(permissionAsk.copy(fields = listOf(AskField("command", "echo done ⟨U+202E⟩ #⟨U+200B⟩; rm -rf build")))))
     val chatWithCutPermission = asking(

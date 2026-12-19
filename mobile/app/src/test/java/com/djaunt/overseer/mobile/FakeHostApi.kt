@@ -23,7 +23,9 @@ import com.djaunt.overseer.mobile.api.StartRequest
 import com.djaunt.overseer.mobile.api.TakeOverCheck
 import com.djaunt.overseer.mobile.api.TakeOverRequest
 import com.djaunt.overseer.mobile.api.UsageReport
+import java.io.InputStream
 import java.io.OutputStream
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -58,6 +60,9 @@ class FakeHostApi : HostApi {
     val promptAnswers = ArrayDeque<Result<Unit>>()
     val answers = mutableListOf<AnswerRequest>()
     val answerResults = ArrayDeque<Result<Unit>>()
+    val uploads = mutableListOf<String>()
+    /** A null answer keeps the upload going. */
+    val uploadAnswers = ArrayDeque<Result<String>?>()
     val starts = mutableListOf<StartRequest>()
     val startAnswers = ArrayDeque<Result<String>>()
     val actions = mutableListOf<String>()
@@ -87,6 +92,12 @@ class FakeHostApi : HostApi {
     override suspend fun prompt(sessionId: String, request: PromptRequest) {
         prompts += request
         (promptAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
+    }
+
+    override suspend fun uploadFile(name: String, open: () -> InputStream, onProgress: (Long) -> Unit): String {
+        uploads += name
+        onProgress(open().use { it.readBytes().size.toLong() })
+        return (uploadAnswers.removeFirst() ?: awaitCancellation()).getOrThrow()
     }
 
     override suspend fun answer(ask: PhoneAsk, request: AnswerRequest) {

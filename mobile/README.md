@@ -102,6 +102,20 @@ Home groups sessions that need an answer under **Needs you**. The helmet faces f
 
 `AskUiTest` exercises the safety gates and draft handling with a recording screen model. `PhoneTest` captures the Comic states and six-theme reviews in portrait, landscape and at 200% text. On a phone, check TalkBack announcements and reading order, rotation with the keyboard open, insets, and the live helmet transition.
 
+### Files for a prompt
+
+`ChatState.attachments` go with the next prompt. `attach` uploads them at once, through `FileTray`, which outlives the chat screen.
+
+| State | `status` | Samples, and what to show |
+| --- | --- | --- |
+| Arrived | `Ready` | `chatWithFile`, `chatWithManyFiles`: the name, the size and Remove |
+| On its way | `Uploading(sentBytes)` | `chatWithUploads`: how far it is. `sizeBytes` can be null or wrong. Remove ends it. |
+| Failed | `Failed(failure)` | `chatWithFailedUploads`: the reason, Retry and Remove |
+
+- Enable Send only when `canSend(text)`. Files alone are enough for a prompt.
+- `sendPrompt` adds the paths on the computer to the text, and takes the files off the list.
+- Make each picked file with `ContentFile.of(contentResolver, uri)`. Up to 50 MB each.
+
 ### Usage limits
 
 Each `UsageCard` is one AI, with a `UsageRow` per window. All times are on the phone's clock already, and `ageMs` updates every 30 seconds.

@@ -7,6 +7,8 @@ import com.djaunt.overseer.mobile.api.QuestionAnswer
 import com.djaunt.overseer.mobile.api.TakeOverStage
 import com.djaunt.overseer.mobile.api.TakeOverTime
 import com.djaunt.overseer.mobile.connection.AskStatus
+import com.djaunt.overseer.mobile.connection.AttachmentStatus
+import com.djaunt.overseer.mobile.connection.PickedFile
 import com.djaunt.overseer.mobile.lock.AppLockScreenModel
 import com.djaunt.overseer.mobile.lock.AppLockState
 import com.djaunt.overseer.mobile.lock.LockGate
@@ -76,7 +78,16 @@ class SampleChat(initial: ChatState = SampleData.chat) : ChatScreenModel {
 
     override fun loadOlder() = Unit
 
-    override fun sendPrompt(text: String) = Unit
+    override fun sendPrompt(text: String) = state.update { if (it.canSend(text)) it.copy(attachments = emptyList()) else it }
+
+    override fun attach(files: List<PickedFile>) = Unit
+
+    override fun retryAttachment(attachmentId: String) = state.update { chat ->
+        chat.copy(attachments = chat.attachments.map { if (it.id == attachmentId) it.copy(status = AttachmentStatus.Uploading()) else it })
+    }
+
+    override fun removeAttachment(attachmentId: String) =
+        state.update { chat -> chat.copy(attachments = chat.attachments.filter { it.id != attachmentId }) }
 
     override fun retryPrompt(promptId: String) = Unit
 

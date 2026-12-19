@@ -1,5 +1,6 @@
 package com.djaunt.overseer.mobile.api
 
+import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.flow.Flow
 
@@ -12,6 +13,9 @@ interface HostApi {
     suspend fun messages(sessionId: String, before: String? = null): ChatPage
 
     suspend fun prompt(sessionId: String, request: PromptRequest)
+
+    /** Saves a file on the computer and answers with its path there. [open] runs on a background thread. */
+    suspend fun uploadFile(name: String, open: () -> InputStream, onProgress: (sentBytes: Long) -> Unit): String
 
     suspend fun answer(ask: PhoneAsk, request: AnswerRequest)
 
