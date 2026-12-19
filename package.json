@@ -92,6 +92,12 @@
           "id": "overseer.core",
           "name": "Core",
           "when": "config.overseer.views.core"
+        },
+        {
+          "type": "webview",
+          "id": "overseer.usage",
+          "name": "Usage",
+          "when": "config.overseer.views.usage"
         }
       ],
       "overseerJira": [
@@ -497,6 +503,12 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "overseer.refreshUsage",
+        "title": "Refresh Usage",
+        "category": "Overseer",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "overseer.openRepoInNewWindow",
         "title": "Open Repo in New Window",
         "category": "Overseer",
@@ -792,6 +804,11 @@
           "command": "overseer.refreshRepos",
           "when": "view == overseer.repos",
           "group": "navigation@9"
+        },
+        {
+          "command": "overseer.refreshUsage",
+          "when": "view == overseer.usage",
+          "group": "navigation@0"
         },
         {
           "command": "overseer.jira.refresh",
@@ -1277,6 +1294,10 @@
           "when": "false"
         },
         {
+          "command": "overseer.refreshUsage",
+          "when": "false"
+        },
+        {
           "command": "overseer.openConversation",
           "when": "false"
         },
@@ -1381,6 +1402,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show the Core view. Decorative only."
+        },
+        "overseer.views.usage": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Usage view with limits and reset times for Claude, GPT, and Antigravity."
         },
         "overseer.views.dragon": {
           "type": "boolean",

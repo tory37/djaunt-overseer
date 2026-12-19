@@ -264,6 +264,19 @@ export function comicConnectCss(mediaUri: string): string {
   );
 }
 
+export function comicUsageCss(mediaUri: string): string {
+  return comicThemeCss(
+    mediaUri,
+    `
+    h2 { font: var(--comic-label); letter-spacing: .04em; }
+    h3, .amount { font: 700 15px/1.2 var(--comic-font); }
+    .detail { font: 600 14px/1.2 var(--comic-font); }
+    .claude { --fill: var(--comic-gold); }
+    .track { height: 6px; border-radius: 0; }
+`,
+  );
+}
+
 export function comicJiraCss(mediaUri: string): string {
   return comicThemeCss(
     mediaUri,
