@@ -12,6 +12,7 @@ import com.djaunt.overseer.mobile.api.TailscaleWatch
 import com.djaunt.overseer.mobile.connection.AskDesk
 import com.djaunt.overseer.mobile.connection.FileTray
 import com.djaunt.overseer.mobile.connection.HostConnection
+import com.djaunt.overseer.mobile.connection.OutboxFile
 import com.djaunt.overseer.mobile.connection.PromptOutbox
 import com.djaunt.overseer.mobile.lock.AppLock
 import com.djaunt.overseer.mobile.lock.LockGate
@@ -58,7 +59,7 @@ class AppContainer(context: Context) {
 
     private val isUsable = combine(isInFront, appLock.state) { isInFront, lock -> isInFront && lock.gate == LockGate.Open }
     private val connection = HostConnection(store, ::apiOf, isUsable, tailscale.isOn, scope)
-    private val outbox = PromptOutbox(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
+    private val outbox = PromptOutbox(scope, OutboxFile(File(context.noBackupFilesDir, "outbox.json")), apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
 
     private val askDesk = AskDesk(scope, connection, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
     private val fileTray = FileTray(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
@@ -93,9 +94,12 @@ class AppContainer(context: Context) {
 
     fun pairing() = PairingViewModel(store, Build.MODEL) { offer, phoneName -> client.pair(offer.host, offer.secret, phoneName) }
 
-    fun pcList() = PcListViewModel(store, connection)
+    fun pcList() = PcListViewModel(store, connection, ::unpair)
 
     fun sessionList() = SessionListViewModel(store, connection, outbox.prompts)
+
+    val selectedPcId: String?
+        get() = store.state.value.selectedId
 
     /** This and the next three are for the selected computer, and null when it has to be paired again. */
     fun chat(sessionId: String): ChatViewModel? {
@@ -109,9 +113,9 @@ class AppContainer(context: Context) {
 
     fun usage(): UsageViewModel? = selectedApi()?.let { UsageViewModel(it, connection) }
 
-    /** A computer that was unpaired here may still send some. */
+    /** A computer that was unpaired here, or that missed that they were turned off, may still send some. */
     fun showNotice(notice: Notice) {
-        if (pcOf(notice) != null) {
+        if (notifications.state.value.isEnabled && pcOf(notice) != null) {
             noticeShade.show(notice)
         }
     }
@@ -131,6 +135,13 @@ class AppContainer(context: Context) {
 
     fun onSessionSeen(sessionId: String) {
         store.state.value.selected?.let { noticeShade.clear(it.phoneId, sessionId) }
+    }
+
+    private fun unpair(pcId: String) {
+        val api = pcWithId(pcId)?.let(::apiOf)
+        store.unpair(pcId)
+        outbox.forget(pcId)
+        notifications.onUnpaired(pcId, api)
     }
 
     private fun pcOf(notice: Notice) = store.state.value.pcs.find { it.phoneId == notice.phoneId }

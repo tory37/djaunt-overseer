@@ -25,8 +25,9 @@ suspend fun <T> repeatWhileUnanswered(attempts: Int, firstDelayMs: Long = FIRST_
  * One prompt or one new session. Until the host answers, every try carries the same id, so the host runs it once however often
  * the answer gets lost. After a refusal the next try is a new request.
  */
-class RepeatableRequest(private val firstDelayMs: Long = FIRST_REPEAT_DELAY_MS) {
-    private var requestId = newRequestId()
+class RepeatableRequest(private val firstDelayMs: Long = FIRST_REPEAT_DELAY_MS, requestId: String = newRequestId()) {
+    var requestId = requestId
+        private set
 
     suspend fun <T> send(request: suspend (requestId: String) -> T): T {
         try {
@@ -38,6 +39,6 @@ class RepeatableRequest(private val firstDelayMs: Long = FIRST_REPEAT_DELAY_MS) 
             throw error
         }
     }
-
-    private fun newRequestId() = UUID.randomUUID().toString()
 }
+
+private fun newRequestId() = UUID.randomUUID().toString()

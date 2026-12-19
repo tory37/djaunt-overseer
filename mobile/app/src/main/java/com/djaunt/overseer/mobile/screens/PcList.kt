@@ -39,7 +39,11 @@ interface PcListScreenModel {
     fun unpair(pcId: String)
 }
 
-class PcListViewModel(private val store: PairedPcStore, connection: HostConnection) : ViewModel(), PcListScreenModel {
+class PcListViewModel(
+    private val store: PairedPcStore,
+    connection: HostConnection,
+    private val onUnpair: (pcId: String) -> Unit,
+) : ViewModel(), PcListScreenModel {
     override val state: StateFlow<PcListState> = combine(store.state, connection.status, ::pcListStateOf)
         .stateIn(viewModelScope, SharingStarted.Eagerly, pcListStateOf(store.state.value, connection.status.value))
 
@@ -47,7 +51,7 @@ class PcListViewModel(private val store: PairedPcStore, connection: HostConnecti
 
     override fun rename(pcId: String, name: String) = store.rename(pcId, name)
 
-    override fun unpair(pcId: String) = store.unpair(pcId)
+    override fun unpair(pcId: String) = onUnpair(pcId)
 }
 
 private fun pcListStateOf(paired: PairedPcs, status: ConnectionStatus) = PcListState(

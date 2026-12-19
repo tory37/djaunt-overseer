@@ -256,6 +256,7 @@ fun UpdateOffer(model: UpdateScreenModel, back: () -> Unit) {
                     }
                     Text("${(fraction * 100).toInt()}% · ${size(step.receivedBytes)} of ${size(step.totalBytes)}")
                 }
+                if (step == InstallStep.Installing) Text("Waiting for Android")
                 if (step is InstallStep.Failed) Text(step.problem.label(), color = palette.bad)
                 if (available.notes.isNotEmpty()) Text("What’s new", style = type.row)
                 available.notes.forEach { Text("• " + it.text) }
@@ -264,11 +265,10 @@ fun UpdateOffer(model: UpdateScreenModel, back: () -> Unit) {
         Dock {
             when (step) {
                 is InstallStep.Downloading -> Action("Cancel download", Modifier.weight(1f), onClick = model::cancelDownload)
-                InstallStep.Installing -> Text("Waiting for Android")
                 else -> {
                     Action("Not now", Modifier.weight(1f), onClick = back)
                     val label = when (step) {
-                        is InstallStep.Failed -> "Retry"
+                        is InstallStep.Failed, InstallStep.Installing -> "Retry"
                         InstallStep.NeedsPermission -> "Settings"
                         else -> "Install"
                     }

@@ -38,6 +38,10 @@ class PairedPcStoreTest {
     fun aTokenWithoutItsKeyOrFromAnotherRecordIsUnreadable() {
         val pc = openStore().add(testHost(), answer("token"))
         assertNull(openStore(testCipher(keyByte = 2)).tokenOf(pc.id))
+        val brokenStore = openStore(TokenCipher { throw java.security.ProviderException("busy") })
+        assertNull(brokenStore.tokenOf(pc.id))
+        assertEquals(false, brokenStore.forgetLostToken(pc.id))
+        assertEquals("token", openStore().tokenOf(pc.id)?.value)
         val cipher = testCipher()
         val encrypted = cipher.encrypt(AccessToken("token"), "pc-1")
         assertEquals("token", cipher.decrypt(encrypted, "pc-1")?.value)

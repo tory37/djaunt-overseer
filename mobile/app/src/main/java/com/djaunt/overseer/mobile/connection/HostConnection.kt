@@ -124,12 +124,18 @@ class HostConnection(
         if (pc == null || pc.needsPairing || !isActive) {
             return
         }
-        val api = apiOf(pc)
-        if (api == null) {
-            store.forgetToken(pc.id)
-        } else {
-            keepConnected(pc, api)
+        var failuresInARow = 0
+        var api = apiOf(pc)
+        while (api == null) {
+            if (store.forgetLostToken(pc.id)) {
+                return
+            }
+            _status.value = ConnectionStatus.Offline(HostFailure.Unreachable)
+            waitToRetry(HostFailure.Unreachable, failuresInARow)
+            failuresInARow += 1
+            api = apiOf(pc)
         }
+        keepConnected(pc, api)
     }
 
     private suspend fun keepConnected(pc: PairedPc, api: HostApi) {

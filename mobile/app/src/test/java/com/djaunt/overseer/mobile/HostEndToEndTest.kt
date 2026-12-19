@@ -12,6 +12,7 @@ import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.connection.AttachmentStatus
 import com.djaunt.overseer.mobile.connection.FileTray
 import com.djaunt.overseer.mobile.connection.HostConnection
+import com.djaunt.overseer.mobile.connection.OutboxFile
 import com.djaunt.overseer.mobile.connection.PromptOutbox
 import com.djaunt.overseer.mobile.notices.Notice
 import com.djaunt.overseer.mobile.notices.NoticeKind
@@ -85,7 +86,7 @@ class HostEndToEndTest {
         rig = HostRig()
         store = PairedPcStore(folder.root.resolve("pcs.json"), testCipher())
         connection = HostConnection(store, ::apiOf, isActive, MutableStateFlow(true), scope)
-        outbox = PromptOutbox(scope, apiOf = { apiOf(selectedPc()) })
+        outbox = PromptOutbox(scope, OutboxFile(folder.root.resolve("outbox.json")), apiOf = { apiOf(selectedPc()) })
         askDesk = AskDesk(scope, connection, apiOf = { apiOf(selectedPc()) })
         fileTray = FileTray(scope, apiOf = { apiOf(selectedPc()) })
     }

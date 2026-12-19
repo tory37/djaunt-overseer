@@ -8,6 +8,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,6 +72,21 @@ class PairedPcStore(private val file: File, private val cipher: TokenCipher) {
     /** A blank name brings back the computer's own. */
     fun rename(id: String, name: String) = change(id) { it.copy(customName = name.trim().ifEmpty { null }) }
 
+    /** False when the token is only out of reach for now, because Android's keystore failed. */
+    fun forgetLostToken(id: String): Boolean {
+        val isLost = try {
+            decryptedTokenOf(id) == null
+        } catch (_: GeneralSecurityException) {
+            false
+        } catch (_: ProviderException) {
+            false
+        }
+        if (isLost) {
+            forgetToken(id)
+        }
+        return isLost
+    }
+
     fun forgetToken(id: String) = change(id) { it.copy(encryptedToken = null) }
 
     fun unpair(id: String) {
@@ -77,7 +94,15 @@ class PairedPcStore(private val file: File, private val cipher: TokenCipher) {
         save(SavedPcs(pcs, if (saved.selectedId == id) pcs.firstOrNull()?.id else saved.selectedId))
     }
 
-    fun tokenOf(id: String): AccessToken? =
+    fun tokenOf(id: String): AccessToken? = try {
+        decryptedTokenOf(id)
+    } catch (_: GeneralSecurityException) {
+        null
+    } catch (_: ProviderException) {
+        null
+    }
+
+    private fun decryptedTokenOf(id: String): AccessToken? =
         saved.pcs.find { it.id == id }?.encryptedToken?.let { cipher.decrypt(it, id) }
 
     private fun change(id: String, update: (SavedPc) -> SavedPc) =

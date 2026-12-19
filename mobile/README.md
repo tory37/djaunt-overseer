@@ -129,7 +129,7 @@ Home groups sessions that need an answer under **Needs you**. The helmet faces f
 - `ui/AttachmentPicker.kt` registers both launchers in the chat, outside the sheet. The PC and session own the saved launcher keys across app lock and rotation. It reads metadata with `ContentFile.of` on an I/O thread and sends the batch to the original model's `attach`.
 - `ui/AttachedFiles.kt` shows a scrollable list above the field. Uploads show a percentage and a bar for positive sizes, or bytes sent otherwise. Retry a failure or remove the file. Files over 50 MB can only be removed.
 - Send follows `canSend(text)`. Files alone are enough once all uploads finish. `sendPrompt` adds the paths on the computer to the text and clears the list. While Stop is visible you can attach files for the next prompt.
-- Leaving and reopening the session keeps its files in memory. An ask, a read-only session or a suspended session hides the composer. Drafts and the tray do not survive process death.
+- Leaving and reopening the session keeps its files in memory. An ask, a read-only session or a suspended session hides the composer. Drafts and the tray do not survive process death. A prompt on its way does (`OutboxFile`): it comes back as failed, and only the user sends it again.
 
 `AttachmentUiTest` exercises the controls and picker results with sample models. `PhoneTest` records the sheet, uploads and failures across six themes, plus single and multiple ready files in Comic. On a phone, check both system pickers, multi-select, URI access after unlocking and rotating, upload and retry against a paired PC, TalkBack, and the keyboard in both orientations at 200% text.
 
@@ -162,7 +162,7 @@ Open **Usage** from the meters below the Home header or from **Settings → Usag
 - Camera: ask for the `CAMERA` permission, then show `QrCameraPreview` (`pairing/QrCameraPreview.kt`) and pass each code to `scanned`. It calls `onCameraFailed` when the phone has no usable camera, which leaves `enterByHand`.
 - App lock: show nothing unless `gate` is `Open`. Unlock with `appLock.unlock(BiometricOwnerCheck(activity, title))`. `canAsk` is false when the phone has no screen lock.
 - Updates: show the offer while `isOffered`. On `InstallStep.NeedsPermission`, start `installPermissionSettings(context)`. The install goes on when the user returns.
-- Unpairing forgets the computer on this phone only. The computer lists the phone until it is removed there.
+- Unpairing forgets the computer on this phone only, and tells it, if it answers, that it can't notify this phone any more. The computer lists the phone until it is removed there.
 - Colors, text styles, spacing and motion are in `theme/DesignTokens.kt`. A test keeps them equal to `../mobile-design/tokens.json`. The Comic theme uses Anton, Barlow Condensed and Comic Neue.
 
 ## Why it works this way

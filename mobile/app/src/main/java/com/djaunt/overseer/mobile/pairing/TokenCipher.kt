@@ -1,11 +1,12 @@
 package com.djaunt.overseer.mobile.pairing
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import com.djaunt.overseer.mobile.api.AccessToken
-import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,14 +28,16 @@ class TokenCipher(private val key: () -> SecretKey = ::keystoreKey) {
         return Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(token.value.toByteArray()))
     }
 
-    /** Null when the key is gone or the text was changed. The phone then has to pair again. */
+    /** Null when the key is gone or the text was changed. The phone then has to pair again. Throws when Android's keystore fails. */
     fun decrypt(encrypted: String, pcId: String): AccessToken? = try {
         val bytes = Base64.getDecoder().decode(encrypted)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
         cipher.updateAAD(pcId.toByteArray())
         AccessToken(String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES)))
-    } catch (_: GeneralSecurityException) {
+    } catch (_: AEADBadTagException) {
+        null
+    } catch (_: KeyPermanentlyInvalidatedException) {
         null
     } catch (_: IllegalArgumentException) {
         null

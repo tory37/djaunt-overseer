@@ -34,21 +34,29 @@ sealed interface SendStatus {
 
 data class OutgoingPrompt(val id: String, val pcId: String, val sessionId: String, val text: String, val status: SendStatus)
 
-/** Prompts on their way. It outlives the chat screen, so leaving the chat never drops one. */
+/**
+ * Prompts on their way. It outlives the chat screen, so leaving the chat never drops one. One that Android cut off by ending the
+ * app comes back as failed, because nobody knows whether it ran: only the user sends it again.
+ */
 class PromptOutbox(
     private val scope: CoroutineScope,
+    private val file: OutboxFile,
     private val apiOf: (pcId: String) -> HostApi?,
     private val newRequest: () -> RepeatableRequest = ::RepeatableRequest,
 ) {
-    private val requestById = mutableMapOf<String, RepeatableRequest>()
+    private val cutOff = file.read()
+    private val requestById = cutOff.associateTo(mutableMapOf()) { it.id to RepeatableRequest(requestId = it.requestId) }
+    private val startedIds = mutableSetOf<String>()
     private val turnBySession = mutableMapOf<String, Mutex>()
-    private val _prompts = MutableStateFlow<List<OutgoingPrompt>>(emptyList())
+    private val _prompts = MutableStateFlow(
+        cutOff.map { OutgoingPrompt(it.id, it.pcId, it.sessionId, it.text, SendStatus.Failed(HostFailure.Unreachable)) },
+    )
     val prompts: StateFlow<List<OutgoingPrompt>> = _prompts
 
     fun send(pcId: String, sessionId: String, text: String) {
         val prompt = OutgoingPrompt(UUID.randomUUID().toString(), pcId, sessionId, text, SendStatus.Sending)
         requestById[prompt.id] = newRequest()
-        _prompts.update { it + prompt }
+        change { it + prompt }
         deliver(prompt)
     }
 
@@ -61,15 +69,26 @@ class PromptOutbox(
 
     fun discard(id: String) {
         requestById.remove(id)
-        _prompts.update { prompts -> prompts.filter { it.id != id } }
+        startedIds.remove(id)
+        change { prompts -> prompts.filter { it.id != id } }
     }
+
+    /** Drops what was meant for a computer that was unpaired. */
+    fun forget(pcId: String) = _prompts.value.filter { it.pcId == pcId }.forEach { discard(it.id) }
 
     /** The chat shows these texts now, so their prompts arrived, whatever the answer to the request was. */
     fun confirmShown(pcId: String, sessionIds: Set<String>, texts: List<String>) {
         for (text in texts) {
-            val shown = _prompts.value.find { it.pcId == pcId && it.sessionId in sessionIds && isSameText(it.text, text) }
-            shown?.let { discard(it.id) }
+            val sameTexts = _prompts.value.filter { it.pcId == pcId && it.sessionId in sessionIds && isSameText(it.text, text) }
+            sameTexts.filter { arrivalRank(it) != null }.minByOrNull { arrivalRank(it)!! }?.let { discard(it.id) }
         }
+    }
+
+    /** The likeliest to have arrived comes first. Null for one that can't have: the same text then came from somewhere else. */
+    private fun arrivalRank(prompt: OutgoingPrompt): Int? = when (prompt.status) {
+        SendStatus.Sent -> 0
+        SendStatus.Sending -> 1.takeIf { prompt.id in startedIds }
+        is SendStatus.Failed -> 2.takeIf { prompt.status.failure == HostFailure.Unreachable }
     }
 
     private fun deliver(prompt: OutgoingPrompt) {
@@ -87,6 +106,7 @@ class PromptOutbox(
     private suspend fun statusAfterSending(prompt: OutgoingPrompt): SendStatus {
         val api = apiOf(prompt.pcId) ?: return SendStatus.Failed(HostFailure.Revoked)
         val request = requestById[prompt.id] ?: return SendStatus.Sent
+        startedIds += prompt.id
         return try {
             request.send { requestId -> api.prompt(prompt.sessionId, PromptRequest(requestId, prompt.text)) }
             SendStatus.Sent
@@ -96,7 +116,15 @@ class PromptOutbox(
     }
 
     private fun setStatus(id: String, status: SendStatus) =
-        _prompts.update { prompts -> prompts.map { if (it.id == id) it.copy(status = status) else it } }
+        change { prompts -> prompts.map { if (it.id == id) it.copy(status = status) else it } }
+
+    private fun change(update: (List<OutgoingPrompt>) -> List<OutgoingPrompt>) {
+        _prompts.update(update)
+        val unsent = _prompts.value.filter { it.status != SendStatus.Sent }
+        file.write(unsent.mapNotNull { prompt ->
+            requestById[prompt.id]?.let { SavedPrompt(prompt.id, prompt.pcId, prompt.sessionId, prompt.text, it.requestId) }
+        })
+    }
 
     private fun isSameText(sent: String, shown: String) = sent.trim().replace(WHITESPACE, " ") == shown.trim().replace(WHITESPACE, " ")
 }

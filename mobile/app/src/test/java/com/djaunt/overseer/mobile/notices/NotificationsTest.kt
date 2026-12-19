@@ -116,6 +116,40 @@ class NotificationsTest {
     }
 
     @Test
+    fun thePcHasNoAddressWhileAndroidBlocksThem() = runTest {
+        val pc = ConnectionFixture(this, folder.root)
+        shown.setNotificationsEnabled(false)
+        val notifications = notifications(pc)
+        notifications.setEnabled(true)
+        connect(pc)
+        assertEquals(emptyList<String?>(), pc.api.pushTokens)
+        shown.setNotificationsEnabled(true)
+        notifications.checkAllowed()
+        runCurrent()
+        assertEquals(listOf<String?>(TOKEN), pc.api.pushTokens)
+        shown.setNotificationsEnabled(false)
+        notifications.checkAllowed()
+        runCurrent()
+        assertEquals(listOf(TOKEN, null), pc.api.pushTokens)
+        assertEquals("forget", address.calls.last())
+    }
+
+    @Test
+    fun anUnpairedPcIsToldAndTheLastOneEndsTheAddress() = runTest {
+        val pc = ConnectionFixture(this, folder.root)
+        val notifications = notifications(pc)
+        notifications.setEnabled(true)
+        connect(pc)
+        pc.api.pushTokens.clear()
+        pc.store.unpair(pc.pcId!!)
+        notifications.onUnpaired(pc.pcId, pc.api)
+        runCurrent()
+        assertEquals(listOf<String?>(null), pc.api.pushTokens)
+        assertEquals("forget", address.calls.last())
+        assertEquals(true, notifications.state.value.isEnabled)
+    }
+
+    @Test
     fun itSaysWhyThePcCantSendAny() = runTest {
         val pc = ConnectionFixture(this, folder.root)
         val notifications = notifications(pc)

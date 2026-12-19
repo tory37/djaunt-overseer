@@ -158,6 +158,41 @@ class ChatTest {
     }
 
     @Test
+    fun aPromptThatAndroidCutOffComesBackAsFailedWithItsRequestId() = withComputer { pc ->
+        pc.api.promptAnswers += Result.success(Unit)
+        pc.outbox.send(pc.pcId!!, SESSION, "arrived")
+        runCurrent()
+        repeat(4) { pc.api.promptAnswers += unanswered<Unit>() }
+        pc.outbox.send(pc.pcId, SESSION, "cut off")
+        runCurrent()
+        val firstId = pc.api.prompts.last().requestId
+
+        val restarted = pc.openOutbox()
+        assertEquals(listOf("cut off" to SendStatus.Failed(HostFailure.Unreachable)), restarted.prompts.value.map { it.text to it.status })
+        advanceTimeBy(10_000)
+        val sentBefore = pc.api.prompts.size
+        pc.api.promptAnswers += Result.success(Unit)
+        restarted.retry(restarted.prompts.value.single().id)
+        runCurrent()
+        assertEquals(sentBefore + 1 to firstId, pc.api.prompts.size to pc.api.prompts.last().requestId)
+        assertTrue(pc.openOutbox().prompts.value.isEmpty())
+    }
+
+    @Test
+    fun aMessageWithTheSameTextNeverDropsAPromptThatWasNotSent() = withComputer { pc ->
+        val pcId = pc.pcId!!
+        pc.api.promptAnswers += refused<Unit>(HostErrorCode.NotAtPrompt)
+        pc.outbox.send(pcId, SESSION, "continue")
+        runCurrent()
+        pc.outbox.confirmShown(pcId, setOf(SESSION), listOf("continue"))
+        assertEquals(1, pc.outbox.prompts.value.size)
+        pc.outbox.forget("another computer")
+        assertEquals(1, pc.outbox.prompts.value.size)
+        pc.outbox.forget(pcId)
+        assertTrue(pc.openOutbox().prompts.value.isEmpty())
+    }
+
+    @Test
     fun aFailedPromptKeepsItsIdOnlyWhileItMayHaveRun() = withComputer { pc ->
         val chat = openChat(pc, page("m1"))
         repeat(4) { pc.api.promptAnswers += unanswered<Unit>() }

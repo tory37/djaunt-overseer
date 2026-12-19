@@ -40,6 +40,10 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
         private set
     val pairFields = PairFields()
     private var fromSearch = false
+
+    /** Rises whenever the models are cleared, because a screen that stays would keep a cleared one. */
+    var entry by mutableIntStateOf(0)
+        private set
     private var usageOrigin = Page.Home
     private var usagePc: String? = null
     private val drafts = mutableStateMapOf<Pair<String, String>, String>()
@@ -61,7 +65,10 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
 
     fun go(next: Page) {
         if (next == Page.Usage) usageOrigin = if (page == Page.Settings) Page.Settings else Page.Home
-        if (next != Page.Terminal && !(page == Page.Terminal && next == Page.Chat)) viewModelStore.clear()
+        if (next != Page.Terminal && !(page == Page.Terminal && next == Page.Chat)) {
+            viewModelStore.clear()
+            entry++
+        }
         if (next != Page.Pair) pairFields.clear()
         page = next
     }
@@ -171,7 +178,7 @@ private fun Unlocked(
     val openUsage = { nav.go(Page.Usage) }
     val id = nav.session
     val inSession = page == Page.Chat || page == Page.Terminal
-    val chat = if (canConnect && inSession) remember(pc.id, id) { models.chat(id) } else null
+    val chat = if (canConnect && inSession) remember(pc.id, id, nav.entry) { models.chat(id) } else null
     val chatState = chat?.state?.collectAsStateWithLifecycle()?.value
     val waiting = chatState?.session?.needsAnswer == true || chatState?.openAsks?.isNotEmpty() == true ||
         chatState?.outgoing?.any { (it.status as? SendStatus.Failed)?.needsTerminal == true } == true
@@ -199,7 +206,6 @@ private fun Unlocked(
     val dismiss = {
         when (update.install) {
             is InstallStep.Downloading -> models.updates.cancelDownload()
-            InstallStep.Installing -> Unit
             else -> models.updates.notNow()
         }
     }
@@ -236,7 +242,7 @@ private fun Unlocked(
                         requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts, nav.viewModelScope)
                 }
                 Page.Terminal -> {
-                    val terminal = if (canConnect) remember(pc.id, id) { models.terminal(id) } else null
+                    val terminal = if (canConnect) remember(pc.id, id, nav.entry) { models.terminal(id) } else null
                     if (terminal == null) Repair(back, pair) else Column {
                         Header("Terminal", back, sub = { Text(chatState?.session?.folderName ?: name, style = type.label, color = palette.muted) })
                         TerminalBody(terminal, Modifier.weight(1f).fillMaxWidth(), terminalView)

@@ -75,7 +75,10 @@ interface NotificationsScreenModel {
     fun dismissTest()
 }
 
-/** Keeps every paired computer informed of this phone's address at Google, or without one while notifications are off. */
+/**
+ * Keeps every paired computer informed of this phone's address at Google, or without one while notifications are off here or in
+ * Android. A computer that has the address lets Claude wait for an answer from this phone.
+ */
 class Notifications(
     private val preferences: SharedPreferences,
     private val store: PairedPcStore,
@@ -94,6 +97,9 @@ class Notifications(
 
     private val isEnabled
         get() = _state.value.isEnabled
+
+    private val canShow
+        get() = isEnabled && _state.value.isAllowed
 
     init {
         if (address.isAvailable) {
@@ -115,7 +121,31 @@ class Notifications(
         scope.launch { update(store.state.value.pcs) }
     }
 
-    override fun checkAllowed() = _state.update { it.copy(isAllowed = isAllowedByAndroid()) }
+    override fun checkAllowed() {
+        val isAllowed = isAllowedByAndroid()
+        if (isAllowed == _state.value.isAllowed) {
+            return
+        }
+        _state.update { it.copy(isAllowed = isAllowed) }
+        if (address.isAvailable) {
+            scope.launch { update(store.state.value.pcs) }
+        }
+    }
+
+    /** [api] is how to reach the computer, which the app has forgotten by now. */
+    fun onUnpaired(pcId: String, api: HostApi?) {
+        setupByPc.remove(pcId)
+        scope.launch {
+            turn.withLock {
+                if (preferences.getBoolean(KEY_HAS_ADDRESS, false)) {
+                    if (store.state.value.pcs.isEmpty()) {
+                        killAddress()
+                    }
+                    tellNoAddress(api)
+                }
+            }
+        }
+    }
 
     override fun sendTest() {
         val api = store.state.value.selected?.let(apiOf)
@@ -139,14 +169,14 @@ class Notifications(
     /** Google gives a new address now and then. */
     fun onAddressChanged() {
         scope.launch {
-            if (isEnabled) {
+            if (canShow) {
                 update(store.state.value.pcs)
             }
         }
     }
 
     private suspend fun update(pcs: List<PairedPc>) = turn.withLock {
-        if (isEnabled) {
+        if (canShow) {
             register(pcs)
         } else if (preferences.getBoolean(KEY_HAS_ADDRESS, false)) {
             forgetAddress(pcs)
@@ -179,18 +209,26 @@ class Notifications(
 
     /** Without its address no computer can reach this phone, also one that is off now. Telling them only tidies up. */
     private suspend fun forgetAddress(pcs: List<PairedPc>) {
+        setupByPc.clear()
+        showSetup()
+        killAddress()
+        pcs.forEach { tellNoAddress(apiOf(it)) }
+    }
+
+    private suspend fun killAddress() {
         try {
             address.forget()
             preferences.edit { putBoolean(KEY_HAS_ADDRESS, false) }
         } catch (_: IOException) {
             // The next connection tries again.
         }
-        for (pc in pcs) {
-            try {
-                apiOf(pc)?.setPushToken(null)
-            } catch (_: HostException) {
-                // The computer forgets the address itself, once Google calls it dead.
-            }
+    }
+
+    private suspend fun tellNoAddress(api: HostApi?) {
+        try {
+            api?.setPushToken(null)
+        } catch (_: HostException) {
+            // The computer forgets the address itself, once Google calls it dead.
         }
     }
 

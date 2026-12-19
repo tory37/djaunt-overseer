@@ -62,7 +62,7 @@ sealed interface InstallStep {
 
     data class Downloading(val receivedBytes: Long, val totalBytes: Long) : InstallStep
 
-    /** Android has it, and may ask the user. */
+    /** Android has it, and may ask the user. It can stay silent, as when it may not show its question, so this step can be left too. */
     data object Installing : InstallStep
 
     data class Failed(val problem: InstallProblem) : InstallStep
