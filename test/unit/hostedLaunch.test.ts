@@ -113,6 +113,10 @@ function createdTabs(): vscode.TerminalOptions[] {
   return fake.createdTerminals as vscode.TerminalOptions[];
 }
 
+function hookArgs(): string[] {
+  return ["--settings", path.join(hostDirectory, "claude-settings.json")];
+}
+
 function closeFirstTab(): void {
   (window.terminals[0] as FakeTerminal).dispose();
 }
@@ -173,7 +177,7 @@ describe.runIf(CAN_RUN_HOST)("with the switch on and a running host", { timeout:
     expect(tab.shellArgs).toEqual([path.join(hostScriptDir, "cli.js"), "tab", SESSION_ID]);
     await waitUntil(() => startedClis().length > 0, "the CLI to start");
     expect(startedClis()).toEqual([
-      expect.objectContaining({ args: ["--session-id", SESSION_ID, "-n", "My work", `${prompt} next`], env: SESSION_ID }),
+      expect.objectContaining({ args: [...hookArgs(), "--session-id", SESSION_ID, "-n", "My work", `${prompt} next`], env: SESSION_ID }),
     ]);
     expect(createdTabs()).toHaveLength(1);
     expect(fake.warned).toEqual([]);
@@ -187,7 +191,7 @@ describe.runIf(CAN_RUN_HOST)("with the switch on and a running host", { timeout:
     closeFirstTab();
     expect(await attachHostedSession(SESSION_ID, "Old work", LOG)).toBeDefined();
     await new Promise((resolve) => setTimeout(resolve, 1_500));
-    expect(startedClis()).toHaveLength(1);
+    expect(startedClis()).toEqual([expect.objectContaining({ args: expect.arrayContaining([...hookArgs(), SESSION_ID]) })]);
     expect(createdTabs().map(({ shellPath }) => shellPath)).toEqual([process.execPath, process.execPath, process.execPath]);
   });
 

@@ -1,6 +1,9 @@
 package com.djaunt.overseer.mobile.sample
 
 import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.AskOutcome
+import com.djaunt.overseer.mobile.api.QuestionAnswer
+import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.lock.AppLockScreenModel
 import com.djaunt.overseer.mobile.lock.AppLockState
 import com.djaunt.overseer.mobile.lock.LockGate
@@ -73,6 +76,18 @@ class SampleChat(initial: ChatState = SampleData.chat) : ChatScreenModel {
     override fun retryPrompt(promptId: String) = Unit
 
     override fun discardPrompt(promptId: String) = state.update { chat -> chat.copy(outgoing = chat.outgoing.filter { it.id != promptId }) }
+
+    override fun allow(askId: String) = close(askId, AskOutcome.Allowed)
+
+    override fun deny(askId: String, message: String) = close(askId, AskOutcome.Denied)
+
+    override fun answerQuestions(askId: String, answers: List<QuestionAnswer>) = close(askId, AskOutcome.Answered)
+
+    override fun dismissAsk(askId: String) = state.update { chat -> chat.copy(asks = chat.asks.filter { it.ask.askId != askId }) }
+
+    private fun close(askId: String, outcome: AskOutcome) = state.update { chat ->
+        chat.copy(asks = chat.asks.map { if (it.ask.askId == askId) it.copy(status = AskStatus.Closed(outcome, isByThisPhone = true)) else it })
+    }
 
     override fun stop() = Unit
 

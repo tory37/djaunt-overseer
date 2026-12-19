@@ -1,4 +1,5 @@
 // Plays claude, codex or agy: it echoes typing as a prompt box does, and as claude it writes the files the real one would.
+const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
@@ -13,6 +14,11 @@ const asksAtErase = firstPrompt.includes("ask-when-marker-erased");
 let isAskingPermission = firstPrompt.includes("ask-permission");
 const sessionFile = path.join(home, ".claude", "sessions", `${process.pid}.json`);
 const transcriptDir = path.join(home, ".claude", "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-"));
+
+const TOOL_PROMPT = /^use-tool (\S+)$/;
+// Claude ignores an allow for these that brings no input of its own.
+const TOOLS_THAT_NEED_INPUT = ["AskUserQuestion", "ExitPlanMode"];
+let openTool;
 
 function setStatus(status) {
   if (cli === "claude") {
@@ -30,8 +36,71 @@ function writeMessage(type, text) {
   }
 }
 
+function hookDecision(tool, output) {
+  try {
+    const { hookEventName, decision } = JSON.parse(output).hookSpecificOutput;
+    const isIgnored = decision.behavior === "allow" && TOOLS_THAT_NEED_INPUT.includes(tool.toolName) && decision.updatedInput === undefined;
+    return hookEventName === "PermissionRequest" && !isIgnored ? decision : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function closeTool(decidedBy, decision) {
+  openTool.hook?.kill();
+  openTool = undefined;
+  note({ decidedBy, decision });
+  setStatus("idle");
+}
+
+function showToolQuestion() {
+  openTool.isShown = true;
+  process.stdout.write(`\r\n${QUESTION}`);
+  note({ isQuestionShown: true });
+}
+
+// Runs the hook as the Claude Code docs describe one with args: no shell, the request on stdin, and a decision only from exit code 0.
+function useTool(name) {
+  const tool = JSON.parse(fs.readFileSync(path.join(home, "tools", `${name}.json`), "utf8"));
+  openTool = { isShown: false };
+  setStatus("busy");
+  const settingsFile = valueAfter("--settings");
+  const [hook] = settingsFile === undefined ? [] : JSON.parse(fs.readFileSync(settingsFile, "utf8")).hooks.PermissionRequest[0].hooks;
+  if (tool.isShownAtOnce || hook === undefined) {
+    showToolQuestion();
+  }
+  if (hook === undefined) {
+    return;
+  }
+  const hookProcess = spawn(hook.command, hook.args, { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+  const thisTool = openTool;
+  thisTool.hook = hookProcess;
+  let output = "";
+  const timeout = setTimeout(() => hookProcess.kill(), hook.timeout * 1000);
+  hookProcess.stdout.on("data", (chunk) => (output += chunk));
+  hookProcess.on("close", (code) => {
+    clearTimeout(timeout);
+    if (openTool !== thisTool) {
+      return;
+    }
+    const decision = code === 0 ? hookDecision(tool, output) : undefined;
+    note({ hookExit: code, hookOutput: output });
+    if (decision !== undefined) {
+      closeTool("hook", decision);
+    } else if (!thisTool.isShown) {
+      showToolQuestion();
+    }
+  });
+  const input = { session_id: sessionId, cwd: process.cwd(), permission_mode: "default", hook_event_name: "PermissionRequest" };
+  hookProcess.stdin.end(JSON.stringify({ ...input, tool_name: tool.toolName, tool_input: tool.toolInput }));
+}
+
 function submit(prompt) {
   note({ submitted: prompt });
+  if (TOOL_PROMPT.test(prompt)) {
+    useTool(TOOL_PROMPT.exec(prompt)[1]);
+    return;
+  }
   if (prompt === "/exit") {
     fs.rmSync(sessionFile, { force: true });
     process.exit(0);
@@ -49,7 +118,7 @@ function submit(prompt) {
   }
 }
 
-note({ args });
+note({ args, askKey: process.env.OVERSEER_ASK_KEY });
 setStatus("idle");
 process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
@@ -67,6 +136,18 @@ function drawDraft() {
 
 function receive(key, pasted) {
   if (isAskingPermission) {
+    return;
+  }
+  if (openTool?.isShown) {
+    if (key === "1" || key === "\r") {
+      closeTool("terminal", "allow");
+    } else if (key === "2" || key === "\x1b") {
+      closeTool("terminal", "deny");
+    }
+    return;
+  }
+  if (openTool !== undefined && key === "\x1b") {
+    closeTool("terminal", "stopped");
     return;
   }
   if (key === "\x7f" && asksAtErase) {
@@ -106,3 +187,7 @@ process.stdin.on("data", (typed) => {
     receive(key, pasted);
   }
 });
+
+if (TOOL_PROMPT.test(firstPrompt)) {
+  submit(firstPrompt);
+}

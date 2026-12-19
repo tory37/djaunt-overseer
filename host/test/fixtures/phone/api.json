@@ -31,9 +31,52 @@
           "folder": "C:\\Code\\app",
           "state": "idle",
           "isHosted": true
+        },
+        {
+          "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e61",
+          "title": "Push it",
+          "group": null,
+          "status": null,
+          "ai": "claude",
+          "folder": "C:\\Code\\app",
+          "state": "working",
+          "isHosted": true,
+          "needsAnswer": true
         }
       ]
     },
+    "GET /v1/asks": {
+      "asks": [
+        {
+          "askId": "1a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e61",
+          "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e61",
+          "askedAtMs": 1767323041000,
+          "folder": "C:\\Code\\app",
+          "agentName": null,
+          "kind": "permission",
+          "toolName": "Bash",
+          "fields": [{ "name": "command", "text": "git push" }, { "name": "description", "text": "Push the work" }],
+          "isCut": false
+        },
+        {
+          "askId": "1a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e62",
+          "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e62",
+          "askedAtMs": 1767323042000,
+          "folder": "C:\\Code\\app",
+          "agentName": null,
+          "kind": "question",
+          "questions": [
+            {
+              "header": "Color",
+              "question": "Which color?",
+              "options": [{ "label": "Red", "description": "Warm" }, { "label": "Blue", "description": "Cold", "preview": "~~~" }],
+              "isMultiSelect": false
+            }
+          ]
+        }
+      ]
+    },
+    "POST /v1/sessions/:id/asks/:askId/answer": {},
     "GET /v1/start-options": {
       "folders": ["C:\\Code\\app"],
       "ais": ["claude", "codex", "agy"],
@@ -73,6 +116,13 @@
   ],
   "liveEvents": [
     { "type": "sessions", "sessions": [] },
+    { "type": "asks", "asks": [] },
+    {
+      "type": "askClosed",
+      "askId": "1a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e61",
+      "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e61",
+      "outcome": "movedToTerminal"
+    },
     {
       "type": "messages",
       "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f",

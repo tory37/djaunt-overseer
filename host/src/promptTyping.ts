@@ -23,8 +23,8 @@ const LAYOUT_CHARACTERS = /[\s\u2500-\u257f\p{Cf}\p{Mn}]/gu;
 
 export interface Typing {
   session: Pick<HostSession, "type" | "screen" | "isStopping">;
-  // Aborted when the phone is cut off, so nothing it sent is typed after that.
-  signal: AbortSignal;
+  // Aborted when the phone is cut off or Claude asks something, so nothing it sent is typed after that.
+  signal: Pick<AbortSignal, "aborted">;
 }
 
 // Control characters are key presses to a terminal, so a prompt keeps only its line breaks.

@@ -4,7 +4,7 @@ import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.SessionState
 
-/** [status] is the workflow badge the user set in the sidebar. */
+/** [status] is the workflow badge the user set in the sidebar. With [needsAnswer], the chat has an ask the user can answer. */
 data class SessionRow(
     val id: String,
     val title: String,
@@ -13,6 +13,7 @@ data class SessionRow(
     val status: String?,
     val state: SessionState,
     val isHosted: Boolean,
+    val needsAnswer: Boolean = false,
 ) {
     val isSuspended: Boolean
         get() = state == SessionState.Suspended
@@ -33,7 +34,7 @@ data class SessionRow(
 }
 
 sealed interface SessionGroupKind {
-    /** Finished and not looked at yet. These rows leave their own group until they are read. */
+    /** Waiting for an answer, or finished and not looked at yet. These rows leave their own group until they are read. */
     data object NeedsYou : SessionGroupKind
 
     data class Sidebar(val title: String) : SessionGroupKind
@@ -54,6 +55,7 @@ fun sessionRowOf(session: PhoneSession) = SessionRow(
     status = session.status,
     state = session.state,
     isHosted = session.isHosted,
+    needsAnswer = session.needsAnswer,
 )
 
 /** Keeps the sidebar's order, inside each group and between them. */
@@ -62,8 +64,8 @@ fun sessionGroupsOf(
     collapsed: Set<SessionGroupKind>,
     needsTerminal: Set<String> = emptySet(),
 ): List<SessionGroup> {
-    val (ready, others) = sessions.partition { it.state == SessionState.Ready || it.sessionId in needsTerminal }
-    val needsYou = ready.map { SessionGroupKind.NeedsYou to it }
+    val (waiting, others) = sessions.partition { it.needsAnswer || it.state == SessionState.Ready || it.sessionId in needsTerminal }
+    val needsYou = waiting.map { SessionGroupKind.NeedsYou to it }
     val placed = others.map { session ->
         val kind = session.group?.let { SessionGroupKind.Sidebar(it) } ?: SessionGroupKind.NotInSidebar
         kind to session

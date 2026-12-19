@@ -1,6 +1,7 @@
 package com.djaunt.overseer.mobile
 
 import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.AnswerRequest
 import com.djaunt.overseer.mobile.api.AppRelease
 import com.djaunt.overseer.mobile.api.ChatMessage
 import com.djaunt.overseer.mobile.api.ChatPage
@@ -11,6 +12,7 @@ import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.LiveEvent
 import com.djaunt.overseer.mobile.api.LiveRequest
 import com.djaunt.overseer.mobile.api.LiveSignal
+import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.PromptRequest
 import com.djaunt.overseer.mobile.api.SessionState
@@ -49,6 +51,8 @@ class FakeHostApi : HostApi {
     val pages = mutableMapOf<String?, ArrayDeque<Result<ChatPage>>>()
     val prompts = mutableListOf<PromptRequest>()
     val promptAnswers = ArrayDeque<Result<Unit>>()
+    val answers = mutableListOf<AnswerRequest>()
+    val answerResults = ArrayDeque<Result<Unit>>()
     val starts = mutableListOf<StartRequest>()
     val startAnswers = ArrayDeque<Result<String>>()
     val actions = mutableListOf<String>()
@@ -74,6 +78,11 @@ class FakeHostApi : HostApi {
     override suspend fun prompt(sessionId: String, request: PromptRequest) {
         prompts += request
         (promptAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
+    }
+
+    override suspend fun answer(ask: PhoneAsk, request: AnswerRequest) {
+        answers += request
+        (answerResults.removeFirstOrNull() ?: unanswered()).getOrThrow()
     }
 
     override suspend fun stop(sessionId: String) = act("stop")
@@ -121,4 +130,5 @@ fun phoneSession(
     state: SessionState = SessionState.Idle,
     isHosted: Boolean = true,
     launchId: String? = null,
-) = PhoneSession(id, launchId, title, group, status = null, Ai.Claude, "C:\\Code\\app", state, isHosted)
+    needsAnswer: Boolean = false,
+) = PhoneSession(id, launchId, title, group, status = null, Ai.Claude, "C:\\Code\\app", state, isHosted, needsAnswer)

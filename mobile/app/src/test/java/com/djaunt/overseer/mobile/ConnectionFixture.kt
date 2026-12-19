@@ -1,6 +1,7 @@
 package com.djaunt.overseer.mobile
 
 import com.djaunt.overseer.mobile.api.PairAnswer
+import com.djaunt.overseer.mobile.connection.AskDesk
 import com.djaunt.overseer.mobile.connection.HostConnection
 import com.djaunt.overseer.mobile.connection.PromptOutbox
 import com.djaunt.overseer.mobile.connection.ReconnectDelays
@@ -26,4 +27,5 @@ class ConnectionFixture(test: TestScope, dir: File, isPaired: Boolean = true) {
         nowMs = { 42 },
     )
     val outbox = PromptOutbox(test.backgroundScope, apiOf = { api })
+    val askDesk = AskDesk(test.backgroundScope, connection, apiOf = { api })
 }

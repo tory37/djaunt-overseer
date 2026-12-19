@@ -45,7 +45,7 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | Pairing | `PairingScreenModel`, `screens/Pairing.kt` | `pairing()` | `PairingState`: `Waiting`, `Pairing`, `Paired(pcId, pcName)`, `Failed(problem)` | `scanned(text)`, `enterByHand(address, code)`, `startOver()` | `SamplePairing` |
 | PC list | `PcListScreenModel`, `screens/PcList.kt` | `pcList()` | `pcs: List<PcRow>`, `selected` | `select`, `rename`, `unpair` | `SamplePcList` |
 | Session list | `SessionListScreenModel`, `screens/SessionList.kt` | `sessionList()` | `status`, `pcName`, `groups`, `query`, `matches`, `isAnyWorking`, `lastOnlineAtMs`, `needsTerminal` | `retry`, `toggleGroup`, `search` | `SampleSessionList` |
-| Chat | `ChatScreenModel`, `screens/Chat.kt` | `chat(sessionId)` | `status`, `session`, `items`, `outgoing`, `hasOlder`, `isLoadingOlder`, `didOlderFail`, `connectionFailure`, `pendingAction`, `actionFailure`, `commands` | `loadOlder`, `sendPrompt`, `retryPrompt`, `discardPrompt`, `stop`, `suspendSession`, `resume`, `dismissActionFailure`, `loadCommands`, `retryConnection` | `SampleChat` |
+| Chat | `ChatScreenModel`, `screens/Chat.kt` | `chat(sessionId)` | `status`, `session`, `items`, `outgoing`, `hasOlder`, `isLoadingOlder`, `didOlderFail`, `connectionFailure`, `pendingAction`, `actionFailure`, `commands`, `asks` | `loadOlder`, `sendPrompt`, `retryPrompt`, `discardPrompt`, `allow`, `deny`, `answerQuestions`, `dismissAsk`, `stop`, `suspendSession`, `resume`, `dismissActionFailure`, `loadCommands`, `retryConnection` | `SampleChat` |
 | New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `ais`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `chooseAi`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
 | Terminal | `TerminalScreenModel`, `screens/Terminal.kt` | `terminal(sessionId)` | `status: StateFlow<TerminalStatus>`, `output: Flow<TerminalOutput>` | `attach(cols, rows)`, `resize`, `type`, `press(TerminalKey)`, `detach` | `SampleTerminal` |
 | Updates | `UpdateScreenModel`, `update/AppUpdater.kt` | `updater` | `installedVersionName`, `available`, `isOffered`, `isChecking`, `checkResult`, `install` | `checkNow`, `dismissCheckResult`, `notNow`, `install`, `cancelDownload` | `SampleUpdates` |
@@ -68,11 +68,34 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | `Refused(code, message)` | `message` is written for the user. | |
 
 - **List:** `NoPc`, `Loading`, `Empty`, `Showing`, `Unavailable(failure, isRetrying)`. While unavailable, `groups` keeps the last known list and `lastOnlineAtMs` its age.
-- **Groups:** `SessionGroupKind` is `NeedsYou` (ready sessions and hosted sessions with a blocked prompt on this PC), `Sidebar(title)` or `NotInSidebar`. They come in display order.
+- **Groups:** `SessionGroupKind` is `NeedsYou` (sessions with `needsAnswer`, ready sessions and hosted sessions with a blocked prompt on this PC), `Sidebar(title)` or `NotInSidebar`. They come in display order.
+- **Needs answer:** `SessionRow.needsAnswer` means the chat has an ask. It is separate from `state`, and from `needsTerminal`, which only the terminal can solve.
 - **Rows:** use the `can...` flags of `SessionRow` for buttons. `isReadOnly` marks a session that runs outside the host.
 - **Chat:** `Loading`, `Empty`, `Showing`, `SessionGone`, `Unavailable(failure)`. Once loaded, the chat stays and `connectionFailure` reports a drop.
 - **Chat items:** `FromUser`, `FromAi` (Markdown), `Notice`, `ToolUse`. Use `key` as the list key.
 - **Outgoing prompts:** draw `outgoing` below the chat as `Sending`, `Sent` or `Failed`. Each leaves when the chat shows it. With `needsTerminal`, the session asks something that only its terminal can answer.
+
+### Asks: permission requests and questions
+
+`ChatState.asks` has a card for each thing Claude waits for in this session (`connection/AskDesk.kt`). `AskCard.ask` is a `PhoneAsk.Permission`, `PhoneAsk.Question` or `PhoneAsk.Unknown`. Codex and Antigravity never have one.
+
+| Mock state | `AskCard.status` | Sample | Show |
+| --- | --- | --- | --- |
+| Permission | `Waiting` | `chatWithPermission`, `chatWithHostilePermission` | Tool, folder, `agentName` if any, every field, then Allow once and Deny |
+| Too long to allow | `Waiting`, `needsTerminal` | `chatWithCutPermission` | That it is cut, Open terminal and Deny. `canAllow` is false. |
+| Question | `Waiting` | `chatWithQuestion` | Every question. One option or a text, or with `isMultiSelect` any mix. Enable Send when every question `accepts` its answer. |
+| Sending | `Sending` | `chatSendingAnswer` | All buttons off |
+| Not sent | `Failed(failure)` | `chatWithFailedAnswer` | The reason. The same answer again keeps its retry id, so it counts once. |
+| Answered here | `Closed(outcome, isByThisPhone = true)` | `chatWithAllowedAsk` | Allowed, denied or answered |
+| Answered elsewhere | `Closed(Withdrawn)`, or another outcome without `isByThisPhone` | `chatWithAskAnsweredOnPc` | That it is done. `Unknown`: this phone missed how. |
+| Asked in the terminal | `Closed(MovedToTerminal)`, `Closed(Expired)` | `chatWithAskInTerminal`, `chatWithExpiredAsk` | That the terminal asks now, with Open terminal |
+
+- Use the `can...` flags for buttons. Never offer "always allow": the host has no such answer.
+- Show `fields`, questions and options as plain text, all of it, wrapped. Never use an ellipsis or Markdown. Marks such as `⟨U+202E⟩` stand for hidden characters: make them stand out. Letters that only look alike are not marked.
+- Ask for a confirmation before `allow` if the mock does. The state layer sends at once.
+- While offline the last asks stay, so turn the buttons off when `connectionFailure` is set.
+- A prompt is refused while an ask is open. Opening the terminal moves the ask there.
+- A closed card leaves after 15 seconds, or with `dismissAsk`.
 
 ## Rules for screens
 
@@ -89,4 +112,4 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 
 - **QR scanner:** CameraX and ZXing read the code on the phone. Google's scanner needs Play services and a download, and shows its own screen.
 - **Bare Tailscale address:** Android allows plain HTTP by name only, never by address range. `HostRouter` therefore dials an address under a made-up `ts.net` name, and only an address in Tailscale's own ranges. Plain HTTP to any other host stays blocked.
-- **Repeats:** a prompt or a new session keeps its request id until the host answers, so it runs once. Stop, suspend and resume are never repeated by themselves.
+- **Repeats:** a prompt, a new session or an answer to an ask keeps its request id until the host answers, so it runs once. Stop, suspend and resume are never repeated by themselves.

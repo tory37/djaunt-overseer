@@ -1,6 +1,11 @@
 package com.djaunt.overseer.mobile
 
+import com.djaunt.overseer.mobile.api.AskOutcome
 import com.djaunt.overseer.mobile.api.HostFailure
+import com.djaunt.overseer.mobile.api.PhoneAsk
+import com.djaunt.overseer.mobile.api.QuestionAnswer
+import com.djaunt.overseer.mobile.connection.AskDesk
+import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.connection.HostConnection
 import com.djaunt.overseer.mobile.connection.PromptOutbox
 import com.djaunt.overseer.mobile.pairing.PairedPc
@@ -60,6 +65,7 @@ class HostEndToEndTest {
     private lateinit var store: PairedPcStore
     private lateinit var connection: HostConnection
     private lateinit var outbox: PromptOutbox
+    private lateinit var askDesk: AskDesk
 
     @Before
     fun start() {
@@ -67,6 +73,7 @@ class HostEndToEndTest {
         store = PairedPcStore(folder.root.resolve("pcs.json"), testCipher())
         connection = HostConnection(store, ::apiOf, isActive, MutableStateFlow(true), scope)
         outbox = PromptOutbox(scope, apiOf = { apiOf(selectedPc()) })
+        askDesk = AskDesk(scope, connection, apiOf = { apiOf(selectedPc()) })
     }
 
     @After
@@ -146,6 +153,32 @@ class HostEndToEndTest {
     }
 
     @Test
+    fun answersWhatClaudeAsks() {
+        pair()
+        rig.run("publishSidebar")
+        rig.run("writeTools")
+        val newSession = NewSessionViewModel(apiOf(selectedPc()))
+        newSession.state.awaitState("the options") { it.options == OptionsStatus.Ready }
+        newSession.setPrompt("use-tool push")
+        newSession.start()
+        val started = newSession.state.awaitState("the session") { it.start is StartStatus.Started }.start as StartStatus.Started
+        val chat = openChat(started.sessionId)
+        val asking = chat.state.awaitState("the permission request") { it.asks.isNotEmpty() && it.session?.needsAnswer == true }
+        val permission = asking.asks.single().ask as PhoneAsk.Permission
+        assertEquals("git push", permission.fields.first().text)
+        chat.allow(permission.askId)
+        val allowed = AskStatus.Closed(AskOutcome.Allowed, isByThisPhone = true)
+        chat.state.awaitState("the allowed request") { state -> state.asks.any { it.status == allowed } && state.session?.needsAnswer == false }
+
+        chat.sendPrompt("use-tool question")
+        val question = chat.state.awaitState("the question") { state -> state.asks.any { it.canAnswer } }.asks.last().ask
+        chat.answerQuestions(question.askId, listOf(QuestionAnswer(text = "Green")))
+        val answered = AskStatus.Closed(AskOutcome.Answered, isByThisPhone = true)
+        chat.state.awaitState("the answered question") { state -> state.asks.any { it.status == answered } }
+        assertEquals(listOf("allow", "allow Green"), rig.run("decisions").jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    @Test
     fun usesACodeOnceAndDownloadsTheOfferedApp() {
         val link = pair()
         val again = PairingViewModel(store, "Phone", ::redeem)
@@ -176,7 +209,7 @@ class HostEndToEndTest {
 
     private fun selectedPc() = store.state.value.selected!!
 
-    private fun openChat(sessionId: String) = ChatViewModel(selectedPc().id, sessionId, apiOf(selectedPc()), connection, outbox)
+    private fun openChat(sessionId: String) = ChatViewModel(selectedPc().id, sessionId, apiOf(selectedPc()), connection, outbox, askDesk)
 
     private fun addMessages(texts: List<String>) =
         rig.run("addMessages", "sessionId" to JsonPrimitive(OLD_SESSION), "texts" to JsonArray(texts.map(::JsonPrimitive)))

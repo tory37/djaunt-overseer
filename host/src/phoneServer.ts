@@ -7,7 +7,8 @@ import { readPublishedApp } from "./appRelease";
 import { isCursor, readChatPage } from "./chatReader";
 import { LiveConnection } from "./liveConnection";
 import { PairedPhones, PairingDesk } from "./pairedPhones";
-import { parsePhoneObject, PhoneError, PHONE_PROTOCOL_VERSION, PhoneSession, PROTOCOL_HEADER, requireProtocol } from "./phoneProtocol";
+import { LiveEvent, parsePhoneObject, PhoneError, PHONE_PROTOCOL_VERSION, PROTOCOL_HEADER, requireProtocol } from "./phoneProtocol";
+import { PhoneAsks } from "./phoneAsks";
 import { PhoneSessions } from "./phoneSessions";
 import { isSessionId } from "./protocol";
 import { RequestLedger } from "./requestLedger";
@@ -22,6 +23,7 @@ const APP_APK_PATH = "/v1/app/apk";
 const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
 const APK_STALL_LIMIT_MS = 60_000;
 const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume)$/;
+const ASK_PATH = /^\/v1\/sessions\/([^/]+)\/asks\/([\w-]+)\/answer$/;
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_BODY_BYTES = 512 * 1024;
 const MAX_PAIRING_BODY_BYTES = 4 * 1024;
@@ -50,6 +52,7 @@ export interface PhoneServerOptions {
   phones: PairedPhones;
   desk: PairingDesk;
   sessions: PhoneSessions;
+  asks: PhoneAsks;
   identity: () => TailnetIdentity | undefined;
   refreshSessions: () => Promise<void>;
   markSeen: (sessionId: string) => void;
@@ -160,8 +163,8 @@ export class PhoneServer {
     this.endPermit(phoneId);
   }
 
-  pushSessions(sessions: PhoneSession[]): void {
-    this.live.forEach((connection) => connection.send({ type: "sessions", sessions }));
+  push(event: LiveEvent): void {
+    this.live.forEach((connection) => connection.send(event));
   }
 
   private permitOf(phoneId: string): AbortSignal {
@@ -272,7 +275,17 @@ export class PhoneServer {
       return undefined;
     }
     requireProtocol(headerOf(request, PROTOCOL_HEADER));
-    const { sessions, refreshSessions, computerName } = this.options;
+    const { sessions, asks, refreshSessions, computerName } = this.options;
+    const [, askingSessionId, askId] = ASK_PATH.exec(pathname) ?? [];
+    if (request.method === "POST" && askId !== undefined) {
+      const sessionId = this.sessionIdFrom(askingSessionId);
+      const body = await readBody(request);
+      return this.ledger.once(phoneId, requestIdOf(body), async () => {
+        permit.throwIfAborted();
+        asks.answer(sessions.hostSessionOf(sessionId), askId, body);
+        return {};
+      });
+    }
     const [, encodedId, action] = SESSION_PATH.exec(pathname) ?? [];
     switch (`${request.method} ${encodedId === undefined ? pathname : `/v1/sessions/:id/${action}`}`) {
       case "GET /v1/status":
@@ -280,6 +293,8 @@ export class PhoneServer {
       case "GET /v1/sessions":
         await refreshSessions();
         return { sessions: sessions.list() };
+      case "GET /v1/asks":
+        return { asks: asks.list() };
       case "GET /v1/start-options":
         return sessions.startOptions();
       case "POST /v1/sessions": {
@@ -386,7 +401,7 @@ export class PhoneServer {
       return;
     }
     this.webSockets.handleUpgrade(request, socket, head, (webSocket) => {
-      const { sessions, markSeen, logFailure } = this.options;
+      const { sessions, asks, markSeen, logFailure } = this.options;
       const connection = new LiveConnection(phoneId, webSocket, {
         transcriptOf: (sessionId) => sessions.transcriptOf(sessionId),
         hostSessionOf: (sessionId) => sessions.hostSessionOf(sessionId),
@@ -394,9 +409,14 @@ export class PhoneServer {
         logFailure,
       });
       this.live.add(connection);
-      webSocket.on("close", () => this.live.delete(connection));
+      asks.phonesChanged();
+      webSocket.on("close", () => {
+        this.live.delete(connection);
+        asks.phonesChanged();
+      });
       socket.on("drain", () => connection.drained());
       connection.send({ type: "sessions", sessions: sessions.list() });
+      connection.send({ type: "asks", asks: asks.list() });
     });
   }
 

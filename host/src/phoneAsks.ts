@@ -1,0 +1,146 @@
+import { randomUUID } from "crypto";
+import { HostSession } from "./hostSession";
+import { areAnswersValid } from "./permissionRequest";
+import { AskOutcome, PhoneAsk, PhoneError } from "./phoneProtocol";
+import { withoutKeyPresses } from "./promptTyping";
+import { AskContent, AskDecision, QuestionAnswer } from "./protocol";
+
+const MAX_HELD_ASKS = 16;
+const MAX_REPLY_CHARS = 4_000;
+
+export interface HeldAsk {
+  // Undefined means no decision.
+  decision: Promise<AskDecision | undefined>;
+  withdraw(): void;
+}
+
+interface PendingAsk {
+  askId: string;
+  session: HostSession;
+  content: AskContent;
+  askedAtMs: number;
+  limitTimer: NodeJS.Timeout;
+  settle: (decision: AskDecision | undefined) => void;
+}
+
+export interface PhoneAsksOptions {
+  holdLimitMs: number;
+  phoneReturnMs: number;
+  isPhoneConnected: () => boolean;
+  sessionIdOf: (session: HostSession) => string;
+  onChange: () => void;
+  onClosed: (closed: { askId: string; sessionId: string; outcome: AskOutcome }) => void;
+}
+
+function replyFrom(value: unknown): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  const reply = typeof value === "string" ? withoutKeyPresses(value).trim() : undefined;
+  if (reply === undefined || reply.length > MAX_REPLY_CHARS) {
+    throw new PhoneError("badRequest", `A reply is text of up to ${MAX_REPLY_CHARS} characters`);
+  }
+  return reply || undefined;
+}
+
+function answersFrom(value: unknown): QuestionAnswer[] {
+  const answers = Array.isArray(value) ? value : [];
+  return answers.map((answer: unknown) => {
+    const { selected, text } = (answer ?? {}) as { selected?: unknown; text?: unknown };
+    const reply = replyFrom(text);
+    return { selected: Array.isArray(selected) ? selected : [], ...(reply === undefined ? {} : { text: reply }) };
+  });
+}
+
+export function askDecisionFrom(body: Record<string, unknown>, content: AskContent): AskDecision {
+  if (body.decision === "deny") {
+    const message = replyFrom(body.message);
+    return { kind: "deny", ...(message === undefined ? {} : { message }) };
+  }
+  if (body.decision === "allow" && content.kind === "permission") {
+    if (content.isCut) {
+      throw new PhoneError("askTooLong", "The request is too long to show here. Open the terminal to allow it.");
+    }
+    return { kind: "allow" };
+  }
+  const answers = body.decision === "answer" && content.kind === "question" ? answersFrom(body.answers) : undefined;
+  if (answers === undefined || content.kind !== "question" || !areAnswersValid(answers, content.questions)) {
+    throw new PhoneError("badRequest", "That doesn't answer the request");
+  }
+  return { kind: "answer", answers };
+}
+
+const OUTCOME_BY_DECISION: Record<AskDecision["kind"], AskOutcome> = { allow: "allowed", deny: "denied", answer: "answered" };
+
+// What Claude asks while someone may answer from a phone. Only answer() gives a decision. Every other end leaves the question to the terminal.
+export class PhoneAsks {
+  private readonly pending = new Map<string, PendingAsk>();
+  private phoneReturnTimer: NodeJS.Timeout | undefined;
+
+  constructor(private readonly options: PhoneAsksOptions) {}
+
+  hold(session: HostSession, content: AskContent): HeldAsk | undefined {
+    if (!this.options.isPhoneConnected() || session.isStopping || this.pending.size >= MAX_HELD_ASKS) {
+      return undefined;
+    }
+    const askId = randomUUID();
+    let settle: PendingAsk["settle"] = () => undefined;
+    const decision = new Promise<AskDecision | undefined>((resolve) => (settle = resolve));
+    const limitTimer = setTimeout(() => this.close(askId, "expired"), this.options.holdLimitMs);
+    this.pending.set(askId, { askId, session, content, askedAtMs: Date.now(), limitTimer, settle });
+    this.options.onChange();
+    return { decision, withdraw: () => this.close(askId, "withdrawn") };
+  }
+
+  list(): PhoneAsk[] {
+    return [...this.pending.values()].map(({ askId, session, content, askedAtMs }) => ({
+      askId,
+      sessionId: this.options.sessionIdOf(session),
+      askedAtMs,
+      ...content,
+    }));
+  }
+
+  isWaiting(session: HostSession): boolean {
+    return [...this.pending.values()].some((ask) => ask.session === session);
+  }
+
+  answer(session: HostSession, askId: string, body: Record<string, unknown>): void {
+    const ask = this.pending.get(askId);
+    if (ask === undefined || ask.session !== session || session.isStopping) {
+      throw new PhoneError("askGone", "That was answered already, or Claude no longer waits for it.");
+    }
+    const decision = askDecisionFrom(body, ask.content);
+    this.close(askId, OUTCOME_BY_DECISION[decision.kind], decision);
+  }
+
+  release(session: HostSession, outcome: AskOutcome): void {
+    const asks = [...this.pending.values()].filter((ask) => ask.session === session);
+    asks.forEach(({ askId }) => this.close(askId, outcome));
+  }
+
+  releaseAll(): void {
+    clearTimeout(this.phoneReturnTimer);
+    [...this.pending.keys()].forEach((askId) => this.close(askId, "movedToTerminal"));
+  }
+
+  // A phone that lost its signal for a moment finds the question again.
+  phonesChanged(): void {
+    clearTimeout(this.phoneReturnTimer);
+    if (!this.options.isPhoneConnected()) {
+      this.phoneReturnTimer = setTimeout(() => this.releaseAll(), this.options.phoneReturnMs);
+    }
+  }
+
+  private close(askId: string, outcome: AskOutcome, decision?: AskDecision): void {
+    const ask = this.pending.get(askId);
+    if (ask === undefined) {
+      return;
+    }
+    this.pending.delete(askId);
+    clearTimeout(ask.limitTimer);
+    ask.settle(decision);
+    this.options.onClosed({ askId, sessionId: this.options.sessionIdOf(ask.session), outcome });
+    this.options.onChange();
+  }
+}

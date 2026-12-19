@@ -80,6 +80,32 @@ export interface SavedPrompt {
   prompt: string;
 }
 
+export interface AskField {
+  name: string;
+  text: string;
+  isCut?: true;
+}
+
+export interface AskQuestion {
+  header: string;
+  question: string;
+  options: { label: string; description: string; preview?: string }[];
+  isMultiSelect: boolean;
+}
+
+// What Claude asks for, with every character that could hide something marked.
+export type AskContent = { folder: string; agentName: string | null } & (
+  | { kind: "permission"; toolName: string; fields: AskField[]; isCut: boolean }
+  | { kind: "question"; questions: AskQuestion[] }
+);
+
+export interface QuestionAnswer {
+  selected: number[];
+  text?: string;
+}
+
+export type AskDecision = { kind: "allow" } | { kind: "deny"; message?: string } | { kind: "answer"; answers: QuestionAnswer[] };
+
 // notStarted promises that no program ran, so the caller may start the session another way.
 export type RefusalReason = "alreadyRunning" | "notStarted";
 
@@ -99,6 +125,8 @@ export type HostRequest =
   | { type: "offerPairing" }
   | { type: "withdrawPairing" }
   | { type: "revokePhone"; phoneId: string }
+  | { type: "askPhone"; askKey: string; content: AskContent }
+  | { type: "frontTab"; tabPid: number | null }
   | ({ type: "attach"; sessionId: string } & TerminalSize);
 
 export type ClientMessage =
@@ -111,7 +139,8 @@ export type ClientMessage =
 export type HostMessage =
   | { type: "proof"; proof: string; hostNonce: string }
   | { type: "welcome" }
-  | { type: "reply"; requestId: number; sessions?: HostedSession[]; status?: HostStatus; pairing?: PairingOffer }
+  | { type: "reply"; requestId: number; sessions?: HostedSession[]; status?: HostStatus; pairing?: PairingOffer; decision?: AskDecision }
+  | { type: "stillAsking" }
   | { type: "error"; requestId?: number; message: string; reason?: RefusalReason }
   | { type: "screen"; data: string }
   | { type: "output"; data: string }
@@ -228,6 +257,53 @@ export function onlySnapshotFields({ groups, sessions, recentFolders, sessionCom
   };
 }
 
+function isAskField(value: unknown): boolean {
+  const { name, text, isCut } = (value ?? {}) as Partial<AskField>;
+  return typeof name === "string" && typeof text === "string" && (isCut === undefined || isCut === true);
+}
+
+function isAskOption(value: unknown): boolean {
+  const { label, description, preview } = (value ?? {}) as Partial<AskQuestion["options"][number]>;
+  return typeof label === "string" && typeof description === "string" && isOptionalString(preview);
+}
+
+function isAskQuestion(value: unknown): boolean {
+  const { header, question, options, isMultiSelect } = (value ?? {}) as Partial<AskQuestion>;
+  const isText = typeof header === "string" && typeof question === "string";
+  return isText && typeof isMultiSelect === "boolean" && Array.isArray(options) && options.every(isAskOption);
+}
+
+function isAskContent(value: unknown): value is AskContent {
+  const content = (value ?? {}) as Record<string, unknown>;
+  if (typeof content.folder !== "string" || (content.agentName !== null && typeof content.agentName !== "string")) {
+    return false;
+  }
+  if (content.kind === "question") {
+    return Array.isArray(content.questions) && content.questions.length > 0 && content.questions.every(isAskQuestion);
+  }
+  const areFieldsValid = Array.isArray(content.fields) && content.fields.every(isAskField);
+  return content.kind === "permission" && typeof content.toolName === "string" && typeof content.isCut === "boolean" && areFieldsValid;
+}
+
+function isQuestionAnswer(value: unknown): boolean {
+  const { selected, text } = (value ?? {}) as Partial<QuestionAnswer>;
+  return Array.isArray(selected) && selected.every(Number.isInteger) && isOptionalString(text);
+}
+
+export function isAskDecision(value: unknown): value is AskDecision {
+  const decision = (value ?? {}) as Record<string, unknown>;
+  switch (decision.kind) {
+    case "allow":
+      return true;
+    case "deny":
+      return isOptionalString(decision.message);
+    case "answer":
+      return Array.isArray(decision.answers) && decision.answers.every(isQuestionAnswer);
+    default:
+      return false;
+  }
+}
+
 function isClientMessage(message: Record<string, unknown>): boolean {
   switch (message.type) {
     case "challenge":
@@ -258,6 +334,10 @@ function isClientMessage(message: Record<string, unknown>): boolean {
       return Number.isInteger(message.requestId) && isSessionId(message.sessionId) && typeof message.data === "string";
     case "revokePhone":
       return Number.isInteger(message.requestId) && typeof message.phoneId === "string";
+    case "askPhone":
+      return Number.isInteger(message.requestId) && typeof message.askKey === "string" && isAskContent(message.content);
+    case "frontTab":
+      return Number.isInteger(message.requestId) && (message.tabPid === null || Number.isInteger(message.tabPid));
     case "publish":
       return Number.isInteger(message.requestId) && isSnapshot(message.snapshot);
     case "attach":

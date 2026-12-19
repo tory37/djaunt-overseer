@@ -1,7 +1,13 @@
+import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as net from "net";
+import { DeskPresence } from "./deskPresence";
 import { HostSession, SessionClient } from "./hostSession";
+import { withPermissionHook } from "./permissionHook";
+import { HeldAsk } from "./phoneAsks";
+import { AskOutcome } from "./phoneProtocol";
 import {
+  AskContent,
   ClientMessage,
   encodeMessage,
   HostedSession,
@@ -24,6 +30,8 @@ const MAX_SIGN_IN_CHARS = 4 * 1024;
 const UNREADABLE_CLIENT_BYTES = 64 * 1024 * 1024;
 const SESSION_END_TIMEOUT_MS = 10_000;
 const LAST_REPLY_TIMEOUT_MS = 500;
+// The waiting hook gives up on a host that stays silent for longer than a few of these.
+const STILL_ASKING_MS = 750;
 
 type SignedInMessage = Exclude<ClientMessage, { type: "hello" | "challenge" }>;
 
@@ -34,6 +42,8 @@ export interface PhoneAccess {
   offerPairing(): Promise<PairingOffer>;
   withdrawPairing(): void;
   revokePhone(phoneId: string): void;
+  holdAsk(session: HostSession, content: AskContent): HeldAsk | undefined;
+  releaseAsks(session: HostSession, outcome: AskOutcome): void;
 }
 
 export type HostEndReason = "shutdown" | "drained" | "replaced";
@@ -42,6 +52,8 @@ export interface SessionHostOptions {
   token: string;
   helperScript: string;
   buildHash?: string;
+  // Holds the hook that lets a phone answer Claude.
+  claudeSettingsPath?: string;
   onFinished?: (reason: HostEndReason) => void;
   onProblem?: (message: string) => void;
   onSnapshot?: (snapshot: SidebarSnapshot, publisherPid: number) => void;
@@ -54,6 +66,7 @@ function alreadyRunning(sessionId: string): HostRefusal {
 class SocketClient implements SessionClient {
   size = { cols: 80, rows: 24 };
   session: HostSession | undefined;
+  onClosed: () => void = () => undefined;
 
   constructor(readonly pid: number, readonly protocolVersion: number, private readonly socket: net.Socket) {}
 
@@ -72,6 +85,8 @@ class SocketClient implements SessionClient {
 
 export class SessionHost {
   private readonly sessions = new Map<string, HostSession>();
+  private readonly sessionByAskKey = new Map<string, HostSession>();
+  private readonly desk = new DeskPresence();
   private readonly sockets = new Set<net.Socket>();
   private readonly server = net.createServer((socket) => this.accept(socket));
 
@@ -125,6 +140,7 @@ export class SessionHost {
       clearTimeout(signInTimer);
       this.sockets.delete(socket);
       client?.session?.detach(client);
+      client?.onClosed();
     });
     socket.on("drain", () => client?.session?.clientDrained(client));
     const answerChallenge = (clientNonce: string): void => {
@@ -199,7 +215,14 @@ export class SessionHost {
         this.renameSession(message.sessionId, message.newSessionId);
         break;
       case "type":
+        this.phones?.releaseAsks(this.sessionOf(message.sessionId), "movedToTerminal");
         this.sessionOf(message.sessionId).type(message.data);
+        break;
+      case "askPhone":
+        await this.askPhone(client, message);
+        return;
+      case "frontTab":
+        this.bringTabToFront(client.pid, message.tabPid);
         break;
       case "publish":
         this.options.onSnapshot?.(onlySnapshotFields(message.snapshot), client.pid);
@@ -249,6 +272,33 @@ export class SessionHost {
       this.finish("shutdown");
     } else {
       this.finishWhenIdle();
+    }
+  }
+
+  private async askPhone(client: SocketClient, { requestId, askKey, content }: Extract<SignedInMessage, { type: "askPhone" }>): Promise<void> {
+    const session = this.sessionByAskKey.get(askKey);
+    if (session !== undefined) {
+      session.askCount += 1;
+    }
+    const isAtDesk = session !== undefined && this.desk.isAnyInFront(session.describe()?.clientPids ?? []);
+    const held = session === undefined || isAtDesk || this.isDraining ? undefined : this.phones?.holdAsk(session, content);
+    if (held === undefined) {
+      client.send({ type: "reply", requestId });
+      return;
+    }
+    client.onClosed = held.withdraw;
+    const heartbeat = setInterval(() => client.send({ type: "stillAsking" }), STILL_ASKING_MS);
+    const decision = await held.decision;
+    clearInterval(heartbeat);
+    client.send({ type: "reply", requestId, decision });
+  }
+
+  private bringTabToFront(windowPid: number, tabPid: number | null): void {
+    this.desk.setFrontTab(windowPid, tabPid);
+    for (const session of this.sessions.values()) {
+      if (tabPid !== null && session.describe()?.clientPids.includes(tabPid)) {
+        this.phones?.releaseAsks(session, "movedToTerminal");
+      }
     }
   }
 
@@ -312,15 +362,24 @@ export class SessionHost {
     if (!fs.existsSync(launch.cwd)) {
       throw new HostRefusal(`The folder ${launch.cwd} does not exist`, "notStarted");
     }
-    const session = new HostSession(launch, this.options.helperScript, {
+    const askKey = randomUUID();
+    const { claudeSettingsPath } = this.options;
+    const hookedLaunch = claudeSettingsPath === undefined ? undefined : withPermissionHook(launch, claudeSettingsPath, askKey);
+    const session = new HostSession(hookedLaunch ?? launch, this.options.helperScript, {
       onEnded: () => {
+        this.sessionByAskKey.delete(askKey);
+        this.phones?.releaseAsks(session, "withdrawn");
         this.forget(session);
         // The reply to an end request goes out first.
         setImmediate(() => this.finishWhenIdle());
       },
+      onTerminalUsed: () => this.phones?.releaseAsks(session, "movedToTerminal"),
       onProblem: (message) => this.options.onProblem?.(`Session ${launch.sessionId}: ${message}`),
     });
     this.sessions.set(launch.sessionId, session);
+    if (hookedLaunch !== undefined) {
+      this.sessionByAskKey.set(askKey, session);
+    }
     await session.started;
   }
 

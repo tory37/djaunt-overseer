@@ -5,12 +5,15 @@ import { resolveAgyCommand, resolveCliBinary } from "../../src/cliBinaries";
 import { defaultCodexHome } from "../../src/codexSessions";
 import { defaultClaudeHome } from "../../src/paths";
 import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, snapshotPath, writePrivateJson } from "./hostFiles";
+import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
 import { PairedPhones, PairingDesk } from "./pairedPhones";
-import { PhoneAi } from "./phoneProtocol";
+import { ASK_HOLD_LIMIT_MS } from "./permissionHook";
+import { HeldAsk, PhoneAsks } from "./phoneAsks";
+import { AskOutcome, PhoneAi } from "./phoneProtocol";
 import { PhoneServer } from "./phoneServer";
 import { PhoneSessions } from "./phoneSessions";
-import { HostStatus, PairingOffer, SidebarSnapshot } from "./protocol";
+import { AskContent, HostStatus, PairingOffer, SidebarSnapshot } from "./protocol";
 import { PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
 import { CliHomes, TranscriptFiles } from "./transcriptFiles";
@@ -20,6 +23,7 @@ const PHONE_PORT = 47653;
 const LINK_CHECK_MS = 15_000;
 const SESSION_CHECK_MS = 1_500;
 const CHECKS_SKIPPED_WITHOUT_PHONE = 10;
+const PHONE_RETURN_MS = 10_000;
 const INSTALLED_CLIS_CACHE_MS = 5 * 60_000;
 
 export interface PhoneServiceOptions {
@@ -33,6 +37,8 @@ export interface PhoneServiceOptions {
   agyCommand: () => Promise<string | undefined>;
   linkCheckMs: number;
   sessionCheckMs: number;
+  askHoldLimitMs: number;
+  phoneReturnMs: number;
   nowMs: () => number;
   log: (message: string) => void;
 }
@@ -58,6 +64,8 @@ export function phoneServiceOptions(): Omit<PhoneServiceOptions, "directory" | "
     agyCommand: resolveAgyCommand,
     linkCheckMs: LINK_CHECK_MS,
     sessionCheckMs: SESSION_CHECK_MS,
+    askHoldLimitMs: ASK_HOLD_LIMIT_MS,
+    phoneReturnMs: PHONE_RETURN_MS,
     nowMs: Date.now,
   };
 }
@@ -66,6 +74,7 @@ export class PhoneService implements PhoneAccess {
   private readonly phones: PairedPhones;
   private readonly desk: PairingDesk;
   private readonly watch: LiveSessionWatch;
+  private readonly asks: PhoneAsks;
   private readonly sessions: PhoneSessions;
   private snapshot: PublishedSnapshot | undefined;
   private link: TailnetLink | undefined;
@@ -81,8 +90,23 @@ export class PhoneService implements PhoneAccess {
     this.desk = new PairingDesk(nowMs);
     this.snapshot = readSnapshot(directory);
     this.watch = new LiveSessionWatch(homes, () => host.hostedSessions());
+    this.asks = new PhoneAsks({
+      holdLimitMs: options.askHoldLimitMs,
+      phoneReturnMs: options.phoneReturnMs,
+      isPhoneConnected: () => this.link !== undefined && this.phones.count > 0 && (this.server?.liveCount ?? 0) > 0,
+      sessionIdOf: (session) => {
+        const hosted = session.describe();
+        return hosted === undefined ? "" : this.watch.currentIdOf(hosted);
+      },
+      onChange: () => {
+        this.server?.push({ type: "asks", asks: this.asks.list() });
+        this.pushSessions();
+      },
+      onClosed: (closed) => this.server?.push({ type: "askClosed", ...closed }),
+    });
     this.sessions = new PhoneSessions({
       host,
+      asks: this.asks,
       watch: this.watch,
       transcripts: new TranscriptFiles(homes),
       snapshot: () => this.snapshot,
@@ -105,6 +129,7 @@ export class PhoneService implements PhoneAccess {
   async close(): Promise<void> {
     clearInterval(this.sessionTimer);
     this.desk.withdraw();
+    this.asks.releaseAll();
     this.server?.cutOff();
     this.link?.stop();
     this.link = undefined;
@@ -143,7 +168,18 @@ export class PhoneService implements PhoneAccess {
   revokePhone(phoneId: string): void {
     this.phones.remove(phoneId);
     this.server?.disconnect(phoneId);
+    if (this.phones.count === 0) {
+      this.asks.releaseAll();
+    }
     this.refresh();
+  }
+
+  holdAsk(session: HostSession, content: AskContent): HeldAsk | undefined {
+    return this.asks.hold(session, content);
+  }
+
+  releaseAsks(session: HostSession, outcome: AskOutcome): void {
+    this.asks.release(session, outcome);
   }
 
   private refresh(): void {
@@ -181,6 +217,7 @@ export class PhoneService implements PhoneAccess {
       phones: this.phones,
       desk: this.desk,
       sessions: this.sessions,
+      asks: this.asks,
       identity: () => this.link?.identity,
       refreshSessions: async () => {
         await this.watch.check();
@@ -217,7 +254,7 @@ export class PhoneService implements PhoneAccess {
     const pushed = JSON.stringify(sessions);
     if (pushed !== this.lastPushed) {
       this.lastPushed = pushed;
-      this.server.pushSessions(sessions);
+      this.server.push({ type: "sessions", sessions });
     }
   }
 

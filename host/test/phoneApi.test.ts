@@ -104,7 +104,8 @@ describe("a session from start to resume", () => {
   it("starts with a name and a prompt, answers, suspends and resumes in the host", async () => {
     const { body } = await phone.startSession({ name: "Fix it", prompt: "first prompt" });
     const start = await startedNote(body.sessionId);
-    expect(start.args).toEqual(["--session-id", body.sessionId, "-n", "Fix it", "first prompt"]);
+    const hookArgs = ["--settings", path.join(rig.directory, "claude-settings.json")];
+    expect(start.args).toEqual([...hookArgs, "--session-id", body.sessionId, "-n", "Fix it", "first prompt"]);
     expect(start.cwd).toBe(rig.project);
     expect((await phone.prompt(body.sessionId, "say hello")).status).toBe(200);
     const readTexts = async (): Promise<string[]> => textsOf((await phone.get(`/v1/sessions/${body.sessionId}/messages`)).body.messages);
@@ -123,7 +124,7 @@ describe("a session from start to resume", () => {
     const resumes = await Promise.all([1, 2].map(() => phone.post(`/v1/sessions/${body.sessionId}/resume`)));
     expect(resumes.map(({ status }) => status).sort()).toEqual([200, 409]);
     await waitUntil(() => rig.notes().some(({ args }) => args?.includes("--resume")), "the resumed CLI");
-    expect(rig.notes().filter(({ args }) => args?.includes("--resume")).map(({ args }) => args)).toEqual([["--resume", body.sessionId]]);
+    expect(rig.notes().filter(({ args }) => args?.includes("--resume")).map(({ args }) => args)).toEqual([[...hookArgs, "--resume", body.sessionId]]);
     expect((await phone.prompt(body.sessionId, "still there?")).status).toBe(200);
   }, 60_000);
 

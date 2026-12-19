@@ -13,6 +13,8 @@ interface HostApi {
 
     suspend fun prompt(sessionId: String, request: PromptRequest)
 
+    suspend fun answer(ask: PhoneAsk, request: AnswerRequest)
+
     suspend fun stop(sessionId: String)
 
     suspend fun suspendSession(sessionId: String)

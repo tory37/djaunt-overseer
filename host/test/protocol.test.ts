@@ -18,10 +18,15 @@ describe("LineDecoder", () => {
 
 describe("parseClientMessage", () => {
   const launch = { sessionId: "a", file: "node", args: [], cwd: ".", env: {}, cols: 80, rows: 24 };
+  const ask = { kind: "permission", toolName: "Bash", folder: ".", agentName: null, fields: [{ name: "command", text: "ls" }], isCut: false };
 
   it("reads valid messages", () => {
     expect(parseClientMessage(JSON.stringify({ type: "start", requestId: 1, launch }))).toMatchObject({ launch });
     expect(parseClientMessage('{"type":"resize","cols":80,"rows":24}')).toEqual({ type: "resize", cols: 80, rows: 24 });
+  });
+
+  it("reads what Claude asks", () => {
+    expect(parseClientMessage(JSON.stringify({ type: "askPhone", requestId: 1, askKey: "a", content: ask }))).toMatchObject({ content: ask });
   });
 
   it.each([
@@ -34,6 +39,11 @@ describe("parseClientMessage", () => {
     '{"type":"resize","cols":0,"rows":24}',
     '{"type":"resize","cols":1e9,"rows":24}',
     '{"type":"attach","requestId":1,"sessionId":"../x","cols":80,"rows":24}',
+    JSON.stringify({ type: "frontTab", requestId: 1, tabPid: "1" }),
+    JSON.stringify({ type: "askPhone", requestId: 1, askKey: "a" }),
+    JSON.stringify({ type: "askPhone", requestId: 1, askKey: "a", content: { ...ask, fields: [{ name: "command" }] } }),
+    JSON.stringify({ type: "askPhone", requestId: 1, askKey: "a", content: { ...ask, isCut: undefined } }),
+    JSON.stringify({ type: "askPhone", requestId: 1, askKey: "a", content: { ...ask, kind: "question", questions: [{}] } }),
     JSON.stringify({ type: "start", requestId: 1, launch: { ...launch, args: [1] } }),
     JSON.stringify({ type: "start", requestId: 1, launch: { ...launch, env: { A: 1 } } }),
   ])("refuses %s", (line) => {

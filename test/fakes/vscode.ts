@@ -92,6 +92,9 @@ export class FakeTerminal {
 
 const configChange = new EventEmitter<{ affectsConfiguration: (key: string) => boolean }>();
 
+const activeTerminalChange = new EventEmitter<unknown>();
+const windowStateChange = new EventEmitter<{ focused: boolean; active: boolean }>();
+
 const extensionsChange = new EventEmitter<void>();
 
 export const fake = {
@@ -119,8 +122,18 @@ export const fake = {
     this.settings.set(key, value);
     configChange.fire({ affectsConfiguration: (changed) => key === changed || key.startsWith(`${changed}.`) });
   },
+  setActiveTerminal(terminal: unknown): void {
+    window.activeTerminal = terminal;
+    activeTerminalChange.fire(terminal);
+  },
+  setWindowState(state: { focused: boolean; active: boolean }): void {
+    window.state = state;
+    windowStateChange.fire(state);
+  },
   reset(): void {
     this.extensions.clear();
+    window.activeTerminal = undefined;
+    window.state = { focused: true, active: true };
     this.opened = [];
     this.shown = [];
     this.settings.clear();
@@ -181,7 +194,10 @@ export const window = {
     fake.errors.push(message);
     return undefined;
   },
-  state: { focused: true },
+  state: { focused: true, active: true },
+  activeTerminal: undefined as unknown,
+  onDidChangeActiveTerminal: activeTerminalChange.event,
+  onDidChangeWindowState: windowStateChange.event,
   withProgress: async <T>(_options: unknown, work: () => Promise<T>) => work(),
   activeTextEditor: undefined as unknown,
   tabGroups: { activeTabGroup: { viewColumn: 2 }, all: [] as unknown[] },

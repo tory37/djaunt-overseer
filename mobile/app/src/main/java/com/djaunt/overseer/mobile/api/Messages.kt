@@ -21,6 +21,7 @@ val HostJson = Json {
     ignoreUnknownKeys = true
     serializersModule = SerializersModule {
         polymorphic(ChatMessage::class) { defaultDeserializer { ChatMessage.Unknown.serializer() } }
+        polymorphic(PhoneAsk::class) { defaultDeserializer { PhoneAsk.Unknown.serializer() } }
         polymorphic(LiveEvent::class) { defaultDeserializer { LiveEvent.Unknown.serializer() } }
     }
 }
@@ -64,6 +65,8 @@ enum class SessionState(override val wireName: String) : WireNamed {
 @Serializable(with = HostErrorCode.Serializer::class)
 enum class HostErrorCode(override val wireName: String) : WireNamed {
     AlreadyRunning("alreadyRunning"),
+    AskGone("askGone"),
+    AskTooLong("askTooLong"),
     BadRequest("badRequest"),
     BrowserBlocked("browserBlocked"),
     ChatChanged("chatChanged"),
@@ -113,6 +116,7 @@ data class PhoneSession(
     val folder: String?,
     val state: SessionState,
     val isHosted: Boolean,
+    val needsAnswer: Boolean = false,
 ) {
     fun hasId(id: String) = sessionId == id || launchId == id
 }
@@ -134,6 +138,101 @@ data class StartAnswer(val sessionId: String)
 
 @Serializable
 data class PromptRequest(val requestId: String, val text: String)
+
+@Serializable
+data class AskField(val name: String, val text: String, val isCut: Boolean = false)
+
+@Serializable
+data class AskOption(val label: String, val description: String, val preview: String? = null)
+
+@Serializable
+data class AskQuestion(val header: String, val question: String, val options: List<AskOption>, val isMultiSelect: Boolean)
+
+/** What a Claude session waits for. Its texts can be hostile: show them whole and as plain text. */
+@Serializable
+@JsonClassDiscriminator("kind")
+sealed interface PhoneAsk {
+    val askId: String
+    val sessionId: String
+    val askedAtMs: Long
+    val folder: String
+    val agentName: String?
+
+    /** With [isCut] the phone doesn't have all of it, so it can be denied but not allowed here. */
+    @Serializable
+    @SerialName("permission")
+    data class Permission(
+        override val askId: String,
+        override val sessionId: String,
+        override val askedAtMs: Long,
+        override val folder: String,
+        override val agentName: String?,
+        val toolName: String,
+        val fields: List<AskField>,
+        val isCut: Boolean,
+    ) : PhoneAsk
+
+    @Serializable
+    @SerialName("question")
+    data class Question(
+        override val askId: String,
+        override val sessionId: String,
+        override val askedAtMs: Long,
+        override val folder: String,
+        override val agentName: String?,
+        val questions: List<AskQuestion>,
+    ) : PhoneAsk
+
+    /** A newer computer asks something this app can't answer. The terminal can. */
+    @Serializable
+    data class Unknown(
+        override val askId: String = "",
+        override val sessionId: String = "",
+        override val askedAtMs: Long = 0,
+        override val folder: String = "",
+        override val agentName: String? = null,
+    ) : PhoneAsk
+}
+
+@Serializable
+data class AsksAnswer(val asks: List<PhoneAsk>)
+
+@Serializable(with = AskOutcome.Serializer::class)
+enum class AskOutcome(override val wireName: String) : WireNamed {
+    Allowed("allowed"),
+    Denied("denied"),
+    Answered("answered"),
+    MovedToTerminal("movedToTerminal"),
+    Expired("expired"),
+    Withdrawn("withdrawn"),
+    Unknown("unknown");
+
+    object Serializer : WireNameSerializer<AskOutcome>("AskOutcome", { entries }, { Unknown })
+}
+
+@Serializable
+enum class AskDecision {
+    @SerialName("allow")
+    Allow,
+
+    @SerialName("deny")
+    Deny,
+
+    @SerialName("answer")
+    Answer,
+}
+
+/** [selected] holds option indexes, and [text] is the user's own answer. */
+@Serializable
+data class QuestionAnswer(val selected: List<Int> = emptyList(), val text: String? = null)
+
+@Serializable
+data class AnswerRequest(
+    val requestId: String,
+    val decision: AskDecision,
+    val message: String? = null,
+    val answers: List<QuestionAnswer>? = null,
+)
 
 @Serializable
 @JsonClassDiscriminator("kind")
@@ -215,6 +314,14 @@ sealed interface LiveEvent {
     @Serializable
     @SerialName("sessions")
     data class Sessions(val sessions: List<PhoneSession>) : LiveEvent
+
+    @Serializable
+    @SerialName("asks")
+    data class Asks(val asks: List<PhoneAsk>) : LiveEvent
+
+    @Serializable
+    @SerialName("askClosed")
+    data class AskClosed(val askId: String, val sessionId: String, val outcome: AskOutcome) : LiveEvent
 
     @Serializable
     @SerialName("messages")

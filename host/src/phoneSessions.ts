@@ -21,6 +21,7 @@ import { HostRefusal } from "./hostConnection";
 import { PublishedSnapshot } from "./hostFiles";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
+import { PhoneAsks } from "./phoneAsks";
 import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, StartOptions } from "./phoneProtocol";
 import { typePrompt, withoutKeyPresses } from "./promptTyping";
 import { HostedSession, isSessionId, SnapshotSession } from "./protocol";
@@ -40,6 +41,7 @@ const NEW_SESSION_TITLES: Record<PhoneAi, string> = { claude: "New session", cod
 
 export interface PhoneSessionsOptions {
   host: SessionHost;
+  asks: PhoneAsks;
   watch: LiveSessionWatch;
   transcripts: TranscriptFiles;
   snapshot: () => PublishedSnapshot | undefined;
@@ -138,8 +140,11 @@ export class PhoneSessions {
   async prompt(sessionId: string, value: unknown, permit: AbortSignal): Promise<void> {
     const prompt = promptFrom(value);
     const hostSession = this.hostSessionOf(sessionId);
-    const isSent = await this.inTurn(hostSession, () => typePrompt({ session: hostSession, signal: permit }, prompt));
+    const isSent = await this.typeInTurn(hostSession, prompt, permit);
     permit.throwIfAborted();
+    if (!isSent && this.options.asks.isWaiting(hostSession)) {
+      throw new PhoneError("notAtPrompt", "Claude is waiting for an answer. Answer it first.");
+    }
     if (!isSent) {
       throw new PhoneError("notAtPrompt", "The session isn't waiting for a prompt. Open its terminal to see what it asks.");
     }
@@ -152,7 +157,7 @@ export class PhoneSessions {
   async suspend(sessionId: string, permit: AbortSignal): Promise<void> {
     const hostedId = this.hostedIdOf(this.find(sessionId));
     const hostSession = this.options.host.sessionOf(hostedId);
-    const isAskedToExit = await this.inTurn(hostSession, () => typePrompt({ session: hostSession, signal: permit }, EXIT_COMMAND, EXIT_PROBE_WAIT_MS));
+    const isAskedToExit = await this.typeInTurn(hostSession, EXIT_COMMAND, permit, EXIT_PROBE_WAIT_MS);
     permit.throwIfAborted();
     if (isAskedToExit) {
       await Promise.race([hostSession.ended, new Promise((resolve) => setTimeout(resolve, EXIT_WAIT_MS).unref())]);
@@ -215,6 +220,7 @@ export class PhoneSessions {
       folder: hosted?.cwd ?? saved?.folder ?? null,
       state: this.stateOf(sessionId, saved, hosted !== undefined),
       isHosted: hosted !== undefined,
+      ...(hosted !== undefined && this.options.asks.isWaiting(this.options.host.sessionOf(hosted.sessionId)) ? { needsAnswer: true } : {}),
     };
   }
 
@@ -247,6 +253,19 @@ export class PhoneSessions {
 
   private offeredFolders(): string[] {
     return (this.options.snapshot()?.recentFolders ?? []).filter(isLocalFolder);
+  }
+
+  // An Enter typed after Claude asks something could answer it, so a new question stops the typing.
+  private typeInTurn(hostSession: HostSession, prompt: string, permit: AbortSignal, probeWaitMs?: number): Promise<boolean> {
+    return this.inTurn(hostSession, async () => {
+      const askCount = hostSession.askCount;
+      const signal = {
+        get aborted(): boolean {
+          return permit.aborted || hostSession.askCount !== askCount;
+        },
+      };
+      return !this.options.asks.isWaiting(hostSession) && typePrompt({ session: hostSession, signal }, prompt, probeWaitMs);
+    });
   }
 
   private async inTurn<Result>(hostSession: HostSession, work: () => Promise<Result>): Promise<Result> {

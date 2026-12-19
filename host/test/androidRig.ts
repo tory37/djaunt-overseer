@@ -42,6 +42,18 @@ async function revokePhones(rig: PhoneRig): Promise<void> {
   }
 }
 
+function writeTools(rig: PhoneRig): void {
+  const options = [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold" }];
+  rig.writeTool("push", "Bash", { command: "git push" });
+  rig.writeTool("question", "AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", options, multiSelect: false }] });
+}
+
+async function claudeDecisions(rig: PhoneRig, count: number): Promise<string[]> {
+  const decided = () => rig.notes().flatMap(({ decision }) => decision ?? []);
+  await waitUntil(() => decided().length >= count, "the decisions");
+  return decided().map(({ behavior, updatedInput }) => [behavior].concat(Object.values(updatedInput?.answers ?? {})).join(" "));
+}
+
 async function run(rig: PhoneRig, command: Command): Promise<unknown> {
   switch (command.command) {
     case "offerPairing":
@@ -61,6 +73,10 @@ async function run(rig: PhoneRig, command: Command): Promise<unknown> {
       return waitUntil(async () => (await rig.status()).phones?.some(({ isConnected }) => isConnected) === command.isConnected, "the phone");
     case "submittedPrompts":
       return rig.notes().flatMap(({ submitted }) => submitted ?? []);
+    case "writeTools":
+      return writeTools(rig);
+    case "decisions":
+      return claudeDecisions(rig, 2);
     case "publishApp":
       return publishApp(rig, command);
     default:

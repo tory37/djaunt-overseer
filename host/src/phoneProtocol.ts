@@ -1,4 +1,4 @@
-import { PairingOffer, parseObject, SavedPrompt, SessionState, TerminalSize } from "./protocol";
+import { AskContent, PairingOffer, parseObject, SavedPrompt, SessionState, TerminalSize } from "./protocol";
 
 export const PHONE_PROTOCOL_VERSION = 1;
 export const PROTOCOL_HEADER = "x-overseer-protocol";
@@ -9,6 +9,8 @@ export const PHONE_AIS: readonly PhoneAi[] = ["claude", "codex", "agy"];
 
 export type PhoneErrorCode =
   | "alreadyRunning"
+  | "askGone"
+  | "askTooLong"
   | "badRequest"
   | "browserBlocked"
   | "chatChanged"
@@ -29,6 +31,8 @@ export type PhoneErrorCode =
 
 const STATUS_BY_ERROR_CODE: Record<PhoneErrorCode, number> = {
   alreadyRunning: 409,
+  askGone: 409,
+  askTooLong: 409,
   badRequest: 400,
   browserBlocked: 403,
   chatChanged: 409,
@@ -74,7 +78,13 @@ export interface PhoneSession {
   folder: string | null;
   state: SessionState;
   isHosted: boolean;
+  needsAnswer?: true;
 }
+
+export type PhoneAsk = { askId: string; sessionId: string; askedAtMs: number } & AskContent;
+
+// movedToTerminal and expired leave the question open in the terminal. withdrawn: Claude no longer asks.
+export type AskOutcome = "allowed" | "denied" | "answered" | "movedToTerminal" | "expired" | "withdrawn";
 
 interface MessageBase {
   id: string;
@@ -108,6 +118,8 @@ export type LiveRequest =
 
 export type LiveEvent =
   | { type: "sessions"; sessions: PhoneSession[] }
+  | { type: "asks"; asks: PhoneAsk[] }
+  | { type: "askClosed"; askId: string; sessionId: string; outcome: AskOutcome }
   | { type: "messages"; sessionId: string; messages: ChatMessage[]; after: string }
   | { type: "chatReset"; sessionId: string }
   | { type: "attached"; sessionId: string }

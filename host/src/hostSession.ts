@@ -46,12 +46,16 @@ function isSameSize(first: TerminalSize, second: TerminalSize): boolean {
 
 export interface HostSessionEvents {
   onEnded: () => void;
+  // Someone opened the terminal or typed in it.
+  onTerminalUsed: () => void;
   onProblem: (message: string) => void;
 }
 
 export class HostSession {
   readonly started: Promise<void>;
   readonly ended: Promise<void>;
+  // How often its CLI asked for something, so that a prompt being typed can stop.
+  askCount = 0;
   private readonly startedAtMs = Date.now();
   private readonly earlierIds = new Set<string>();
   private sessionId: string;
@@ -148,6 +152,7 @@ export class HostSession {
 
   attach(client: SessionClient): void {
     this.feeds.set(client, { state: "lagging", outputAfterScreen: [] });
+    this.events.onTerminalUsed();
     this.giveSizeTo(client);
     this.redraw(client);
   }
@@ -166,6 +171,9 @@ export class HostSession {
 
   receiveInput(client: SessionClient, input: string): void {
     const typed = withoutTerminalReplies(input);
+    if (typed !== "") {
+      this.events.onTerminalUsed();
+    }
     if (typed !== "" && this.sizeOwner !== client) {
       this.giveSizeTo(client);
     }

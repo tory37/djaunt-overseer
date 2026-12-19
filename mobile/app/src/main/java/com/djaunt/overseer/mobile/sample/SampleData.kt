@@ -1,12 +1,19 @@
 package com.djaunt.overseer.mobile.sample
 
 import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.AskField
+import com.djaunt.overseer.mobile.api.AskOption
+import com.djaunt.overseer.mobile.api.AskOutcome
+import com.djaunt.overseer.mobile.api.AskQuestion
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostFailure
+import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.ReleaseNote
 import com.djaunt.overseer.mobile.api.SavedCommand
 import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.connection.AskCard
+import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
 import com.djaunt.overseer.mobile.connection.OutgoingPrompt
 import com.djaunt.overseer.mobile.connection.SendStatus
@@ -112,6 +119,45 @@ object SampleData {
         outgoing = listOf(outgoing(SendStatus.Failed(HostFailure.Refused(HostErrorCode.NotAtPrompt, "The session isn't waiting for a prompt.")))),
     )
 
+    val permissionAsk = PhoneAsk.Permission(
+        askId = "ask-1",
+        sessionId = "1",
+        askedAtMs = SAMPLE_TIME_MS,
+        folder = "/code/payments-api",
+        agentName = null,
+        toolName = "Bash",
+        fields = listOf(AskField("command", "npm test -- refunds && git push origin refund-retries"), AskField("description", "Run the tests and push")),
+        isCut = false,
+    )
+    val questionAsk = PhoneAsk.Question(
+        askId = "ask-2",
+        sessionId = "1",
+        askedAtMs = SAMPLE_TIME_MS,
+        folder = "/code/payments-api",
+        agentName = "Explore",
+        questions = listOf(
+            AskQuestion(
+                "Retries",
+                "How many times should a refund retry?",
+                listOf(AskOption("5 times", "Matches the webhook limit."), AskOption("3 times", "Fails sooner.", preview = "1, 4, 16")),
+                isMultiSelect = false,
+            ),
+            AskQuestion("Tests", "Which tests should I add?", listOf(AskOption("Last attempt", ""), AskOption("Declined refund", "")), isMultiSelect = true),
+        ),
+    )
+    val chatWithPermission = asking(AskCard(permissionAsk))
+    val chatWithHostilePermission = asking(AskCard(permissionAsk.copy(fields = listOf(AskField("command", "echo done ⟨U+202E⟩ #⟨U+200B⟩; rm -rf build")))))
+    val chatWithCutPermission = asking(
+        AskCard(permissionAsk.copy(toolName = "Write", fields = listOf(AskField("content", "const rows = [ 1, 2,", isCut = true)), isCut = true)),
+    )
+    val chatWithQuestion = asking(AskCard(questionAsk))
+    val chatSendingAnswer = asking(AskCard(permissionAsk, AskStatus.Sending))
+    val chatWithFailedAnswer = asking(AskCard(permissionAsk, AskStatus.Failed(HostFailure.Unreachable)))
+    val chatWithAllowedAsk = asking(AskCard(permissionAsk, AskStatus.Closed(AskOutcome.Allowed, isByThisPhone = true)))
+    val chatWithAskAnsweredOnPc = asking(AskCard(permissionAsk, AskStatus.Closed(AskOutcome.Withdrawn)))
+    val chatWithAskInTerminal = asking(AskCard(permissionAsk, AskStatus.Closed(AskOutcome.MovedToTerminal)))
+    val chatWithExpiredAsk = asking(AskCard(permissionAsk, AskStatus.Closed(AskOutcome.Expired)))
+
     val newSession = NewSessionState(
         options = OptionsStatus.Ready,
         folders = listOf("C:\\Code\\payments-api", "C:\\Code\\webhooks", "C:\\Code\\ledger"),
@@ -132,6 +178,11 @@ object SampleData {
             notes = listOf(ReleaseNote(5, "1.0.5", "Reconnects faster after the computer wakes.")),
         ),
         isOffered = true,
+    )
+
+    private fun asking(card: AskCard) = chat.copy(
+        session = sessionRowOf(sessions[0].copy(needsAnswer = card.status !is AskStatus.Closed)),
+        asks = listOf(card),
     )
 
     private fun unavailable(failure: HostFailure) = sessionList.copy(

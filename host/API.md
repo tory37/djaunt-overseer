@@ -29,7 +29,7 @@ A failed request answers `{"error": "<code>", "message": "<text to show>"}`.
 | 401 | `unauthorized`: never paired, or revoked. Forget the token and pair again. |
 | 403 | `pairingRefused`, `browserBlocked`, `wrongHost` |
 | 404 | `notFound` |
-| 409 | `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `chatChanged` |
+| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `chatChanged` |
 | 413 | `tooLarge` |
 | 426 | `updateNeeded`, with `update` (`"phone"` or `"computer"`: the side to update) and the host's `protocol` |
 | 429 | `tooManyRequests` |
@@ -55,6 +55,8 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 |---|---|---|
 | `GET /v1/status` | | `{phoneId, computerName, protocol}` |
 | `GET /v1/sessions` | | `{sessions}` |
+| `GET /v1/asks` | | `{asks}` |
+| `POST /v1/sessions/:id/asks/:askId/answer` | `{requestId, decision, message?, answers?}` | `{}` |
 | `GET /v1/start-options` | | `{folders, ais, commands}` |
 | `POST /v1/sessions` | `{requestId, folder, cli, name?, prompt?}` | `{sessionId}` |
 | `GET /v1/sessions/:id/messages?before=&limit=` | | `{messages, before, after}` |
@@ -80,6 +82,7 @@ In sidebar order. Sessions the sidebar doesn't have yet come last, with `group: 
 - `state`: `working`, `ready` (finished, not looked at yet), `idle`, `suspended`. Reading a chat marks it as looked at while VS Code is closed.
 - `isHosted: false`: read-only. Only the chat can be read, and a suspended session can be resumed, which makes it hosted.
 - `launchId`: a new Codex or Antigravity session has no id of its own until its first prompt. Until then `sessionId` is the launch id. Both ids work in every request.
+- `needsAnswer: true`: Claude waits for an answer that a phone can give (see "Asks"). The field is missing otherwise, and `state` keeps its own value.
 - After `/clear`, a hosted Claude session shows up under a new `sessionId`.
 
 ### Starting
@@ -91,7 +94,36 @@ In sidebar order. Sessions the sidebar doesn't have yet come last, with `group: 
 
 ### Prompting
 
-Up to 100,000 characters. Control characters are removed. It replaces a draft in the session's prompt box. The host types the prompt and presses Enter only once it has proved that the prompt box holds it, which can take some seconds. `notAtPrompt` means the session is asking something, such as a permission, or is still starting: offer its terminal.
+Up to 100,000 characters. Control characters are removed. It replaces a draft in the session's prompt box. The host types the prompt and presses Enter only once it has proved that the prompt box holds it, which can take some seconds. `notAtPrompt` means the session is asking something, such as a permission, or is still starting: offer its terminal. While an ask is pending, every prompt gets `notAtPrompt`.
+
+### Asks
+
+An ask is a permission request or a question from a hosted Claude session. Codex and Antigravity ask in their terminals only.
+
+```json
+{"askId": "...", "sessionId": "...", "askedAtMs": 1767323041000, "folder": "C:\\Code\\app", "agentName": null,
+ "kind": "permission", "toolName": "Bash", "fields": [{"name": "command", "text": "git push"}], "isCut": false}
+{"askId": "...", "sessionId": "...", "askedAtMs": 1767323042000, "folder": "C:\\Code\\app", "agentName": null,
+ "kind": "question", "questions": [{"header": "Color", "question": "Which color?", "isMultiSelect": false,
+ "options": [{"label": "Red", "description": "Warm", "preview": "..."}]}]}
+```
+
+- `fields` is the tool's whole input. Show all of it, and wrap long text: never shorten it on the screen.
+- `isCut: true`: the input is too long to send whole, and the cut fields have `isCut` too. Such an ask can be denied, but to allow it the user must open the terminal (`askTooLong`).
+- The text can come from a hostile file. The host replaces characters that are invisible or change the reading order with a mark such as `⟨U+202E⟩`. It does not mark letters that only look like other letters. Show everything as plain text, never as Markdown or links.
+- `agentName` is the subagent that asks, or `null`.
+
+Answers:
+
+| `decision` | For | Also send |
+|---|---|---|
+| `allow` | `permission` | Nothing. It allows this one use. There is no "always allow". |
+| `deny` | Both kinds | `message`, optional, up to 4,000 characters, which Claude reads |
+| `answer` | `question` | `answers`: one `{"selected": [<option indexes>], "text": "<free text>"}` for each question, in order |
+
+Every question needs an answer. With `isMultiSelect: false` that is one option or a text. Otherwise it is any number of options, and a text if wanted.
+
+The first answer wins. `askGone` means the ask was answered, moved or closed already, or belongs to another session. The host holds an ask only while a phone has a live connection, for 2 minutes at most, and never while its VS Code tab is in front. Opening the session's terminal or typing in it moves the ask to the terminal, also when a phone does that. Nothing but an answer ever allows or denies: an ask that ends in any other way is asked in the terminal as usual.
 
 ## App updates
 
@@ -149,6 +181,8 @@ From the host:
 | Message | Meaning |
 |---|---|
 | `sessions` with `sessions` | The whole list: on connect and after every change. |
+| `asks` with `asks` | All pending asks of every session: on connect and after every change. |
+| `askClosed` with `askId`, `sessionId`, `outcome` | That ask ended: `allowed`, `denied`, `answered`, `movedToTerminal`, `expired` (both: the terminal may still ask it), or `withdrawn` (Claude no longer asks, or it was answered on the computer). |
 | `messages` with `sessionId`, `messages`, `after` | New chat messages. |
 | `chatReset` with `sessionId` | Load the chat again. The watch ended. |
 | `attached` with `sessionId` | Terminal messages from here on are this session's. |

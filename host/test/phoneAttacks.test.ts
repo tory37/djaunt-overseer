@@ -36,6 +36,8 @@ describe("tokens", () => {
     const routes = [
       ["GET", "/v1/status"],
       ["GET", "/v1/sessions"],
+      ["GET", "/v1/asks"],
+      ["POST", `/v1/sessions/${SESSION_ID}/asks/an-ask/answer`],
       ["GET", "/v1/start-options"],
       ["GET", "/v1/app"],
       ["GET", "/v1/app/apk"],

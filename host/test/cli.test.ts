@@ -91,6 +91,18 @@ afterEach(async () => {
   fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
+describe("the hook file for Claude", () => {
+  it("is there while the host runs, and goes when it stops", async () => {
+    const hostDir = path.join(workDir, "host");
+    const settingsPath = path.join(hostDir, "claude-settings.json");
+    const { hooks } = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    expect(hooks.PermissionRequest[0].hooks[0]).toMatchObject({ command: process.execPath, args: [CLI, "permission-hook", hostDir] });
+    expect(runCli("stop")).toMatchObject({ status: 0 });
+    await waitUntil(() => !isAlive(endpoint.pid), "the host to stop");
+    expect(fs.existsSync(settingsPath)).toBe(false);
+  });
+});
+
 describe("attach in a terminal tab", () => {
   it("shows the session, forwards keys untouched and exits with the session's exit code", async () => {
     startSample();

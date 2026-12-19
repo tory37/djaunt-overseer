@@ -85,7 +85,10 @@ class HostClient(private val router: HostRouter) {
             before?.let { addQueryParameter("before", it) }
         }
 
-        override suspend fun prompt(sessionId: String, request: PromptRequest) = act(sessionId, "prompt", bodyOf(request))
+        override suspend fun prompt(sessionId: String, request: PromptRequest) = act(sessionId, "prompt", body = bodyOf(request))
+
+        override suspend fun answer(ask: PhoneAsk, request: AnswerRequest) =
+            act(ask.sessionId, "asks", ask.askId, "answer", body = bodyOf(request))
 
         override suspend fun stop(sessionId: String) = act(sessionId, "stop")
 
@@ -130,8 +133,11 @@ class HostClient(private val router: HostRouter) {
         private suspend inline fun <reified T> get(path: String, noinline addPath: HttpUrl.Builder.() -> Unit = {}): T =
             repeatWhileUnanswered(READ_ATTEMPTS) { http.exchange(request(path, addPath).build()) { decode<T>(it) } }
 
-        private suspend fun act(sessionId: String, action: String, body: RequestBody = "{}".toRequestBody(JSON_TYPE)) {
-            val request = request("/v1/sessions") { addPathSegment(sessionId).addPathSegment(action) }
+        private suspend fun act(sessionId: String, vararg action: String, body: RequestBody = "{}".toRequestBody(JSON_TYPE)) {
+            val request = request("/v1/sessions") {
+                addPathSegment(sessionId)
+                action.forEach(::addPathSegment)
+            }
             actionHttp.exchange(request.post(body).build()) { }
         }
     }

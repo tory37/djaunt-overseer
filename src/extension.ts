@@ -49,6 +49,7 @@ import { onDidChangeHostedSessions } from "./hostedSessions";
 import { addRowsForHostedSessions } from "./hostedSessionRows";
 import { sidebarSnapshot } from "./sidebarSnapshot";
 import { SnapshotPublisher } from "./snapshotPublisher";
+import { FrontTabPublisher } from "./frontTabPublisher";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
 import { HostLifecycle } from "./hostLifecycle";
@@ -246,6 +247,7 @@ export function activate(context: vscode.ExtensionContext): void {
     void recordAdoptedCliSessions(adoptCliTerminals(liveMonitor.all())).then(pruneGoneCliAssignments);
     scheduleCliAdoptionRetry();
   };
+  const frontTabPublisher = new FrontTabPublisher((message) => log.appendLine(`[mobile] ${message}`));
   const snapshotPublisher = new SnapshotPublisher(
     () => ({
       ...sidebarSnapshot(treeProvider.groups(), {
@@ -429,8 +431,13 @@ export function activate(context: vscode.ExtensionContext): void {
     registerTabSpotlightSync(log),
     mobileSwitch,
     snapshotPublisher,
+    frontTabPublisher,
     onDidChangeHostedSessions(showHostedSessions),
-    mobileSwitch.onDidChangeState(() => snapshotPublisher.schedule()),
+    onDidChangeHostedSessions(() => void frontTabPublisher.publish()),
+    mobileSwitch.onDidChangeState(() => {
+      snapshotPublisher.schedule();
+      void frontTabPublisher.publish();
+    }),
     sessionIndex,
     liveMonitor,
     linkService,

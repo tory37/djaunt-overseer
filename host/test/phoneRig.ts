@@ -6,7 +6,9 @@ import * as os from "os";
 import * as path from "path";
 import WebSocket from "ws";
 import { HostConnection } from "../src/hostConnection";
-import { HostEndpoint, newHostEndpoint } from "../src/hostEndpoint";
+import { HostEndpoint, newHostEndpoint, removeHostEndpoint, writeHostEndpoint } from "../src/hostEndpoint";
+import { claudeSettingsPath } from "../src/hostFiles";
+import { writeClaudeSettings } from "../src/permissionHook";
 import { PHONE_AIS, PHONE_PROTOCOL_VERSION } from "../src/phoneProtocol";
 import { PhoneService } from "../src/phoneService";
 import { HostRequest, HostStatus, PairingOffer, SidebarSnapshot } from "../src/protocol";
@@ -34,6 +36,12 @@ export interface CliNote {
   typed?: string;
   submitted?: string;
   isStopped?: boolean;
+  isQuestionShown?: boolean;
+  decidedBy?: "hook" | "terminal";
+  decision?: any;
+  askKey?: string;
+  hookExit?: number | null;
+  hookOutput?: string;
 }
 type LiveEvent = any;
 type HeaderChanges = Record<string, string | undefined>;
@@ -66,6 +74,8 @@ export class PhoneRig {
   readonly sockets: LiveSocket[] = [];
   isTailscaleInstalled = true;
   clockOffsetMs = 0;
+  askHoldLimitMs = 60_000;
+  phoneReturnMs = 300;
   cliLookup: Promise<void> = Promise.resolve();
   host!: SessionHost;
   phones!: PhoneService;
@@ -93,9 +103,13 @@ export class PhoneRig {
   }
 
   async startHost(): Promise<void> {
+    removeHostEndpoint(this.directory);
+    writeHostEndpoint(this.directory, this.endpoint);
+    writeClaudeSettings(this.directory, process.execPath, HELPER_SCRIPT);
     this.host = new SessionHost({
       token: this.endpoint.token,
       helperScript: HELPER_SCRIPT,
+      claudeSettingsPath: claudeSettingsPath(this.directory),
       onProblem: (line) => this.logLines.push(line),
       onSnapshot: (snapshot, publisherPid) => this.phones.publish(snapshot, publisherPid),
     });
@@ -110,6 +124,8 @@ export class PhoneRig {
       agyCommand: () => this.cliLookup.then(() => "agy"),
       linkCheckMs: 150,
       sessionCheckMs: 100,
+      askHoldLimitMs: this.askHoldLimitMs,
+      phoneReturnMs: this.phoneReturnMs,
       nowMs: () => Date.now() + this.clockOffsetMs,
       log: (line) => this.logLines.push(line),
     });
@@ -180,6 +196,13 @@ export class PhoneRig {
     return readLines(this.cliLog).map((line) => JSON.parse(line) as CliNote);
   }
 
+  // Claude asks to use this tool when it gets the prompt "use-tool <name>".
+  writeTool(name: string, toolName: string, toolInput: object, isShownAtOnce = false): void {
+    const directory = path.join(this.home, "tools");
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, `${name}.json`), JSON.stringify({ toolName, toolInput, isShownAtOnce }));
+  }
+
   writeClaudeTranscript(sessionId: string, records: object[], folder = this.project): string {
     const directory = path.join(this.home, ".claude", "projects", folder.replace(/[^a-zA-Z0-9]/g, "-"));
     fs.mkdirSync(directory, { recursive: true });
@@ -244,6 +267,10 @@ export class Phone {
 
   prompt(sessionId: string, text: string, requestId: string = randomUUID()): Promise<Answer> {
     return this.post(`/v1/sessions/${sessionId}/prompt`, { text, requestId });
+  }
+
+  answer(ask: { sessionId: string; askId: string }, body: object, requestId: string = randomUUID()): Promise<Answer> {
+    return this.post(`/v1/sessions/${ask.sessionId}/asks/${ask.askId}/answer`, { requestId, ...body });
   }
 
   startSession(options: Record<string, unknown> = {}): Promise<Answer> {

@@ -2,7 +2,7 @@ import * as fs from "fs";
 import { loginCommandLine, startHostHidden, startScriptText } from "../host/src/hiddenStart";
 import { HostConnection } from "../host/src/hostConnection";
 import { readHostEndpoint } from "../host/src/hostEndpoint";
-import { HostBuild, hostLogPath, startScriptPath } from "../host/src/hostFiles";
+import { claudeSettingsPath, HostBuild, hostLogPath, startScriptPath } from "../host/src/hostFiles";
 import { HostRequest, HostStatus, PairingOffer } from "../host/src/protocol";
 import { ensureNewestHost, findNodeTools, hasUnfinishedInstall, removeOtherBuilds, removeUnfinishedInstall } from "./hostInstall";
 import { addLoginEntry, removeLoginEntry } from "./hostLoginEntry";
@@ -114,7 +114,11 @@ export class HostLifecycle {
   private async turnOff(): Promise<void> {
     const { directory, loginEntryName } = this.options;
     await removeLoginEntry(loginEntryName);
-    await this.ask({ type: "drain" });
+    const isHostRunning = (await this.ask({ type: "drain" })) !== undefined;
+    if (!isHostRunning) {
+      // A running host deletes it after its last session, and a crashed one left it behind.
+      await fs.promises.rm(claudeSettingsPath(directory), { force: true });
+    }
     await removeUnfinishedInstall(directory);
     await fs.promises.rm(startScriptPath(directory), { force: true });
   }

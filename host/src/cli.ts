@@ -2,6 +2,7 @@ import { parseArgs } from "util";
 import { attachTerminal, showSessionInTab } from "./attachClient";
 import { HostConnection } from "./hostConnection";
 import { hostDir, readHostEndpoint } from "./hostEndpoint";
+import { PERMISSION_HOOK_COMMAND, runPermissionHook } from "./permissionHook";
 import { serve } from "./serve";
 import { checkTerminalStarts, runSessionHelper, SESSION_HELPER_COMMAND } from "./sessionHelper";
 
@@ -59,6 +60,8 @@ async function run([command, ...args]: string[]): Promise<void> {
     process.exit(await checkTerminalStarts());
   } else if (command === SESSION_HELPER_COMMAND) {
     runSessionHelper();
+  } else if (command === PERMISSION_HOOK_COMMAND) {
+    await runPermissionHook(args[0] ?? hostDir());
   } else if (command === "start") {
     await startSession(args);
   } else if (command === "attach" && sessionId !== undefined) {

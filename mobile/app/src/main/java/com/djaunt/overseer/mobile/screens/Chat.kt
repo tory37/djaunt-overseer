@@ -10,7 +10,10 @@ import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.LiveEvent
 import com.djaunt.overseer.mobile.api.LiveRequest
 import com.djaunt.overseer.mobile.api.PhoneSession
+import com.djaunt.overseer.mobile.api.QuestionAnswer
 import com.djaunt.overseer.mobile.api.SavedCommand
+import com.djaunt.overseer.mobile.connection.AskCard
+import com.djaunt.overseer.mobile.connection.AskDesk
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
 import com.djaunt.overseer.mobile.connection.HostConnection
 import com.djaunt.overseer.mobile.connection.LiveChannel
@@ -52,6 +55,7 @@ enum class SessionAction { Stop, Suspend, Resume }
 /**
  * [session] is null until the list has it. [connectionFailure] is set while the chat can't be kept up to date.
  * [pendingAction] is on its way to the computer, and [actionFailure] is how the last one failed.
+ * [asks] is what Claude waits for in this session, oldest first, and for a moment how each one ended.
  */
 data class ChatState(
     val status: ChatStatus = ChatStatus.Loading,
@@ -65,6 +69,7 @@ data class ChatState(
     val pendingAction: SessionAction? = null,
     val actionFailure: HostFailure? = null,
     val commands: List<SavedCommand> = emptyList(),
+    val asks: List<AskCard> = emptyList(),
 )
 
 interface ChatScreenModel {
@@ -77,6 +82,18 @@ interface ChatScreenModel {
     fun retryPrompt(promptId: String)
 
     fun discardPrompt(promptId: String)
+
+    /** Allows this one use. Does nothing while [AskCard.canAllow] is false. */
+    fun allow(askId: String)
+
+    /** Claude reads [message], which can be empty. */
+    fun deny(askId: String, message: String = "")
+
+    /** One answer for each question, in order. */
+    fun answerQuestions(askId: String, answers: List<QuestionAnswer>)
+
+    /** Takes a closed ask off the screen. It leaves by itself after a while. */
+    fun dismissAsk(askId: String)
 
     /** Ends the current turn, like Escape in the terminal. */
     fun stop()
@@ -111,6 +128,7 @@ class ChatViewModel(
     private val api: HostApi,
     private val connection: HostConnection,
     private val outbox: PromptOutbox,
+    private val askDesk: AskDesk,
 ) : ViewModel(), ChatScreenModel {
     private val feed = MutableStateFlow<ChatFeed?>(null)
     private val progress = MutableStateFlow(ChatProgress())
@@ -122,8 +140,8 @@ class ChatViewModel(
     }
 
     override val state: StateFlow<ChatState> =
-        combine(feed, progress, sessionAndFailure, outbox.prompts) { feed, progress, (session, failure), prompts ->
-            stateOf(feed, progress, session, failure, prompts)
+        combine(feed, progress, sessionAndFailure, outbox.prompts, askDesk.cards) { feed, progress, (session, failure), prompts, asks ->
+            stateOf(feed, progress, session, failure, prompts, asks)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, ChatState())
 
     init {
@@ -158,6 +176,14 @@ class ChatViewModel(
     override fun retryPrompt(promptId: String) = outbox.retry(promptId)
 
     override fun discardPrompt(promptId: String) = outbox.discard(promptId)
+
+    override fun allow(askId: String) = askDesk.allow(pcId, askId)
+
+    override fun deny(askId: String, message: String) = askDesk.deny(pcId, askId, message)
+
+    override fun answerQuestions(askId: String, answers: List<QuestionAnswer>) = askDesk.answer(pcId, askId, answers)
+
+    override fun dismissAsk(askId: String) = askDesk.dismiss(askId)
 
     override fun stop() = act(SessionAction.Stop) { api.stop(sessionId) }
 
@@ -262,6 +288,7 @@ class ChatViewModel(
         session: PhoneSession?,
         failure: HostFailure?,
         prompts: List<OutgoingPrompt>,
+        asks: List<AskCard>,
     ) = ChatState(
         status = when {
             progress.isGone -> ChatStatus.SessionGone
@@ -279,6 +306,7 @@ class ChatViewModel(
         pendingAction = progress.pendingAction,
         actionFailure = progress.actionFailure,
         commands = progress.commands,
+        asks = asks.filter { (ask) -> ask.sessionId == sessionId || session?.hasId(ask.sessionId) == true },
     )
 }
 

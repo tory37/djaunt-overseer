@@ -1,11 +1,13 @@
 package com.djaunt.overseer.mobile.connection
 
+import com.djaunt.overseer.mobile.api.AskOutcome
 import com.djaunt.overseer.mobile.api.HostApi
 import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.LiveEvent
 import com.djaunt.overseer.mobile.api.LiveRequest
 import com.djaunt.overseer.mobile.api.LiveSignal
+import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.pairing.PairedPc
 import com.djaunt.overseer.mobile.pairing.PairedPcStore
@@ -27,6 +29,8 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+private const val CLOSED_ASKS_BUFFERED = 32
+
 sealed interface ConnectionStatus {
     data object NoPc : ConnectionStatus
 
@@ -41,6 +45,8 @@ sealed interface ConnectionStatus {
 
 /** One open live connection. A listener subscribes to [events] before it sends what makes them come. */
 class LiveChannel(val send: (LiveRequest) -> Boolean, val events: SharedFlow<LiveEvent>)
+
+data class ClosedAsk(val ask: PhoneAsk, val outcome: AskOutcome)
 
 data class ReconnectDelays(val firstMs: Long = 1_000, val longestMs: Long = 30_000) {
     fun afterFailures(count: Int): Long {
@@ -65,6 +71,8 @@ class HostConnection(
     private val retries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val _status = MutableStateFlow(firstStatusOf(store.state.value.selected))
     private val _sessions = MutableStateFlow<List<PhoneSession>?>(null)
+    private val _asks = MutableStateFlow<List<PhoneAsk>>(emptyList())
+    private val _closedAsks = MutableSharedFlow<ClosedAsk>(extraBufferCapacity = CLOSED_ASKS_BUFFERED)
     private val _lastOnlineAtMs = MutableStateFlow<Long?>(null)
     private val _live = MutableStateFlow<LiveChannel?>(null)
     private var followedPcId: String? = null
@@ -73,6 +81,10 @@ class HostConnection(
 
     /** The selected computer's last known list, kept while it is offline. Null until the first one arrives. */
     val sessions: StateFlow<List<PhoneSession>?> = _sessions
+
+    /** What the computer's Claude sessions wait for. Kept while it is offline, like [sessions]. */
+    val asks: StateFlow<List<PhoneAsk>> = _asks
+    val closedAsks: SharedFlow<ClosedAsk> = _closedAsks
     val lastOnlineAtMs: StateFlow<Long?> = _lastOnlineAtMs
     val live: StateFlow<LiveChannel?> = _live
 
@@ -96,6 +108,7 @@ class HostConnection(
         if (pc?.id != followedPcId) {
             followedPcId = pc?.id
             _sessions.value = null
+            _asks.value = emptyList()
             _lastOnlineAtMs.value = null
         }
         _status.value = firstStatusOf(pc)
@@ -137,6 +150,7 @@ class HostConnection(
                             _sessions.value = signal.event.sessions
                             _status.value = ConnectionStatus.Online
                         }
+                        followAsks(signal.event)
                         events.emit(signal.event)
                     }
                 }
@@ -149,6 +163,14 @@ class HostConnection(
             if (_status.value == ConnectionStatus.Online) {
                 _lastOnlineAtMs.value = nowMs()
             }
+        }
+    }
+
+    private fun followAsks(event: LiveEvent) {
+        if (event is LiveEvent.Asks) {
+            _asks.value = event.asks
+        } else if (event is LiveEvent.AskClosed) {
+            _asks.value.find { it.askId == event.askId }?.let { _closedAsks.tryEmit(ClosedAsk(it, event.outcome)) }
         }
     }
 

@@ -8,7 +8,7 @@ import { Answer, Phone, PhoneRig } from "./phoneRig";
 
 const FIXTURE_DIR = path.join(__dirname, "fixtures", "phone");
 const SAVED_SESSION_ID = "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f";
-const HOST_MESSAGES = ["sessions", "messages", "attached", "screen", "output", "exit", "chatReset", "error"];
+const HOST_MESSAGES = ["sessions", "asks", "askClosed", "messages", "attached", "screen", "output", "exit", "chatReset", "error"];
 
 function readFixture<Content>(fileName: string): Content {
   return JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, fileName), "utf8")) as Content;
@@ -86,11 +86,24 @@ describe("the sample API messages", () => {
     fs.writeFileSync(apkSource, "an apk");
     await publishRelease({ appDir: path.join(rig.directory, "app"), apkSource, versionCode: 8, versionName: "1.0.8", text: "Faster reconnects." });
     const started = await phone.startSession({ cli: "codex" });
+    const socket = await phone.live();
+    const isAsked = (count: number) => (event: { asks: object[] }): boolean => event.asks.length === count;
+    rig.writeTool("push", "Bash", { command: "git push", description: "Push the work" });
+    const options = [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold", preview: "~~~" }];
+    rig.writeTool("question", "AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", options, multiSelect: false }] });
+    await phone.startSession({ name: "Push it", prompt: "use-tool push" });
+    await socket.sees("asks", isAsked(1));
+    const sessions = await phone.get("/v1/sessions");
+    await phone.startSession({ prompt: "use-tool question" });
+    await socket.sees("asks", isAsked(2));
+    const asks = await phone.get("/v1/asks");
     const answers: Record<string, Answer> = {
       "POST /v1/pair": paired,
       "POST /v1/sessions": started,
       "GET /v1/status": await phone.get("/v1/status"),
-      "GET /v1/sessions": await phone.get("/v1/sessions"),
+      "GET /v1/sessions": sessions,
+      "GET /v1/asks": asks,
+      "POST /v1/sessions/:id/asks/:askId/answer": await phone.answer(asks.body.asks[0], { decision: "deny" }),
       "GET /v1/start-options": await phone.get("/v1/start-options"),
       "GET /v1/app": await phone.get("/v1/app"),
       "GET /v1/sessions/:id/messages": await phone.get(`/v1/sessions/${SAVED_SESSION_ID}/messages`),

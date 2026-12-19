@@ -9,7 +9,7 @@ import { promisify } from "util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { HostConnection } from "../../host/src/hostConnection";
 import { HostEndpoint, readHostEndpoint } from "../../host/src/hostEndpoint";
-import { readHostBuild, startScriptPath } from "../../host/src/hostFiles";
+import { claudeSettingsPath, readHostBuild, startScriptPath } from "../../host/src/hostFiles";
 import { npmFailureReason } from "../../src/hostInstall";
 import { HostLifecycle } from "../../src/hostLifecycle";
 import { hasLoginEntry, removeLoginEntry } from "../../src/hostLoginEntry";
@@ -119,6 +119,14 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
     expect([...hostPids].filter(isProcessAlive)).toEqual([]);
     hostPids.clear();
   }, TEST_TIMEOUT_MS);
+
+  it("clears what a crashed host left for Claude when it turns off", async () => {
+    fs.mkdirSync(directory);
+    fs.writeFileSync(startScriptPath(directory), "");
+    fs.writeFileSync(claudeSettingsPath(directory), "{}");
+    expect(await lifecycleOf().apply(() => false)).toEqual({ isTurnedOn: false });
+    expect(fs.existsSync(claudeSettingsPath(directory))).toBe(false);
+  });
 
   it("leaves nothing on disk or at login while the switch is off", async () => {
     const lifecycle = lifecycleOf();
