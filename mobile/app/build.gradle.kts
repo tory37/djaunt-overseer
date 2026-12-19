@@ -87,7 +87,16 @@ kotlin {
     }
 }
 
+val copyHelmet by tasks.registering(Sync::class) {
+    from(rootProject.file("../media/helmet/helmet.glb"))
+    into(layout.buildDirectory.dir("generated/helmet"))
+}
+android.sourceSets["main"].assets.srcDir(copyHelmet)
+tasks.named("preBuild").configure { dependsOn(copyHelmet) }
+
 dependencies {
+    implementation(libs.commonmark.core)
+    implementation(libs.commonmark.tables)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.process)

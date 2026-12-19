@@ -57,8 +57,12 @@ fun sessionRowOf(session: PhoneSession) = SessionRow(
 )
 
 /** Keeps the sidebar's order, inside each group and between them. */
-fun sessionGroupsOf(sessions: List<PhoneSession>, collapsed: Set<SessionGroupKind>): List<SessionGroup> {
-    val (ready, others) = sessions.partition { it.state == SessionState.Ready }
+fun sessionGroupsOf(
+    sessions: List<PhoneSession>,
+    collapsed: Set<SessionGroupKind>,
+    needsTerminal: Set<String> = emptySet(),
+): List<SessionGroup> {
+    val (ready, others) = sessions.partition { it.state == SessionState.Ready || it.sessionId in needsTerminal }
     val needsYou = ready.map { SessionGroupKind.NeedsYou to it }
     val placed = others.map { session ->
         val kind = session.group?.let { SessionGroupKind.Sidebar(it) } ?: SessionGroupKind.NotInSidebar

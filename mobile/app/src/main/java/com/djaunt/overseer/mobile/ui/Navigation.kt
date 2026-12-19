@@ -1,0 +1,219 @@
+package com.djaunt.overseer.mobile.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.djaunt.overseer.mobile.api.*
+import com.djaunt.overseer.mobile.connection.SendStatus
+import com.djaunt.overseer.mobile.lock.*
+import com.djaunt.overseer.mobile.screens.*
+import com.djaunt.overseer.mobile.theme.OverseerTheme
+import com.djaunt.overseer.mobile.update.*
+import kotlinx.coroutines.launch
+
+enum class Page { Home, Search, Chat, Terminal, Create, Settings, Pair }
+
+class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
+    override val viewModelStore = ViewModelStore()
+    var page by mutableStateOf(Page.Home)
+        private set
+    var session by mutableStateOf("")
+        private set
+    val pairFields = PairFields()
+    private var fromSearch = false
+    private val drafts = mutableStateMapOf<Pair<String, String>, String>()
+
+    fun draft(pc: String) = drafts[pc to session].orEmpty()
+    fun edit(pc: String, text: String) {
+        if (text.isEmpty()) drafts.remove(pc to session) else drafts[pc to session] = text
+    }
+    fun forget(pc: String) { drafts.keys.removeAll { it.first == pc } }
+
+    fun go(next: Page) {
+        if (next != Page.Terminal && !(page == Page.Terminal && next == Page.Chat)) viewModelStore.clear()
+        if (next != Page.Pair) pairFields.clear()
+        page = next
+    }
+
+    fun chat(id: String) {
+        fromSearch = page == Page.Search
+        session = id
+        go(Page.Chat)
+    }
+
+    fun back() = go(when (page) {
+        Page.Terminal -> Page.Chat
+        Page.Chat -> if (fromSearch) Page.Search else Page.Home
+        else -> Page.Home
+    })
+
+    override fun onCleared() = viewModelStore.clear()
+}
+
+internal class PairRequired : Exception()
+
+// Scope the live subscription to this back stack entry, including rotations and terminal visits.
+internal inline fun <reified T : ViewModel> PhoneNavigation.model(key: String, crossinline make: () -> T?): T? {
+    val factory = viewModelFactory { initializer<T> { make() ?: throw PairRequired() } }
+    return try {
+        ViewModelProvider.create(this, factory)[key, T::class]
+    } catch (_: PairRequired) {
+        null
+    }
+}
+
+class Models(
+    val pcs: PcListScreenModel,
+    val sessions: SessionListScreenModel,
+    val pairing: PairingScreenModel,
+    val lock: AppLockScreenModel,
+    val updates: UpdateScreenModel,
+    val chat: (String) -> ChatScreenModel?,
+    val terminal: (String) -> TerminalScreenModel?,
+    val create: () -> NewSessionScreenModel?,
+)
+
+@Composable
+fun Phone(
+    models: Models,
+    nav: PhoneNavigation,
+    choose: (OverseerTheme) -> Unit,
+    unlock: OwnerCheck,
+    terminalView: (@Composable (TerminalScreenModel, Modifier) -> Unit)? = null,
+    cameraView: (@Composable (Modifier) -> Unit)? = null,
+    layer: @Composable (Rect?, HelmetPose) -> Unit = { rect, pose -> HelmetLayer(rect, pose) },
+) {
+    val lock by models.lock.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val saved = rememberSaveableStateHolder()
+    BoxWithConstraints(Modifier.fillMaxSize().background(palette.bg)) {
+        if (lock.gate != LockGate.Open) {
+            Column(Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(24.dp),
+                Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+                Glyph("lock", palette.accent, 36)
+                Title("Overseer locked")
+                if (!lock.canAsk) Text("Set a screen lock on your phone, then try again.")
+                Action("Unlock", Modifier.fillMaxWidth(), true, lock.gate == LockGate.Locked) {
+                    scope.launch { models.lock.unlock(unlock) }
+                }
+            }
+            return@BoxWithConstraints
+        }
+        CompositionLocalProvider(LocalWindowShort provides (maxHeight < 480.dp)) {
+            saved.SaveableStateProvider("open") {
+                Unlocked(models, nav, choose, terminalView, cameraView, layer)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Unlocked(
+    models: Models, nav: PhoneNavigation, choose: (OverseerTheme) -> Unit,
+    terminalView: (@Composable (TerminalScreenModel, Modifier) -> Unit)?,
+    cameraView: (@Composable (Modifier) -> Unit)?,
+    layer: @Composable (Rect?, HelmetPose) -> Unit,
+) {
+    val pcs by models.pcs.state.collectAsStateWithLifecycle()
+    val list by models.sessions.state.collectAsStateWithLifecycle()
+    val update by models.updates.state.collectAsStateWithLifecycle()
+    val pc = pcs.selected
+    val name = pc?.name ?: "Choose PC"
+    val page = if (pcs.pcs.isEmpty()) Page.Pair else nav.page
+    val canConnect = pc != null && !pc.needsPairing
+    val id = nav.session
+    val inSession = page == Page.Chat || page == Page.Terminal
+    val chat = if (canConnect && inSession) remember(pc.id, id) { models.chat(id) } else null
+    val chatState = chat?.state?.collectAsStateWithLifecycle()?.value
+    val waiting = chatState?.outgoing?.any { (it.status as? SendStatus.Failed)?.needsTerminal == true } == true
+    val pose = when {
+        list.status is SessionListStatus.Unavailable || chatState?.connectionFailure != null -> HelmetPose.Offline
+        page == Page.Chat && waiting -> HelmetPose.Waiting
+        page == Page.Chat -> if (chatState?.session?.state == SessionState.Working) HelmetPose.Talking else HelmetPose.Idle
+        list.isAnyWorking -> HelmetPose.Talking
+        waiting || list.needsTerminal.isNotEmpty() -> HelmetPose.Waiting
+        else -> HelmetPose.Idle
+    }
+    var computers by rememberSaveable { mutableStateOf(false) }
+    var actions by rememberSaveable { mutableStateOf(false) }
+    val pair = {
+        computers = false
+        models.pairing.startOver()
+        nav.go(Page.Pair)
+    }
+    val back = {
+        if (page == Page.Search) models.sessions.search("")
+        if (page == Page.Pair) models.pairing.startOver()
+        nav.back()
+    }
+    val dismiss = {
+        when (update.install) {
+            is InstallStep.Downloading -> models.updates.cancelDownload()
+            InstallStep.Installing -> Unit
+            else -> models.updates.notNow()
+        }
+    }
+    BackHandler(update.isOffered || nav.page != Page.Home) { if (update.isOffered) dismiss() else back() }
+    val saved = rememberSaveableStateHolder()
+    Scene(pose, layer) {
+        if (update.isOffered && update.available != null) {
+            UpdateOffer(models.updates, dismiss)
+            return@Scene
+        }
+        saved.SaveableStateProvider("${pc?.id}-$page-${if (inSession) id else ""}") {
+            when (page) {
+                Page.Pair -> PairPhone(models.pairing, if (pcs.pcs.isEmpty()) null else back, { nav.go(Page.Home) }, cameraView, nav.pairFields)
+                Page.Home, Page.Search -> Home(
+                    models.sessions, page == Page.Search, name, nav::chat, { computers = true }, pair,
+                    models.updates::checkNow, { nav.go(Page.Settings) }, { nav.go(Page.Create) },
+                    { if (page == Page.Search) back() else nav.go(Page.Search) },
+                )
+                Page.Settings -> Preferences(models.lock, models.updates, name, choose, { computers = true }, back)
+                Page.Create -> {
+                    val form = if (canConnect) remember(pc.id) { models.create() } else null
+                    if (form == null) Repair(back, pair)
+                    else CreateSession(form, name, nav::chat, back, pair, models.updates::checkNow)
+                }
+                Page.Chat -> if (chat == null || pc == null) Repair(back, pair) else Column {
+                    val row = chatState?.session
+                    Header(row?.title ?: "Chat", back, sub = { row?.let { Metadata(it, waiting) } }, menu = { actions = true })
+                    ChatBody(chat, nav.draft(pc.id), { nav.edit(pc.id, it) }, actions, { actions = false },
+                        { nav.go(Page.Terminal) }, pair, models.updates::checkNow, back)
+                }
+                Page.Terminal -> {
+                    val terminal = if (canConnect) remember(pc.id, id) { models.terminal(id) } else null
+                    if (terminal == null) Repair(back, pair) else Column {
+                        Header("Terminal", back, sub = { Text(chatState?.session?.folderName ?: name, style = type.label, color = palette.muted) })
+                        TerminalBody(terminal, Modifier.weight(1f).fillMaxWidth(), terminalView)
+                    }
+                }
+            }
+        }
+        if (computers) PcSheet(models.pcs, page == Page.Settings, { computers = false }, pair, nav::forget)
+        update.checkResult?.let { Sheet("App update", models.updates::dismissCheckResult) { Text(it.label()) } }
+    }
+}
+
+@Composable
+private fun Repair(back: () -> Unit, pair: () -> Unit) {
+    Column {
+        Header("Pair again", back)
+        Problem(HostFailure.Revoked, back, pair, {})
+    }
+}

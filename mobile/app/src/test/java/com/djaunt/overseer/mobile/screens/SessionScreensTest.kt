@@ -13,6 +13,9 @@ import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.phoneSession
 import com.djaunt.overseer.mobile.refused
 import com.djaunt.overseer.mobile.unanswered
+import com.djaunt.overseer.mobile.connection.OutgoingPrompt
+import com.djaunt.overseer.mobile.connection.SendStatus
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -59,6 +62,30 @@ class SessionScreensTest {
         pc.store.unpair(pc.pcId!!)
         runCurrent()
         assertEquals(SessionListStatus.NoPc, list.state.value.status)
+    }
+
+    @Test
+    fun onlyPendingTerminalRequestsOnThisPcPinHostedSessions() = withComputer { pc ->
+        val outgoing = MutableStateFlow(emptyList<OutgoingPrompt>())
+        val list = SessionListViewModel(pc.store, pc.connection, outgoing)
+        val connection = pc.api.connections.single()
+        connection.open()
+        connection.receive(LiveEvent.Sessions(listOf(
+            phoneSession("a").copy(launchId = "started"),
+            phoneSession("b"),
+            phoneSession("c", isHosted = false),
+        )))
+        val blocked = SendStatus.Failed(HostFailure.Refused(HostErrorCode.NotAtPrompt, "Input required"))
+        val request = OutgoingPrompt("1", pc.pcId!!, "started", "test", blocked)
+        outgoing.value = listOf(request, request.copy(pcId = "other", sessionId = "b"), request.copy(sessionId = "c"))
+        runCurrent()
+        assertEquals(setOf("a"), list.state.value.needsTerminal)
+        assertEquals(SessionGroupKind.NeedsYou, list.state.value.groups.first().kind)
+        assertEquals("a", list.state.value.groups.first().rows.single().id)
+        outgoing.value = listOf(request.copy(status = SendStatus.Sending))
+        runCurrent()
+        assertTrue(list.state.value.needsTerminal.isEmpty())
+        assertFalse(list.state.value.groups.any { it.kind == SessionGroupKind.NeedsYou })
     }
 
     @Test

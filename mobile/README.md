@@ -1,6 +1,6 @@
 # Overseer Mobile
 
-The Android app for Overseer's phone host. This folder has everything below the screens: pairing, network, state, app lock and updates. `WiringCheck.kt` is a placeholder for the real UI. The host's API is in `../host/API.md`.
+The Android app for Overseer's phone host. Pair your PC, switch between computers, find a session, send prompts, or open a terminal. Settings controls the six themes, paired PCs, app lock and updates. The host API is in `../host/API.md`.
 
 ## Commands
 
@@ -23,11 +23,20 @@ node scripts/publish-app.mjs --notes "What changed"  # signs, then offers the ap
 
 `AppContainer` (from `OverseerMobileApp.container`) makes every state holder. A screen takes the interface, not the view model, so a preview or a screenshot test can pass the sample from `sample/SampleModels.kt`. `SampleData` has more states to pass to a sample, such as `sessionListTailscaleOff`.
 
-```kotlin
-val sessions = viewModel { container.sessionList() }   // the app
-SessionListScreen(sessions)
-SessionListScreen(SampleSessionList(SampleData.sessionListTailscaleOff))   // a preview
-```
+### Screen lifetimes
+
+- `MainActivity` applies edge-to-edge insets and the selected theme. `ui/Navigation.kt` gates the entire interface, including dialogs and the helmet, behind the app lock. Android handles owner verification.
+- `PhoneNavigation` uses Android's back dispatcher and an entry-scoped view model store. Opening the terminal keeps the chat. Leaving the session clears its live subscription. Drafts live in memory per PC and session until sent, unpaired or the process exits.
+- `ui/Home.kt`, `Forms.kt` and `Preferences.kt` draw the session list, pairing, session creation, settings and update screens. `Controls.kt` maps the design tokens to Compose. The bundled fonts come from the repository's WOFF2 files, converted to TTF. Licenses are in `app/src/main/assets/licenses`.
+- `ChatHistory.kt` uses stable message keys and a bounded cache of CommonMark trees. `Markdown.kt` draws text, tables and code in Compose. Remote images are never fetched.
+- `TerminalPage.kt` serves only the bundled terminal assets. Web messages carry terminal data. The assets include xterm.js 6.0.0, addon-fit 0.11.0 and addon-unicode11 0.9.0 with their licenses. Keep the xterm and Unicode versions in sync with the host.
+- `Artwork.kt` places a single transparent helmet over the active slot. Gradle's `copyHelmet` task stages the repository model as `helmet.glb`. The two ES 3.0 passes live in `app/src/main/assets/helmet`. The fallback and adaptive icon use the flat artwork.
+
+### Screen tests
+
+`./gradlew testDebugUnitTest` records Roborazzi images in the ignored `screenshots/` folder. Use `--rerun-tasks` to regenerate deleted images when Gradle considers tests up to date. `PhoneTest` drives sample models through Comic screens, the six themes, large text and landscape. Its still helmet comes from the mock. The camera and terminal use stand-ins. Compare with `../mobile-design/screens/` after a visual change.
+
+Check camera permission, QR focus, PIN and biometric prompts, installer permission, the keyboard, TalkBack, gesture and cutout insets on a phone. Verify the live terminal after resize, backgrounding and reconnect. Check helmet motion, reduced motion, touch passthrough and context recreation. Measure scrolling with a long streaming chat on the device.
 
 `state` is always a `StateFlow`. Collect it with `collectAsStateWithLifecycle()`.
 
@@ -35,7 +44,7 @@ SessionListScreen(SampleSessionList(SampleData.sessionListTailscaleOff))   // a 
 | --- | --- | --- | --- | --- | --- |
 | Pairing | `PairingScreenModel`, `screens/Pairing.kt` | `pairing()` | `PairingState`: `Waiting`, `Pairing`, `Paired(pcId, pcName)`, `Failed(problem)` | `scanned(text)`, `enterByHand(address, code)`, `startOver()` | `SamplePairing` |
 | PC list | `PcListScreenModel`, `screens/PcList.kt` | `pcList()` | `pcs: List<PcRow>`, `selected` | `select`, `rename`, `unpair` | `SamplePcList` |
-| Session list | `SessionListScreenModel`, `screens/SessionList.kt` | `sessionList()` | `status`, `pcName`, `groups`, `query`, `matches`, `isAnyWorking`, `lastOnlineAtMs` | `retry`, `toggleGroup`, `search` | `SampleSessionList` |
+| Session list | `SessionListScreenModel`, `screens/SessionList.kt` | `sessionList()` | `status`, `pcName`, `groups`, `query`, `matches`, `isAnyWorking`, `lastOnlineAtMs`, `needsTerminal` | `retry`, `toggleGroup`, `search` | `SampleSessionList` |
 | Chat | `ChatScreenModel`, `screens/Chat.kt` | `chat(sessionId)` | `status`, `session`, `items`, `outgoing`, `hasOlder`, `isLoadingOlder`, `didOlderFail`, `connectionFailure`, `pendingAction`, `actionFailure`, `commands` | `loadOlder`, `sendPrompt`, `retryPrompt`, `discardPrompt`, `stop`, `suspendSession`, `resume`, `dismissActionFailure`, `loadCommands`, `retryConnection` | `SampleChat` |
 | New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `ais`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `chooseAi`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
 | Terminal | `TerminalScreenModel`, `screens/Terminal.kt` | `terminal(sessionId)` | `status: StateFlow<TerminalStatus>`, `output: Flow<TerminalOutput>` | `attach(cols, rows)`, `resize`, `type`, `press(TerminalKey)`, `detach` | `SampleTerminal` |
@@ -59,7 +68,7 @@ SessionListScreen(SampleSessionList(SampleData.sessionListTailscaleOff))   // a 
 | `Refused(code, message)` | `message` is written for the user. | |
 
 - **List:** `NoPc`, `Loading`, `Empty`, `Showing`, `Unavailable(failure, isRetrying)`. While unavailable, `groups` keeps the last known list and `lastOnlineAtMs` its age.
-- **Groups:** `SessionGroupKind` is `NeedsYou` (finished, not looked at), `Sidebar(title)` or `NotInSidebar`. They come in display order.
+- **Groups:** `SessionGroupKind` is `NeedsYou` (ready sessions and hosted sessions with a blocked prompt on this PC), `Sidebar(title)` or `NotInSidebar`. They come in display order.
 - **Rows:** use the `can...` flags of `SessionRow` for buttons. `isReadOnly` marks a session that runs outside the host.
 - **Chat:** `Loading`, `Empty`, `Showing`, `SessionGone`, `Unavailable(failure)`. Once loaded, the chat stays and `connectionFailure` reports a drop.
 - **Chat items:** `FromUser`, `FromAi` (Markdown), `Notice`, `ToolUse`. Use `key` as the list key.
@@ -69,12 +78,12 @@ SessionListScreen(SampleSessionList(SampleData.sessionListTailscaleOff))   // a 
 
 - Open one chat at a time. The live connection streams a single chat.
 - Saved commands: call `loadCommands()`, ask for each of `parameters`, then send `filledPrompt(command, values)`.
-- Terminal: the app has no terminal emulator yet, so the screen brings one. Call `attach` for each new view, and the whole screen comes again as `TerminalOutput.Replace`. Call `detach` when the view goes away. `type` returns false when the text went nowhere. `controlSequenceOf('c')` gives Ctrl+C.
+- Terminal: the screen owns its xterm.js view. Call `attach` for each new view, and the whole screen comes again as `TerminalOutput.Replace`. Call `detach` when the view goes away. `type` returns false when the text went nowhere. `controlSequenceOf('c')` gives Ctrl+C.
 - Camera: ask for the `CAMERA` permission, then show `QrCameraPreview` (`pairing/QrCameraPreview.kt`) and pass each code to `scanned`. It calls `onCameraFailed` when the phone has no usable camera, which leaves `enterByHand`.
 - App lock: show nothing unless `gate` is `Open`. Unlock with `appLock.unlock(BiometricOwnerCheck(activity, title))`. `canAsk` is false when the phone has no screen lock.
 - Updates: show the offer while `isOffered`. On `InstallStep.NeedsPermission`, start `installPermissionSettings(context)`. The install goes on when the user returns.
 - Unpairing forgets the computer on this phone only. The computer lists the phone until it is removed there.
-- Colors, text styles, spacing and motion are in `theme/DesignTokens.kt`. A test keeps them equal to `../mobile-design/tokens.json`. The fonts aren't bundled yet.
+- Colors, text styles, spacing and motion are in `theme/DesignTokens.kt`. A test keeps them equal to `../mobile-design/tokens.json`. The Comic theme uses Anton, Barlow Condensed and Comic Neue.
 
 ## Why it works this way
 

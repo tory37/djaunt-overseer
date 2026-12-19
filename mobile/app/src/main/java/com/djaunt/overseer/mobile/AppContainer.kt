@@ -74,7 +74,7 @@ class AppContainer(context: Context) {
 
     fun pcList() = PcListViewModel(store, connection)
 
-    fun sessionList() = SessionListViewModel(store, connection)
+    fun sessionList() = SessionListViewModel(store, connection, outbox.prompts)
 
     /** This and the next two are for the selected computer, and null when it has to be paired again. */
     fun chat(sessionId: String): ChatViewModel? {

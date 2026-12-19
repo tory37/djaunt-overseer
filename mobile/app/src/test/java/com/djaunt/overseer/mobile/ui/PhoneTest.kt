@@ -1,0 +1,298 @@
+package com.djaunt.overseer.mobile.ui
+
+import android.app.Application
+import android.graphics.BitmapFactory
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.*
+import com.djaunt.overseer.mobile.api.*
+import com.djaunt.overseer.mobile.connection.SendStatus
+import com.djaunt.overseer.mobile.lock.*
+import com.djaunt.overseer.mobile.pairing.PairingProblem
+import com.djaunt.overseer.mobile.repoDir
+import com.djaunt.overseer.mobile.sample.*
+import com.djaunt.overseer.mobile.screens.*
+import com.djaunt.overseer.mobile.theme.OverseerTheme
+import com.djaunt.overseer.mobile.update.*
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, qualifiers = "w412dp-h915dp-port-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PhoneTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val ready = SampleData.chat.copy(hasOlder = false, session = SampleData.chat.session!!.copy(state = SessionState.Ready))
+    private val chat = SampleChat(ready)
+    private val sessions = SampleSessionList(SampleData.sessionList.copy(
+        groups = sessionGroupsOf(SampleData.sessions, emptySet(), setOf("1")), needsTerminal = setOf("1"),
+    ))
+    private val lock = SampleAppLock()
+    private val update = SampleUpdates(SampleData.update.copy(isOffered = false, available = null))
+    private val pairing = SamplePairing()
+    private val nav = PhoneNavigation()
+    private val models = Models(SamplePcList(), sessions, pairing, lock, update, { chat }, { SampleTerminal() }, { SampleNewSession() })
+    private var theme by mutableStateOf(OverseerTheme.Comic)
+    private var scale by mutableFloatStateOf(1f)
+
+    @Composable
+    private fun TerminalPreview(model: TerminalScreenModel, modifier: Modifier) {
+        var text by remember(model) { mutableStateOf("") }
+        LaunchedEffect(model) {
+            model.output.collect {
+                text = when (it) {
+                    is TerminalOutput.Replace -> it.text
+                    is TerminalOutput.Append -> text + it.text
+                }.replace(Regex("\u001b\\[[0-9;]*m"), "")
+            }
+        }
+        Text(text, modifier.verticalScroll(rememberScrollState()), style = type.code)
+    }
+
+    private fun show() {
+        compose.setContent {
+            val density = LocalDensity.current
+            val head = remember {
+                javaClass.getResourceAsStream("/head.png")!!.use { BitmapFactory.decodeStream(it).asImageBitmap() }
+            }
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                PhoneTheme(theme) {
+                    Phone(models, nav, { theme = it }, OwnerCheck { true },
+                        terminalView = { model, modifier -> TerminalPreview(model, modifier) },
+                        cameraView = { modifier ->
+                            Box(modifier.background(palette.raised), contentAlignment = Alignment.Center) {
+                                Glyph("qr", size = 140)
+                                Spacer(Modifier.fillMaxWidth(0.85f).height(2.dp).background(palette.accent))
+                            }
+                        },
+                    ) { rect, pose ->
+                        if (rect != null) with(LocalDensity.current) {
+                            Image(head, null, Modifier.offset(rect.left.toDp(), rect.top.toDp())
+                                .size(rect.width.toDp(), rect.height.toDp()), contentScale = ContentScale.Fit,
+                                alpha = if (pose == HelmetPose.Offline) 0.48f else 1f)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun shot(name: String, change: () -> Unit = {}) {
+        compose.runOnIdle(change)
+        compose.waitForIdle()
+        val path = repoDir.resolve("mobile/screenshots/${theme.name.lowercase()}-$name.png")
+        path.parentFile?.mkdirs()
+        captureScreenRoboImage(path)
+    }
+
+    private fun tap(label: String) = compose.onNodeWithText(label).performClick()
+    private fun icon(label: String) = compose.onNodeWithContentDescription(label).performClick()
+    private fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+    private fun homeAndChat(suffix: String = "") {
+        shot("home$suffix") { nav.go(Page.Home) }
+        compose.runOnIdle { nav.chat("1") }
+        compose.onNodeWithTag("history").performScrollToIndex(0)
+        shot("chat$suffix")
+    }
+
+    @Test fun allThemes() {
+        show()
+        OverseerTheme.entries.forEach {
+            compose.runOnIdle { theme = it }
+            homeAndChat()
+        }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun doubleText() {
+        scale = 2f
+        show()
+        homeAndChat("-large")
+        shot("settings-large") { nav.go(Page.Settings) }
+    }
+
+    @Test @Config(qualifiers = "w915dp-h412dp-land-mdpi")
+    fun landscape() {
+        show()
+        homeAndChat("-landscape")
+    }
+
+    @Test fun listStatesAndSettings() {
+        show()
+        val states = mapOf(
+            "loading" to SampleData.sessionListLoading, "offline" to SampleData.sessionListUnreachable,
+            "vpn" to SampleData.sessionListTailscaleOff, "revoked" to SampleData.sessionListRevoked,
+            "host-old" to SampleData.sessionListHostTooOld, "app-old" to SampleData.sessionListAppTooOld,
+            "empty" to SampleData.sessionListEmpty,
+        )
+        states.forEach { (name, state) -> shot(name) { sessions.state.value = state } }
+        compose.runOnIdle { sessions.state.value = SampleData.sessionList }
+        tap("Studio PC")
+        shot("machines")
+        icon("Close")
+        icon("Search sessions")
+        shot("search") { sessions.state.value = SampleData.sessionList.copy(query = "refund", matches = SampleData.sessionList.matches.take(1)) }
+        back()
+        icon("Settings")
+        shot("settings")
+        tap("Theme")
+        shot("theme")
+        icon("Close")
+        tap("Paired machines")
+        shot("paired")
+        tap("Laptop")
+        shot("rename")
+        tap("Unpair")
+        shot("unpair")
+    }
+
+    @Test fun pairingAndUpdates() {
+        show()
+        shot("pair") { nav.go(Page.Pair) }
+        tap("Scan QR code")
+        shot("scan")
+        tap("Enter address manually")
+        shot("manual")
+        shot("pairing") { pairing.state.value = PairingState.Pairing }
+        shot("codeExpired") { pairing.state.value = PairingState.Failed(PairingProblem.CodeExpired) }
+        shot("update") { nav.go(Page.Settings); update.state.value = SampleData.update }
+        shot("downloading") { update.state.value = SampleData.update.copy(install = InstallStep.Downloading(11_200_000, 18_000_000)) }
+        shot("updateFailed") {
+            update.state.value = SampleData.update.copy(install = InstallStep.Failed(InstallProblem.DownloadFailed(HostFailure.Unreachable)))
+        }
+    }
+
+    @Test fun sessionsAndTerminal() {
+        show()
+        compose.onNodeWithTag("create-session").performClick()
+        shot("create")
+        tap("payments-api")
+        shot("folders")
+        icon("Close")
+        tap("Claude")
+        shot("ai")
+        icon("Close")
+        tap("Quick commands")
+        shot("quick")
+        tap("Triage")
+        shot("parameters")
+        icon("Close")
+        icon("Close")
+        compose.runOnIdle { nav.chat("1") }
+        compose.onNodeWithText("Run the refund tests", substring = true).performClick()
+        shot("tools")
+        compose.onNodeWithText("Run the refund tests", substring = true).performClick()
+        icon("Quick commands")
+        shot("chat-commands")
+        icon("Close")
+        icon("Session actions")
+        shot("menu")
+        tap("Open terminal")
+        shot("terminal")
+        back()
+        val states = mapOf(
+            "stream" to SampleData.chat, "outside" to SampleData.chatReadOnly, "paused" to SampleData.chatSuspended,
+            "failed" to SampleData.chatWithFailedPrompt, "blocked" to SampleData.chatWithBlockedPrompt,
+            "sending" to SampleData.chatWithSendingPrompt,
+            "sent" to ready.copy(outgoing = SampleData.chatWithSendingPrompt.outgoing.map { it.copy(status = SendStatus.Sent) }),
+            "chat-offline" to SampleData.chatOffline, "chat-loading" to SampleData.chatLoading,
+            "chat-empty" to SampleData.chatEmpty, "gone" to SampleData.chatGone,
+        )
+        states.forEach { (name, state) ->
+            compose.runOnIdle { chat.state.value = state }
+            if (state.outgoing.isNotEmpty()) {
+                val last = state.items.size + if (state.hasOlder) 1 else 0
+                compose.onNodeWithTag("history").performScrollToIndex(last)
+            }
+            shot(name)
+        }
+    }
+
+    @Test fun backClosesTerminalThenChatAndKeepsDraft() {
+        show()
+        tap(ready.session!!.title)
+        compose.onNode(hasSetTextAction()).performTextInput("Draft")
+        icon("Session actions")
+        tap("Open terminal")
+        back()
+        compose.onNodeWithText("Draft").assertIsDisplayed()
+        back()
+        compose.onNodeWithTag("create-session").assertIsDisplayed()
+        tap(ready.session!!.title)
+        compose.onNodeWithText("Draft").assertIsDisplayed()
+        assertEquals("", nav.draft("another-pc"))
+    }
+
+    @Test fun draftAndScreenSurviveRecreation() {
+        val restoration = StateRestorationTester(compose)
+        nav.chat("1")
+        restoration.setContent {
+            PhoneTheme(OverseerTheme.Comic) {
+                Phone(models, nav, {}, OwnerCheck { true }, layer = { _, _ -> })
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("Unsent")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Unsent").assertIsDisplayed()
+        compose.onNodeWithTag("history").assertIsDisplayed()
+    }
+
+    @Test fun navigationScopesOneChatAndReleasesItOnBack() {
+        class Subscription : androidx.lifecycle.ViewModel() {
+            var closed = false
+            override fun onCleared() { closed = true }
+        }
+        compose.runOnUiThread {
+            nav.go(Page.Search)
+            nav.chat("a")
+            val first = requireNotNull(nav.model("a") { Subscription() })
+            nav.go(Page.Terminal)
+            nav.back()
+            assertEquals(first, nav.model("a") { Subscription() })
+            assertEquals(false, first.closed)
+            nav.back()
+            assertEquals(Page.Search, nav.page)
+            assertEquals(true, first.closed)
+            assertEquals(null, nav.model<Subscription>("lost") { null })
+        }
+    }
+
+    @Test fun lockedAndAskingHideAllContentAndOffers() {
+        show()
+        tap(ready.session!!.title)
+        icon("Session actions")
+        shot("lock") {
+            update.state.value = SampleData.update
+            lock.state.value = AppLockState(true, LockGate.Locked, true)
+        }
+        for (gate in listOf(LockGate.Locked, LockGate.Asking)) {
+            compose.runOnIdle { lock.state.value = AppLockState(true, gate, true) }
+            compose.onNodeWithText("Unlock").assertIsDisplayed()
+            compose.onNodeWithTag("history").assertDoesNotExist()
+            compose.onNodeWithText("Open terminal").assertDoesNotExist()
+            compose.onNodeWithText("Install").assertDoesNotExist()
+            compose.onNodeWithText("Studio PC").assertDoesNotExist()
+        }
+    }
+}
