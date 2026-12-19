@@ -8,6 +8,7 @@ internal val paths = mapOf(
     "up" to "M12 20V4m-7 7 7-7 7 7",
     "x" to "M6 6l12 12M6 18 18 6",
     "plus" to "M5 12h14M12 5v14",
+    "photo" to "M3 4h18v16H3zM3 16l5-5 4 4 4-4 5 5M16 8h.1",
     "check" to "m4 12 5 5L20 6",
     "search" to "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0zm-2 5 6 6",
     "settings" to "M9 5 10 2h4l1 3 2 1 3-.3 2 3.6-2 2v2l2 2-2 3.4-3-.6-2 1-1 3H10l-1-3-2-1-3 .6-2-3.4 2-2v-2l-2-2 2-3.6L7 6z M15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0",

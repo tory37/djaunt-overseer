@@ -19,16 +19,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.ChatStatus
 import com.djaunt.overseer.mobile.screens.SessionRow
+import kotlinx.coroutines.CoroutineScope
 
 @Composable
 internal fun ChatBody(
@@ -43,13 +46,22 @@ internal fun ChatBody(
     back: () -> Unit,
     pcName: String = "this PC",
     askDrafts: AskDrafts = remember(model) { AskDrafts() },
+    pickerScope: CoroutineScope = rememberCoroutineScope(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val session = state.session
     var commands by rememberSaveable { mutableStateOf(false) }
-    val pending = state.openAsks.isNotEmpty()
+    var picking by rememberSaveable { mutableStateOf(false) }
     val hasCards = state.asks.isNotEmpty()
-    LaunchedEffect(pending) { if (pending) commands = false }
+    val canCompose = !hasCards && session?.canPrompt == true && !session.isSuspended &&
+        (state.status == ChatStatus.Showing || state.status == ChatStatus.Empty)
+    LaunchedEffect(canCompose) {
+        if (!canCompose) {
+            commands = false
+            picking = false
+        }
+    }
+    AttachmentPicker(model, pickerScope, picking && canCompose) { picking = false }
     val display = if (hasCards && state.status != ChatStatus.SessionGone) ChatStatus.Showing else state.status
     when (val status = display) {
         ChatStatus.SessionGone -> Column(
@@ -65,8 +77,9 @@ internal fun ChatBody(
             Problem(status.failure, model::retryConnection, pair, update)
         }
         ChatStatus.Empty, ChatStatus.Showing -> BoxWithConstraints(Modifier.fillMaxSize()) {
-            val compact = maxHeight < 310.dp
             val warningLimit = maxHeight / 3
+            val available = if (state.connectionFailure == null) maxHeight else maxHeight - warningLimit
+            val compact = available < 310.dp || (maxWidth > maxHeight && maxHeight < 420.dp)
             Column {
                 state.connectionFailure?.let {
                     Column(Modifier.heightIn(max = warningLimit).verticalScroll(rememberScrollState())) {
@@ -75,7 +88,7 @@ internal fun ChatBody(
                 }
                 Conversation(state, model, terminal, pcName, askDrafts)
                 if (session != null && !hasCards) {
-                    Composer(model, state, session, draft, edit, compact) {
+                    Composer(model, state, session, draft, edit, compact, available, { picking = true }) {
                         model.loadCommands()
                         commands = true
                     }
@@ -107,8 +120,8 @@ internal fun ChatBody(
             }
         }
     }
-    if (commands && !pending && session?.canPrompt == true && state.status != ChatStatus.SessionGone) {
-        CommandSheet(state.commands, "Send", { commands = false }, model::sendPrompt)
+    if (commands && canCompose) {
+        CommandSheet(state.commands, "Send", { commands = false }, model::sendPrompt, state::canSend)
     }
     state.actionFailure?.let {
         Sheet("Action failed", model::dismissActionFailure) { Text(it.messageForUser()) }
@@ -123,6 +136,8 @@ private fun Composer(
     draft: String,
     edit: (String) -> Unit,
     compact: Boolean,
+    available: Dp,
+    attach: () -> Unit,
     commands: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(palette.surface)) {
@@ -134,22 +149,27 @@ private fun Composer(
                 "Resume session", Modifier.fillMaxWidth().padding(16.dp, 12.dp), primary = true,
                 enabled = state.pendingAction == null, icon = "play", onClick = model::resume,
             )
-            session.canPrompt -> {
-                val hint = "Message ${session.ai.displayName}…"
-                if (!compact) Field(draft, edit, hint, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), lines = 4)
+            session.canPrompt && !session.isSuspended -> {
+                if (state.attachments.isNotEmpty()) {
+                    AttachedFiles(state.attachments, model, available, session.canStop)
+                }
+                val hint = if (compact && largeText) "Message…" else "Message ${session.ai.displayName}…"
+                if (!compact) Field(draft, edit, hint, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                    lines = if (state.attachments.isNotEmpty() && largeText) 2 else 4)
                 Row(
                     Modifier.fillMaxWidth().padding(16.dp, 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    Tool("plus", "Attach files", attach)
                     Tool("bolt", "Quick commands", commands)
-                    if (compact) Field(draft, edit, hint, Modifier.weight(1f), lines = 2)
+                    if (compact) Field(draft, edit, hint, Modifier.weight(1f), lines = if (largeText || available < 220.dp) 1 else 2)
                     else Spacer(Modifier.weight(1f))
                     val button = Modifier.widthIn(min = 92.dp)
                     if (session.canStop) {
                         Action("Stop", button, enabled = state.pendingAction == null, icon = "stop", onClick = model::stop)
                     } else {
-                        Action("Send", button, primary = true, enabled = draft.isNotBlank() && state.pendingAction == null, icon = "send") {
+                        Action("Send", button, primary = true, enabled = state.canSend(draft) && state.pendingAction == null, icon = "send") {
                             model.sendPrompt(draft)
                             edit("")
                         }

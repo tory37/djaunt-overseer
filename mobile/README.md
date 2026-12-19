@@ -112,9 +112,13 @@ Home groups sessions that need an answer under **Needs you**. The helmet faces f
 | On its way | `Uploading(sentBytes)` | `chatWithUploads`: how far it is. `sizeBytes` can be null or wrong. Remove ends it. |
 | Failed | `Failed(failure)` | `chatWithFailedUploads`: the reason, Retry and Remove |
 
-- Enable Send only when `canSend(text)`. Files alone are enough for a prompt.
-- `sendPrompt` adds the paths on the computer to the text, and takes the files off the list.
-- Make each picked file with `ContentFile.of(contentResolver, uri)`. Up to 50 MB each.
+- Tap **Attach files** (+) beside Quick commands. **Photos** opens Android's photo picker for images and videos. **Files** opens the document picker for any file type. Select one or more files, up to 50 MB each. Neither picker needs a storage permission. Cancel to keep the draft and list unchanged.
+- `ui/AttachmentPicker.kt` registers both launchers in the chat, outside the sheet. The PC and session own the saved launcher keys across app lock and rotation. It reads metadata with `ContentFile.of` on an I/O thread and sends the batch to the original model's `attach`.
+- `ui/AttachedFiles.kt` shows a scrollable list above the field. Uploads show a percentage and a bar for positive sizes, or bytes sent otherwise. Retry a failure or remove the file. Files over 50 MB can only be removed.
+- Send follows `canSend(text)`. Files alone are enough once all uploads finish. `sendPrompt` adds the paths on the computer to the text and clears the list. While Stop is visible you can attach files for the next prompt.
+- Leaving and reopening the session keeps its files in memory. An ask, a read-only session or a suspended session hides the composer. Drafts and the tray do not survive process death.
+
+`AttachmentUiTest` exercises the controls and picker results with sample models. `PhoneTest` records the sheet, uploads and failures across six themes, plus single and multiple ready files in Comic. On a phone, check both system pickers, multi-select, URI access after unlocking and rotating, upload and retry against a paired PC, TalkBack, and the keyboard in both orientations at 200% text.
 
 ### Usage limits
 
