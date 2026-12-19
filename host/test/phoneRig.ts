@@ -9,6 +9,7 @@ import WebSocket from "ws";
 import { AgyUsageAnswer } from "../../src/agyLimits";
 import { rolloutDayDirs } from "../../src/codexRollout";
 import { isProcessAlive } from "../../src/processTable";
+import { PushMessage, PushResult } from "../src/firebaseSender";
 import { HostConnection } from "../src/hostConnection";
 import { HostEndpoint, newHostEndpoint, removeHostEndpoint, writeHostEndpoint } from "../src/hostEndpoint";
 import { claudeSettingsFor } from "../src/limitsStatusLine";
@@ -94,6 +95,9 @@ export class PhoneRig {
   askHoldLimitMs = 60_000;
   agyUsage: AgyUsageAnswer = { gap: "notInstalled" };
   agyUsageAsks = 0;
+  hasPushKey = false;
+  pushResult: PushResult = "sent";
+  readonly pushes: (PushMessage & { pushToken: string })[] = [];
   phoneReturnMs = 300;
   cliLookup: Promise<void> = Promise.resolve();
   programs: OutsidePrograms = windowsPrograms;
@@ -151,6 +155,14 @@ export class PhoneRig {
         this.agyUsageAsks += 1;
         return this.agyUsage;
       },
+      pushSender: {
+        isSetUp: () => this.hasPushKey,
+        send: async (pushToken, message) => {
+          this.pushes.push({ pushToken, ...message });
+          return this.pushResult;
+        },
+      },
+      finishedRestMs: 200,
       askHoldLimitMs: this.askHoldLimitMs,
       phoneReturnMs: this.phoneReturnMs,
       outsidePrograms: {

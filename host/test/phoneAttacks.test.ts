@@ -40,6 +40,8 @@ describe("tokens", () => {
       ["POST", `/v1/sessions/${SESSION_ID}/asks/an-ask/answer`],
       ["GET", "/v1/start-options"],
       ["POST", "/v1/files?name=a.txt"],
+      ["POST", "/v1/notifications"],
+      ["POST", "/v1/notifications/test"],
       ["GET", "/v1/app"],
       ["GET", "/v1/app/apk"],
       ["POST", "/v1/sessions"],

@@ -12,12 +12,20 @@ export class DeskPresence {
     }
   }
 
+  get isSomeoneThere(): boolean {
+    return this.frontTabPids().length > 0;
+  }
+
   isAnyInFront(tabPids: number[]): boolean {
+    return this.frontTabPids().some((tabPid) => tabPids.includes(tabPid));
+  }
+
+  private frontTabPids(): number[] {
     for (const windowPid of this.tabPidByWindowPid.keys()) {
       if (!isProcessAlive(windowPid)) {
         this.tabPidByWindowPid.delete(windowPid);
       }
     }
-    return [...this.tabPidByWindowPid.values()].some((tabPid) => tabPids.includes(tabPid));
+    return [...this.tabPidByWindowPid.values()];
   }
 }

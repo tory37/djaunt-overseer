@@ -20,6 +20,7 @@ interface PendingAsk {
   content: AskContent;
   askedAtMs: number;
   limitTimer: NodeJS.Timeout;
+  isNotified: boolean;
   settle: (decision: AskDecision | undefined) => void;
 }
 
@@ -27,6 +28,9 @@ export interface PhoneAsksOptions {
   holdLimitMs: number;
   phoneReturnMs: number;
   isPhoneConnected: () => boolean;
+  // A phone that isn't connected can still be told to come and answer.
+  canNotifyPhone: () => boolean;
+  onUnseen: (sessionId: string) => void;
   sessionIdOf: (session: HostSession) => string;
   onChange: () => void;
   onClosed: (closed: { askId: string; sessionId: string; outcome: AskOutcome }) => void;
@@ -80,15 +84,16 @@ export class PhoneAsks {
   constructor(private readonly options: PhoneAsksOptions) {}
 
   hold(session: HostSession, content: AskContent): HeldAsk | undefined {
-    if (!this.options.isPhoneConnected() || session.isStopping || this.pending.size >= MAX_HELD_ASKS) {
+    if (!this.isPhoneInReach() || session.isStopping || this.pending.size >= MAX_HELD_ASKS) {
       return undefined;
     }
     const askId = randomUUID();
     let settle: PendingAsk["settle"] = () => undefined;
     const decision = new Promise<AskDecision | undefined>((resolve) => (settle = resolve));
     const limitTimer = setTimeout(() => this.close(askId, "expired"), this.options.holdLimitMs);
-    this.pending.set(askId, { askId, session, content, askedAtMs: Date.now(), limitTimer, settle });
+    this.pending.set(askId, { askId, session, content, askedAtMs: Date.now(), limitTimer, isNotified: false, settle });
     this.options.onChange();
+    this.notifyIfUnseen();
     return { decision, withdraw: () => this.close(askId, "withdrawn") };
   }
 
@@ -124,11 +129,27 @@ export class PhoneAsks {
     [...this.pending.keys()].forEach((askId) => this.close(askId, "movedToTerminal"));
   }
 
-  // A phone that lost its signal for a moment finds the question again.
+  // A phone that lost its signal for a moment finds the question again. One that is gone for longer is told about it, or the terminal gets it.
   phonesChanged(): void {
     clearTimeout(this.phoneReturnTimer);
     if (!this.options.isPhoneConnected()) {
-      this.phoneReturnTimer = setTimeout(() => this.releaseAll(), this.options.phoneReturnMs);
+      this.phoneReturnTimer = setTimeout(() => (this.isPhoneInReach() ? this.notifyIfUnseen() : this.releaseAll()), this.options.phoneReturnMs);
+    }
+  }
+
+  private isPhoneInReach(): boolean {
+    return this.options.isPhoneConnected() || this.options.canNotifyPhone();
+  }
+
+  private notifyIfUnseen(): void {
+    if (this.options.isPhoneConnected()) {
+      return;
+    }
+    for (const ask of this.pending.values()) {
+      if (!ask.isNotified) {
+        ask.isNotified = true;
+        this.options.onUnseen(this.options.sessionIdOf(ask.session));
+      }
     }
   }
 

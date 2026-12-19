@@ -17,6 +17,8 @@ interface ClaudeProcessFile {
   pid: number;
   sessionId: string;
   status: LiveStatus;
+  // Claude also has states between a running turn and a finished one, such as waiting for an answer.
+  isAtRest: boolean;
 }
 
 // Reads what each CLI writes about itself, and starts none of them.
@@ -28,6 +30,8 @@ export class LiveSessionWatch {
   private statuses = new Map<string, LiveStatus>();
   private currentIdByHostedId = new Map<string, string>();
   private readyIds: string[] = [];
+  private activeIds = new Set<string>();
+  private readonly finishedAtMs = new Map<string, number>();
   private running: Promise<void> | undefined;
 
   constructor(private readonly homes: CliHomes, private readonly hostedSessions: () => HostedSession[]) {
@@ -50,7 +54,15 @@ export class LiveSessionWatch {
     return this.readyIds.includes(sessionId);
   }
 
+  // Sessions whose turn ended at least this long ago and that stayed at rest since. Each is given out once.
+  takeFinished(restedMs: number): string[] {
+    const finishedIds = [...this.finishedAtMs].filter(([, atMs]) => Date.now() - atMs >= restedMs).map(([sessionId]) => sessionId);
+    finishedIds.forEach((sessionId) => this.finishedAtMs.delete(sessionId));
+    return finishedIds;
+  }
+
   markSeen(sessionId: string): void {
+    this.finishedAtMs.delete(sessionId);
     this.readyIds = readyIdsAfterFocus(this.readyIds, sessionId);
   }
 
@@ -79,11 +91,32 @@ export class LiveSessionWatch {
     const transitions = liveTransitions(this.statuses, statuses);
     this.readyIds = nextReadyIds({ readyIds: this.readyIds, transitions, currentStatuses: statuses, focusedSessionId: undefined });
     this.statuses = statuses;
+    const unrestedIds = claudeProcesses.filter(({ isAtRest }) => !isAtRest).map(({ sessionId }) => sessionId);
+    this.followTurns(new Set([...unrestedIds, ...[...statuses].filter(([, status]) => status === "busy").map(([sessionId]) => sessionId)]));
+  }
+
+  private followTurns(activeIds: Set<string>): void {
+    for (const sessionId of this.finishedAtMs.keys()) {
+      if (activeIds.has(sessionId) || !this.statuses.has(sessionId)) {
+        this.finishedAtMs.delete(sessionId);
+      }
+    }
+    for (const sessionId of this.activeIds) {
+      if (!activeIds.has(sessionId) && this.statuses.has(sessionId)) {
+        this.finishedAtMs.set(sessionId, Date.now());
+      }
+    }
+    this.activeIds = activeIds;
   }
 
   private async readClaudeProcesses(): Promise<ClaudeProcessFile[]> {
     const liveFiles = await readClaudeLiveFiles(this.homes.claude);
-    return liveFiles.map(({ pid, sessionId, status }) => ({ pid, sessionId, status: status === "busy" ? "busy" : "idle" }));
+    return liveFiles.map(({ pid, sessionId, status }) => ({
+      pid,
+      sessionId,
+      status: status === "busy" ? "busy" : "idle",
+      isAtRest: status === undefined || status === "idle",
+    }));
   }
 
   private async claudeIdsByTerminalPid(claudeProcesses: ClaudeProcessFile[]): Promise<Map<number, string>> {

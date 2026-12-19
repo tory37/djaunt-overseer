@@ -8,7 +8,7 @@ const PHONE_ID_BYTES = 8;
 const SAVE_LAST_SEEN_EVERY_MS = 60_000;
 const OFFER_LIFETIME_MS = 5 * 60_000;
 
-type SavedPhone = Omit<PairedPhone, "isConnected"> & { tokenHash: string };
+type SavedPhone = Omit<PairedPhone, "isConnected"> & { tokenHash: string; pushToken?: string };
 
 function newSecret(): string {
   return randomBytes(SECRET_BYTES).toString("base64url");
@@ -59,6 +59,31 @@ export class PairedPhones {
     this.phones.set(phoneId, { phoneId, name, tokenHash: hashOf(secret), pairedAtMs: nowMs, lastSeenMs: nowMs });
     this.save();
     return { phoneId, token: `${phoneId}.${secret}` };
+  }
+
+  // One app has one address, so an earlier pairing of the same phone gives it up.
+  setPushToken(phoneId: string, pushToken: string | undefined): void {
+    const phone = this.phones.get(phoneId);
+    if (phone === undefined || phone.pushToken === pushToken) {
+      return;
+    }
+    if (pushToken !== undefined) {
+      this.forgetPushToken(pushToken);
+    }
+    phone.pushToken = pushToken;
+    this.save();
+  }
+
+  forgetPushToken(pushToken: string): void {
+    const owners = [...this.phones.values()].filter((phone) => phone.pushToken === pushToken);
+    owners.forEach((phone) => delete phone.pushToken);
+    if (owners.length > 0) {
+      this.save();
+    }
+  }
+
+  pushTargets(): { phoneId: string; pushToken: string }[] {
+    return [...this.phones.values()].flatMap(({ phoneId, pushToken }) => (typeof pushToken === "string" ? [{ phoneId, pushToken }] : []));
   }
 
   remove(phoneId: string): void {

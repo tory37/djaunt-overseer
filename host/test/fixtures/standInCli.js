@@ -16,6 +16,8 @@ const sessionFile = path.join(home, ".claude", "sessions", `${process.pid}.json`
 const transcriptDir = path.join(home, ".claude", "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-"));
 
 const TOOL_PROMPT = /^use-tool (\S+)$/;
+// Works for so many milliseconds, and then rests or takes the named state.
+const WORK_PROMPT = /^work (\d+)(?: (\w+))?$/;
 // Claude ignores an allow for these that brings no input of its own.
 const TOOLS_THAT_NEED_INPUT = ["AskUserQuestion", "ExitPlanMode"];
 // Set by a test that runs it outside the host: "polite" or "stubborn", which ignores Ctrl+C.
@@ -152,6 +154,12 @@ function submit(prompt) {
   note({ submitted: prompt });
   if (TOOL_PROMPT.test(prompt)) {
     useTool(TOOL_PROMPT.exec(prompt)[1]);
+    return;
+  }
+  if (WORK_PROMPT.test(prompt)) {
+    const [, workMs, endStatus = "idle"] = WORK_PROMPT.exec(prompt);
+    setStatus("busy");
+    setTimeout(() => setStatus(endStatus), Number(workMs));
     return;
   }
   if (prompt === "/exit") {

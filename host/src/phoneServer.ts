@@ -10,6 +10,7 @@ import { LiveConnection } from "./liveConnection";
 import { PairedPhones, PairingDesk } from "./pairedPhones";
 import { LiveEvent, parsePhoneObject, PhoneError, PHONE_PROTOCOL_VERSION, PROTOCOL_HEADER, requireProtocol } from "./phoneProtocol";
 import { PhoneAsks } from "./phoneAsks";
+import { PhoneNotices } from "./phoneNotices";
 import { PhoneSessions } from "./phoneSessions";
 import { MAX_UPLOAD_BYTES, PhoneUploads } from "./phoneUploads";
 import { isSessionId } from "./protocol";
@@ -62,6 +63,7 @@ export interface PhoneServerOptions {
   asks: PhoneAsks;
   takeOvers: TakeOvers;
   uploads: PhoneUploads;
+  notices: PhoneNotices;
   identity: () => TailnetIdentity | undefined;
   refreshSessions: () => Promise<void>;
   refreshUsage: () => Promise<UsageReport>;
@@ -314,6 +316,14 @@ export class PhoneServer {
         return { usage: await this.options.refreshUsage() };
       case "POST /v1/files":
         return this.receiveFile(request, query, permit);
+      case "POST /v1/notifications": {
+        const { token } = await readBody(request);
+        permit.throwIfAborted();
+        return this.options.notices.setPushToken(phoneId, token);
+      }
+      case "POST /v1/notifications/test":
+        await this.options.notices.test(phoneId);
+        return {};
       case "GET /v1/start-options":
         return sessions.startOptions();
       case "POST /v1/sessions": {

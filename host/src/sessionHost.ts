@@ -321,6 +321,11 @@ export class SessionHost {
     return [...this.sessions.values()].map((session) => session.describe()).filter((session) => session !== undefined);
   }
 
+  // Someone has a terminal tab of VS Code in front of them.
+  get isSomeoneAtDesk(): boolean {
+    return this.desk.isSomeoneThere;
+  }
+
   private status(): HostStatus {
     return { buildHash: this.options.buildHash, sessionCount: this.sessions.size, isDraining: this.isDraining, ...this.phones?.describe() };
   }

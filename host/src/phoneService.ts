@@ -1,4 +1,5 @@
 import * as os from "os";
+import * as path from "path";
 import { AgyUsageAnswer, askAgyUsage } from "../../src/agyLimits";
 import { defaultAgyHome } from "../../src/agySessions";
 import { AGY_BINARY_NAME, CODEX_BINARY_NAME, cachedForMs, CLAUDE_BINARY_NAME } from "../../src/aiChoice";
@@ -8,12 +9,14 @@ import { defaultClaudeHome } from "../../src/paths";
 import { UsageReport } from "../../src/usageLimits";
 import { isSameUsage, UsageReader } from "../../src/usageReader";
 import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, snapshotPath, uploadsFolderPath, writePrivateJson } from "./hostFiles";
+import { FirebaseSender, PushSender } from "./firebaseSender";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
 import { PairedPhones, PairingDesk } from "./pairedPhones";
 import { OutsidePrograms, windowsPrograms } from "./outsidePrograms";
 import { ASK_HOLD_LIMIT_MS } from "./permissionHook";
 import { HeldAsk, PhoneAsks } from "./phoneAsks";
+import { PhoneNotices } from "./phoneNotices";
 import { AskOutcome, PhoneAi } from "./phoneProtocol";
 import { PhoneServer } from "./phoneServer";
 import { PhoneSessions } from "./phoneSessions";
@@ -24,11 +27,16 @@ import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
 import { TakeOvers } from "./takeOvers";
 import { CliHomes, TranscriptFiles } from "./transcriptFiles";
 
+// Beside the app's signing key, outside the repo and the host's own folder.
+const FIREBASE_KEY_PATH = path.join(os.homedir(), ".overseer-mobile", "firebase-service-account.json");
 // Not one of the three ports Tailscale Funnel can open to the internet.
 const PHONE_PORT = 47653;
 const LINK_CHECK_MS = 15_000;
 const SESSION_CHECK_MS = 1_500;
 const CHECKS_SKIPPED_WITHOUT_PHONE = 10;
+const CHECKS_SKIPPED_BEFORE_NOTICE = 3;
+// Claude can rest for a moment between two parts of its work.
+const FINISHED_REST_MS = 5_000;
 const USAGE_CHECK_MS = 60_000;
 const PHONE_RETURN_MS = 10_000;
 const INSTALLED_CLIS_CACHE_MS = 5 * 60_000;
@@ -57,6 +65,8 @@ export interface PhoneServiceOptions {
   takeOverCheckMs: number;
   takeOverWaitLimitMs: number;
   takeOverStartLimitMs: number;
+  pushSender?: PushSender;
+  finishedRestMs: number;
   nowMs: () => number;
   log: (message: string) => void;
 }
@@ -90,6 +100,7 @@ export function phoneServiceOptions(): Omit<PhoneServiceOptions, "directory" | "
     takeOverCheckMs: TAKE_OVER_CHECK_MS,
     takeOverWaitLimitMs: TAKE_OVER_WAIT_LIMIT_MS,
     takeOverStartLimitMs: TAKE_OVER_START_LIMIT_MS,
+    finishedRestMs: FINISHED_REST_MS,
     nowMs: Date.now,
   };
 }
@@ -103,6 +114,7 @@ export class PhoneService implements PhoneAccess {
   private readonly usageReader: UsageReader;
   private readonly moves: TakeOvers;
   private readonly uploads: PhoneUploads;
+  private readonly notices: PhoneNotices;
   private snapshot: PublishedSnapshot | undefined;
   private link: TailnetLink | undefined;
   private server: PhoneServer | undefined;
@@ -121,10 +133,17 @@ export class PhoneService implements PhoneAccess {
     this.snapshot = readSnapshot(directory);
     this.usageReader = new UsageReader({ claudeHome: homes.claude, codexHome: homes.codex, askAgy: options.askAgyUsage, nowMs });
     this.watch = new LiveSessionWatch(homes, () => host.hostedSessions());
+    this.notices = new PhoneNotices({
+      phones: this.phones,
+      sender: options.pushSender ?? new FirebaseSender({ keyPath: FIREBASE_KEY_PATH, log: options.log }),
+      onPhoneGone: () => this.asks.phonesChanged(),
+    });
     this.asks = new PhoneAsks({
       holdLimitMs: options.askHoldLimitMs,
       phoneReturnMs: options.phoneReturnMs,
       isPhoneConnected: () => this.link !== undefined && this.phones.count > 0 && (this.server?.liveCount ?? 0) > 0,
+      canNotifyPhone: () => this.link !== undefined && this.notices.canReachPhone,
+      onUnseen: (sessionId) => this.notify("needsAnswer", sessionId),
       sessionIdOf: (session) => {
         const hosted = session.describe();
         return hosted === undefined ? "" : this.watch.currentIdOf(hosted);
@@ -220,6 +239,8 @@ export class PhoneService implements PhoneAccess {
     this.server?.disconnect(phoneId);
     if (this.phones.count === 0) {
       this.asks.releaseAll();
+    } else {
+      this.asks.phonesChanged();
     }
     this.refresh();
   }
@@ -279,6 +300,7 @@ export class PhoneService implements PhoneAccess {
       asks: this.asks,
       takeOvers: this.moves,
       uploads: this.uploads,
+      notices: this.notices,
       identity: () => this.link?.identity,
       refreshSessions: async () => {
         await this.watch.check();
@@ -301,13 +323,29 @@ export class PhoneService implements PhoneAccess {
       await this.applyServer();
       return;
     }
-    if (this.server.liveCount === 0 && this.skippedChecks < CHECKS_SKIPPED_WITHOUT_PHONE) {
+    const skippedWithoutPhone = this.notices.canReachPhone ? CHECKS_SKIPPED_BEFORE_NOTICE : CHECKS_SKIPPED_WITHOUT_PHONE;
+    if (this.server.liveCount === 0 && this.skippedChecks < skippedWithoutPhone) {
       this.skippedChecks += 1;
       return;
     }
     this.skippedChecks = 0;
     await this.watch.check();
     this.pushSessions();
+    this.notifyFinished();
+  }
+
+  // Someone who looks at a session, on a phone or at the computer, doesn't need to hear about it.
+  private notifyFinished(): void {
+    const finishedIds = this.watch.takeFinished(this.options.finishedRestMs);
+    if (finishedIds.length === 0 || (this.server?.liveCount ?? 0) > 0 || this.options.host.isSomeoneAtDesk) {
+      return;
+    }
+    const finished = this.sessions.list().filter(({ sessionId, isHosted, needsAnswer }) => finishedIds.includes(sessionId) && isHosted && !needsAnswer);
+    finished.forEach(({ sessionId }) => this.notify("finished", sessionId));
+  }
+
+  private notify(kind: "needsAnswer" | "finished", sessionId: string): void {
+    void this.notices.notify(kind, sessionId).catch((error: unknown) => this.logFailure(error));
   }
 
   private checkUsage(): void {

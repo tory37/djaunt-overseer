@@ -29,7 +29,7 @@ A failed request answers `{"error": "<code>", "message": "<text to show>"}`.
 | 401 | `unauthorized`: never paired, or revoked. Forget the token and pair again. |
 | 403 | `pairingRefused`, `browserBlocked`, `wrongHost` |
 | 404 | `notFound` |
-| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `chatChanged`, `cantTakeOver`, `takeOverStarted` |
+| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `chatChanged`, `cantTakeOver`, `takeOverStarted`, `cantNotify` |
 | 413 | `tooLarge` |
 | 426 | `updateNeeded`, with `update` (`"phone"` or `"computer"`: the side to update) and the host's `protocol` |
 | 429 | `tooManyRequests` |
@@ -59,6 +59,8 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `POST /v1/sessions/:id/asks/:askId/answer` | `{requestId, decision, message?, answers?}` | `{}` |
 | `GET /v1/usage` | | `{usage}`, up to about 20 seconds later |
 | `POST /v1/files?name=` | The file's bytes | `{path}` |
+| `POST /v1/notifications` | `{token}` | `{canNotify}` |
+| `POST /v1/notifications/test` | `{}` | `{}` |
 | `GET /v1/start-options` | | `{folders, ais, commands}` |
 | `POST /v1/sessions` | `{requestId, folder, cli, name?, prompt?}` | `{sessionId}` |
 | `GET /v1/sessions/:id/messages?before=&limit=` | | `{messages, before, after}` |
@@ -162,7 +164,26 @@ Answers:
 
 Every question needs an answer. With `isMultiSelect: false` that is one option or a text. Otherwise it is any number of options, and a text if wanted.
 
-The first answer wins. `askGone` means the ask was answered, moved or closed already, or belongs to another session. The host holds an ask only while a phone has a live connection, for 2 minutes at most, and never while its VS Code tab is in front. Opening the session's terminal or typing in it moves the ask to the terminal, also when a phone does that. Nothing but an answer ever allows or denies: an ask that ends in any other way is asked in the terminal as usual.
+The first answer wins. `askGone` means the ask was answered, moved or closed already, or belongs to another session. The host holds an ask only while a phone has a live connection or can be notified (see "Notifications"), for 10 minutes at most, and never while its VS Code tab is in front. Opening the session's terminal or typing in it moves the ask to the terminal, also when a phone does that. Nothing but an answer ever allows or denies: an ask that ends in any other way is asked in the terminal as usual.
+
+### Notifications
+
+The host sends them through Firebase, so they arrive while the app is closed and off Tailscale. The computer needs a Firebase service account key in `~/.overseer-mobile/firebase-service-account.json`.
+
+1. `POST /v1/notifications` with the phone's Firebase registration `token`. Send it again whenever Firebase changes it and after pairing. `null` turns them off. `canNotify: false` means the computer has no key yet.
+2. `POST /v1/notifications/test` sends one now. `cantNotify` has the reason when that fails.
+
+Each is a data message, so the app shows it in its own words:
+
+```json
+{"kind": "needsAnswer", "phoneId": "<the phoneId from pairing>", "sessionId": "..."}
+```
+
+- `kind`: `needsAnswer` (Claude asks something that the phone can answer), `finished` (a hosted session's turn ended) or `test`, which has no `sessionId`.
+- `phoneId` tells the app which of its paired computers sent it.
+- Google can read these fields. Nothing a person wrote is ever in them.
+- None is sent while any phone has a live connection. `finished` isn't sent either while someone uses a terminal tab in VS Code.
+- The host forgets a token that Firebase calls dead.
 
 ### Usage limits
 

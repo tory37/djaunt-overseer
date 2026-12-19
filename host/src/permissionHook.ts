@@ -8,7 +8,7 @@ import { isAskDecision, SessionLaunch } from "./protocol";
 
 export const PERMISSION_HOOK_COMMAND = "permission-hook";
 export const ASK_KEY_ENV_VAR = "OVERSEER_ASK_KEY";
-export const ASK_HOLD_LIMIT_MS = 120_000;
+export const ASK_HOLD_LIMIT_MS = 10 * 60_000;
 // Each one ends only if the one before it did not.
 const HOOK_LIMIT_MS = ASK_HOLD_LIMIT_MS + 10_000;
 const CLAUDE_TIMEOUT_SECONDS = (HOOK_LIMIT_MS + 10_000) / 1_000;
