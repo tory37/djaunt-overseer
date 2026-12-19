@@ -54,7 +54,7 @@ import { TakeOverWatcher } from "./takeOverWatcher";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
 import { HostLifecycle } from "./hostLifecycle";
-import { loginEntryNameFor } from "./hostLoginEntry";
+import { startTaskNameFor } from "./hostStartTask";
 import { MobileSwitch } from "./mobileSwitch";
 import { RepoService } from "./repoService";
 import { resolveRepos } from "./repoSet";
@@ -425,7 +425,7 @@ export function activate(context: vscode.ExtensionContext): void {
     new HostLifecycle({
       directory: hostDir(),
       shippedDir: vscode.Uri.joinPath(context.extensionUri, "dist", "host").fsPath,
-      loginEntryName: loginEntryNameFor(hostDir(), usualHostDir()),
+      startTaskName: startTaskNameFor(hostDir(), usualHostDir()),
       log: (message) => log.appendLine(`[mobile] ${message}`),
     }),
   );

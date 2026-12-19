@@ -1,14 +1,13 @@
 import * as fs from "fs";
-import * as path from "path";
+import { hostLockPath } from "./hostFiles";
 
-const LOCK_FILE_NAME = "host.lock";
 const LOCK_WAIT_MS = 5_000;
 const LOCK_POLL_MS = 100;
 // libuv's UV_FS_O_EXLOCK, which Node does not export: Windows lets no other process open the file, and frees it on a crash.
 const OPEN_EXCLUSIVELY = 0x10000000;
 
 export async function lockHostDir(directory: string): Promise<() => void> {
-  const lockPath = path.join(directory, LOCK_FILE_NAME);
+  const lockPath = hostLockPath(directory);
   const exclusiveFlag = process.platform === "win32" ? OPEN_EXCLUSIVELY : 0;
   const deadlineMs = Date.now() + LOCK_WAIT_MS;
   for (;;) {

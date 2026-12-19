@@ -1,12 +1,12 @@
 import * as fs from "fs";
-import { loginCommandLine, startHostHidden, startScriptText } from "../host/src/hiddenStart";
+import { startHostHidden, startIfStoppedCommand, startScriptText } from "../host/src/hiddenStart";
 import { HostConnection } from "../host/src/hostConnection";
 import { readHostEndpoint } from "../host/src/hostEndpoint";
 import { HostBuild, hostLogPath, removeClaudeSettings, startScriptPath } from "../host/src/hostFiles";
 import { HostRequest, HostStatus, PairingOffer } from "../host/src/protocol";
 import { ensureNewestHost, findNodeTools, hasUnfinishedInstall, removeOtherBuilds, removeUnfinishedInstall } from "./hostInstall";
-import { addLoginEntry, removeLoginEntry } from "./hostLoginEntry";
 import { SetupOutcome, withSetupLock } from "./hostSetupLock";
+import { addStartTask, removeStartTask } from "./hostStartTask";
 import { Environment } from "./loginShell";
 import { isProcessAlive } from "./processTable";
 
@@ -19,7 +19,7 @@ const POLL_MS = 100;
 export interface HostLifecycleOptions {
   directory: string;
   shippedDir: string;
-  loginEntryName: string;
+  startTaskName: string;
   environment?: Environment;
   log: (message: string) => void;
 }
@@ -44,11 +44,11 @@ export class HostLifecycle {
   }
 
   remove(): Promise<SetupOutcome> {
-    const { directory, loginEntryName } = this.options;
+    const { directory, startTaskName } = this.options;
     return this.underLock(
       () => false,
       async () => {
-        await removeLoginEntry(loginEntryName);
+        await removeStartTask(startTaskName);
         await this.stopHost();
         await fs.promises.rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       },
@@ -99,7 +99,7 @@ export class HostLifecycle {
   }
 
   private async turnOn(): Promise<void> {
-    const { directory, shippedDir, loginEntryName, environment = process.env, log } = this.options;
+    const { directory, shippedDir, startTaskName, environment = process.env, log } = this.options;
     if ((await this.status())?.isDraining) {
       // A host that is already stopping refuses, and a new one starts below.
       await this.ask({ type: "cancelDrain" }).catch(() => undefined);
@@ -107,13 +107,13 @@ export class HostLifecycle {
     const tools = await findNodeTools(environment);
     const { build, buildDir } = await ensureNewestHost(shippedDir, directory, tools, environment, log);
     fs.writeFileSync(startScriptPath(directory), startScriptText(tools.nodePath, buildDir, directory));
-    await addLoginEntry(loginEntryName, loginCommandLine(directory));
+    await addStartTask(startTaskName, directory, startIfStoppedCommand(directory));
     await this.runBuild(build);
   }
 
   private async turnOff(): Promise<void> {
-    const { directory, loginEntryName } = this.options;
-    await removeLoginEntry(loginEntryName);
+    const { directory, startTaskName } = this.options;
+    await removeStartTask(startTaskName);
     const isHostRunning = (await this.ask({ type: "drain" })) !== undefined;
     if (!isHostRunning) {
       // A running host deletes these after its last session, and a crashed one left them behind.

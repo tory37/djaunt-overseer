@@ -13,7 +13,7 @@ import { claudeSettingsPath, claudeSettingsWithLimitsPath, limitsScriptPath, rea
 import { isolateHostScript } from "../../host/test/isolatedEnvironment";
 import { npmFailureReason } from "../../src/hostInstall";
 import { HostLifecycle } from "../../src/hostLifecycle";
-import { hasLoginEntry, removeLoginEntry } from "../../src/hostLoginEntry";
+import { hasStartTask, removeStartTask } from "../../src/hostStartTask";
 import { isProcessAlive } from "../../src/processTable";
 
 const REPO_DIR = path.join(__dirname, "..", "..");
@@ -27,12 +27,12 @@ let applySwitchScript: string;
 let installEnvironment: NodeJS.ProcessEnv;
 let workDir: string;
 let directory: string;
-let loginEntryName: string;
+let startTaskName: string;
 let logLines: string[];
 const hostPids = new Set<number>();
 
-async function waitUntil(isDone: () => boolean | Promise<boolean>, what: string): Promise<void> {
-  const deadlineMs = Date.now() + 30_000;
+async function waitUntil(isDone: () => boolean | Promise<boolean>, what: string, limitMs = 30_000): Promise<void> {
+  const deadlineMs = Date.now() + limitMs;
   while (!(await isDone())) {
     if (Date.now() > deadlineMs) {
       throw new Error(`Timed out waiting for ${what}`);
@@ -43,7 +43,7 @@ async function waitUntil(isDone: () => boolean | Promise<boolean>, what: string)
 
 function lifecycleOf(changes: { shippedDir?: string; environment?: NodeJS.ProcessEnv } = {}): HostLifecycle {
   const log = (message: string): number => logLines.push(message);
-  return new HostLifecycle({ directory, shippedDir, loginEntryName, environment: installEnvironment, log, ...changes });
+  return new HostLifecycle({ directory, shippedDir, startTaskName, environment: installEnvironment, log, ...changes });
 }
 
 async function hostEndpoint(): Promise<HostEndpoint> {
@@ -113,13 +113,13 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
   beforeEach(() => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), "overseer-switch-é-"));
     directory = path.join(workDir, "host");
-    loginEntryName = `Overseer test ${randomBytes(6).toString("hex")}`;
+    startTaskName = `Overseer test ${randomBytes(6).toString("hex")}`;
     logLines = [];
   });
 
   afterEach(async () => {
     const outcome = await lifecycleOf().remove();
-    await removeLoginEntry(loginEntryName);
+    await removeStartTask(startTaskName);
     fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     expect(outcome).toEqual({ isTurnedOn: false });
     expect([...hostPids].filter(isProcessAlive)).toEqual([]);
@@ -141,25 +141,25 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
     expect(await lifecycle.status()).toBeUndefined();
     expect(await lifecycle.apply(() => false)).toEqual({ isTurnedOn: false });
     expect(fs.existsSync(directory)).toBe(false);
-    expect(await hasLoginEntry(loginEntryName)).toBe(false);
+    expect(await hasStartTask(startTaskName)).toBe(false);
   });
 
   it("installs, starts, drains, cancels the drain, drains again and removes, with no session lost", async () => {
     const lifecycle = lifecycleOf();
     expect(await lifecycle.apply(() => true)).toEqual({ isTurnedOn: true });
-    expect(await hasLoginEntry(loginEntryName)).toBe(true);
+    expect(await hasStartTask(startTaskName)).toBe(true);
     const { pid: hostPid } = await hostEndpoint();
     await expect(lifecycle.offerPairing()).rejects.toThrow("Tailscale isn't installed on this computer.");
     const sessionPid = await startSession("one");
 
     expect(await lifecycle.apply(() => false)).toEqual({ isTurnedOn: false });
-    expect(await hasLoginEntry(loginEntryName)).toBe(false);
+    expect(await hasStartTask(startTaskName)).toBe(false);
     expect(lifecycle.isTurnOffNeeded()).toBe(false);
     expect(await lifecycle.status()).toMatchObject({ isDraining: true, sessionCount: 1 });
     await expect(startSession("refused")).rejects.toThrow(/off/);
 
     expect(await lifecycle.apply(() => true)).toEqual({ isTurnedOn: true });
-    expect(await hasLoginEntry(loginEntryName)).toBe(true);
+    expect(await hasStartTask(startTaskName)).toBe(true);
     expect((await hostEndpoint()).pid).toBe(hostPid);
     expect(await lifecycle.status()).toMatchObject({ isDraining: false, sessionCount: 1 });
     expect(isProcessAlive(sessionPid)).toBe(true);
@@ -178,13 +178,13 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
     expect(await lifecycle.remove()).toEqual({ isTurnedOn: false });
     expect(isProcessAlive(lastSessionPid)).toBe(false);
     expect(fs.existsSync(directory)).toBe(false);
-    expect(await hasLoginEntry(loginEntryName)).toBe(false);
+    expect(await hasStartTask(startTaskName)).toBe(false);
   });
 
   it("installs and starts once when several windows turn it on together", async () => {
     const runs = await Promise.all(
       Array.from({ length: 4 }, () =>
-        promisify(execFile)(process.execPath, [applySwitchScript, directory, shippedDir, loginEntryName, "on"], { env: installEnvironment }),
+        promisify(execFile)(process.execPath, [applySwitchScript, directory, shippedDir, startTaskName, "on"], { env: installEnvironment }),
       ),
     );
     const output = runs.map(({ stdout }) => stdout);
@@ -219,23 +219,32 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
     expect(fs.readdirSync(path.join(directory, "versions"))).toEqual(["updated"]);
   });
 
-  it("starts hidden from the command Windows runs at login, with no administrator rights", async () => {
+  it("is started again by Windows within a minute after a crash, hidden and with no administrator rights", async () => {
+    powershell(`Set-ItemProperty '${RUN_KEY}' '${startTaskName}' 'an earlier version'`);
     const lifecycle = lifecycleOf();
     await lifecycle.apply(() => true);
+    expect(powershell(`(Get-Item '${RUN_KEY}').Property -contains '${startTaskName}'`)).toBe("False");
     const { pid: firstHostPid } = await hostEndpoint();
+
     process.kill(firstHostPid, "SIGKILL");
     await waitUntil(() => !isProcessAlive(firstHostPid), "the first host to stop");
-
-    const loginCommand = powershell(`(Get-ItemProperty '${RUN_KEY}').'${loginEntryName}'`);
-    expect(loginCommand.length).toBeLessThanOrEqual(260);
-    powershell("Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:TEST_LOGIN_COMMAND } | Out-Null", {
-      TEST_LOGIN_COMMAND: loginCommand,
-    });
-    await waitUntil(async () => (await lifecycle.status()) !== undefined, "the login entry to start the host");
+    await waitUntil(async () => (await lifecycle.status()) !== undefined, "Windows to start the host again", 90_000);
     const { pid } = await hostEndpoint();
     expect(pid).not.toBe(firstHostPid);
     await expect(lifecycle.offerPairing()).rejects.toThrow("Tailscale isn't installed on this computer.");
-    expect(powershell(`(Get-Process -Id ${pid}).MainWindowHandle`)).toBe("0");
+    expect(powershell(`$started = Get-Process -Id ${pid}; "$($started.MainWindowHandle) $($started.PriorityClass)"`)).toBe("0 Normal");
+  });
+
+  it("starts no second host while one runs", async () => {
+    await lifecycleOf().apply(() => true);
+    const { pid } = await hostEndpoint();
+    const started = powershell(
+      `schtasks /run /tn '${startTaskName}' | Out-Null; foreach ($i in 1..30) { Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:TEST_HOST_DIR) -and $_.CommandLine.Contains(' serve ') } |
+        ForEach-Object { $_.ProcessId }; Start-Sleep -Milliseconds 100 }`,
+      { TEST_HOST_DIR: directory },
+    );
+    expect([...new Set(started.split(/\s+/))]).toEqual([String(pid)]);
   });
 
   it("names what is missing or failed, and leaves nothing behind", async () => {
@@ -248,7 +257,7 @@ describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () =
     const failureWith = async (environment: NodeJS.ProcessEnv, badShippedDir = shippedDir): Promise<string | undefined> => {
       const { failure } = await lifecycleOf({ environment, shippedDir: badShippedDir }).apply(() => true);
       expect({ failure, isInstalled: fs.existsSync(directory) }).toMatchObject({ isInstalled: false });
-      expect(await hasLoginEntry(loginEntryName)).toBe(false);
+      expect(await hasStartTask(startTaskName)).toBe(false);
       return failure;
     };
     expect(await failureWith({ ...bareEnvironment, PATH: "", Path: "" })).toMatch(/needs Node\.js 22 or later, and it was not found/);

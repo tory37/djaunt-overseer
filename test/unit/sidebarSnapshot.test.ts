@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SessionGroup } from "../../src/grouping";
-import { loginEntryNameFor } from "../../src/hostLoginEntry";
+import { startTaskNameFor } from "../../src/hostStartTask";
 import { previewRunState } from "../../src/sessionPreviewModel";
 import { sidebarSnapshot } from "../../src/sidebarSnapshot";
 
@@ -45,9 +45,9 @@ describe("a session the host runs without a tab", () => {
   });
 });
 
-describe("loginEntryNameFor", () => {
+describe("startTaskNameFor", () => {
   it("keeps a host in another folder away from the real login entry", () => {
-    expect(loginEntryNameFor("C:\\usual", "C:\\usual")).toBe("Overseer Mobile Host");
-    expect(loginEntryNameFor("C:\\test", "C:\\usual")).toMatch(/^Overseer Mobile Host [0-9a-f]{8}$/);
+    expect(startTaskNameFor("C:\\usual", "C:\\usual")).toBe("Overseer Mobile Host");
+    expect(startTaskNameFor("C:\\test", "C:\\usual")).toMatch(/^Overseer Mobile Host [0-9a-f]{8}$/);
   });
 });

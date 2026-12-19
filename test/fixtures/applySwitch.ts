@@ -1,11 +1,11 @@
 import { HostLifecycle } from "../../src/hostLifecycle";
 
-const [directory, shippedDir, loginEntryName, choice] = process.argv.slice(2);
+const [directory, shippedDir, startTaskName, choice] = process.argv.slice(2);
 
 const lifecycle = new HostLifecycle({
   directory,
   shippedDir,
-  loginEntryName,
+  startTaskName,
   log: (message) => console.log(message),
 });
 

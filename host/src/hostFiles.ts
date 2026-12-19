@@ -14,6 +14,7 @@ const APP_FOLDER_NAME = "app";
 const UPLOADS_FOLDER_NAME = "uploads";
 const OWNER_ONLY_FILE_MODE = 0o600;
 const START_SCRIPT_NAME = "start-host.js";
+const LOCK_FILE_NAME = "host.lock";
 
 export interface HostBuild {
   contentHash: string;
@@ -22,6 +23,10 @@ export interface HostBuild {
 
 export function hostLogPath(directory: string): string {
   return path.join(directory, LOG_FILE_NAME);
+}
+
+export function hostLockPath(directory: string): string {
+  return path.join(directory, LOCK_FILE_NAME);
 }
 
 export function startScriptPath(directory: string): string {
