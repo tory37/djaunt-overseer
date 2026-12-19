@@ -182,11 +182,45 @@ function submit(prompt) {
   }
 }
 
+// As Claude asks before it starts in a folder for the first time: on No, and drawn again in place for each key.
+const asksForTrust = fs.existsSync(path.join(process.cwd(), ".untrusted"));
+let trustChoice = asksForTrust ? "no" : undefined;
+
+function drawTrustQuestion() {
+  const choice = (name, text) => ` ${trustChoice === name ? "\u276f" : " "} ${text}`;
+  const lines = ["\u2500".repeat(40), " Trust this folder?", "", ` ${process.cwd()}`, "", " Files here can run code without asking. Learn more", ""];
+  const choices = [choice("no", "No, exit"), choice("yes", "Yes, I trust this folder"), "", " enter to confirm \u00b7 esc to cancel"];
+  process.stdout.write(`\x1b[2J\x1b[H${[...lines, ...choices].join("\r\n")}`);
+}
+
+function receiveTrustKey(typed) {
+  if (typed === "\x1b[B" || typed === "\x1b[A") {
+    trustChoice = trustChoice === "no" ? "yes" : "no";
+    drawTrustQuestion();
+  } else if (typed === "\r") {
+    note({ trust: trustChoice });
+    if (trustChoice === "no") {
+      process.exit(1);
+    }
+    trustChoice = undefined;
+    process.stdout.write("\x1b[2J\x1b[H");
+    begin();
+  }
+}
+
+function begin() {
+  setStatus("idle");
+  process.stdout.write(`\x1b[?2004h\u276f yes\r\nan earlier answer\r\n${isAskingPermission ? QUESTION : "\u276f "}`);
+}
+
 note({ writes: sessionId, otherWriters: otherWriters(), args, askKey: process.env.OVERSEER_ASK_KEY });
-setStatus("idle");
 process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
-process.stdout.write(`\x1b[?2004h\u276f yes\r\nan earlier answer\r\n${isAskingPermission ? QUESTION : "\u276f "}`);
+if (asksForTrust) {
+  drawTrustQuestion();
+} else {
+  begin();
+}
 let draft = "";
 let drawnRows = 1;
 let unread = "";
@@ -244,6 +278,10 @@ function receive(key, pasted) {
 
 process.stdin.on("data", (typed) => {
   note({ typed });
+  if (trustChoice !== undefined) {
+    receiveTrustKey(typed);
+    return;
+  }
   unread += typed;
   // A long paste arrives in parts.
   if (unread.lastIndexOf("\x1b[200~") > unread.lastIndexOf("\x1b[201~")) {

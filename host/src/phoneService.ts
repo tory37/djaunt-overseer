@@ -26,6 +26,7 @@ import { AskContent, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice }
 import { PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
 import { TakeOvers } from "./takeOvers";
+import { TrustQuestions } from "./trustQuestions";
 import { CliHomes, TranscriptFiles } from "./transcriptFiles";
 
 // Beside the app's signing key, outside the repo and the host's own folder.
@@ -120,6 +121,7 @@ export class PhoneService implements PhoneAccess {
   private readonly uploads: PhoneUploads;
   private readonly notices: PhoneNotices;
   private readonly signIn: ClaudeSignIn;
+  private readonly trustQuestions: TrustQuestions;
   private snapshot: PublishedSnapshot | undefined;
   private link: TailnetLink | undefined;
   private server: PhoneServer | undefined;
@@ -160,6 +162,14 @@ export class PhoneService implements PhoneAccess {
         this.pushSessions();
       },
       onClosed: (closed) => this.server?.push({ type: "askClosed", ...closed }),
+    });
+    this.trustQuestions = new TrustQuestions({
+      hostedSessions: () => host.hostedSessions(),
+      sessionOf: (sessionId) => host.sessionOf(sessionId),
+      hasClaudeStarted: (hosted) => this.watch.statusOf(this.watch.currentIdOf(hosted)) !== undefined,
+      isInFront: (session) => host.isInFront(session),
+      hold: (session, content) => this.asks.hold(session, content),
+      log: options.log,
     });
     this.sessions = new PhoneSessions({
       host,
@@ -355,6 +365,7 @@ export class PhoneService implements PhoneAccess {
     }
     this.skippedChecks = 0;
     await this.watch.check();
+    await this.trustQuestions.check();
     this.pushSessions();
     this.notifyFinished();
   }

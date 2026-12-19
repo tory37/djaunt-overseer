@@ -158,6 +158,7 @@ An ask is a permission request or a question from a hosted Claude session. Codex
 - `isCut: true`: the input is too long to send whole, and the cut fields have `isCut` too. Such an ask can be denied, but to allow it the user must open the terminal (`askTooLong`).
 - The text can come from a hostile file. The host replaces characters that are invisible or change the reading order with a mark such as `⟨U+202E⟩`. It does not mark letters that only look like other letters. Show everything as plain text, never as Markdown or links.
 - `agentName` is the subagent that asks, or `null`.
+- Before Claude starts in a folder for the first time, it asks whether to trust it. That comes as a `permission` with the `toolName` `Trust this folder`. `allow` trusts the folder for good, and `deny` ends the session.
 
 Answers:
 

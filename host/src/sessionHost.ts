@@ -287,7 +287,7 @@ export class SessionHost {
     if (session !== undefined) {
       session.askCount += 1;
     }
-    const isAtDesk = session !== undefined && this.desk.isAnyInFront(session.describe()?.clientPids ?? []);
+    const isAtDesk = session !== undefined && this.isInFront(session);
     const held = session === undefined || isAtDesk || this.isDraining ? undefined : this.phones?.holdAsk(session, content);
     if (held === undefined) {
       client.send({ type: "reply", requestId });
@@ -324,6 +324,10 @@ export class SessionHost {
   // Someone has a terminal tab of VS Code in front of them.
   get isSomeoneAtDesk(): boolean {
     return this.desk.isSomeoneThere;
+  }
+
+  isInFront(session: HostSession): boolean {
+    return this.desk.isAnyInFront(session.describe()?.clientPids ?? []);
   }
 
   private status(): HostStatus {

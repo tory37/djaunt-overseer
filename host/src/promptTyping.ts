@@ -32,7 +32,7 @@ export function withoutKeyPresses(text: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/\t/g, "  ").replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, "");
 }
 
-function withoutLayout(text: string): string {
+export function withoutLayout(text: string): string {
   return text.replace(LAYOUT_CHARACTERS, "");
 }
 

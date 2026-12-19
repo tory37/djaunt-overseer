@@ -35,6 +35,7 @@ export interface Answer {
 }
 
 export interface CliNote {
+  trust?: string;
   cli: string;
   pid: number;
   cwd: string;
