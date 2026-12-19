@@ -73,10 +73,10 @@ export interface CarriedOptions {
   startMode: string | undefined;
 }
 
-// Claude runs as its own program, or as a script in Node when npm installed it. An update renames a running claude.exe.
+// Claude runs as its own program, or as a script in Node when npm installed it. An update renames a running claude.exe, to claude.exe.old.<time>.<pid>.
 export function claudeArgumentsOf(programPath: string, commandLine: string[]): string[] | undefined {
   const programName = path.win32.basename(programPath).toLowerCase();
-  if (/^claude\.exe(\.old(\.\d+)?)?$/.test(programName)) {
+  if (/^claude\.exe(\.old(\.\d+)*)?$/.test(programName)) {
     return commandLine.slice(1);
   }
   const isClaudeScript = /[\\/]@anthropic-ai[\\/]claude-code[\\/][^\\/]+\.(js|mjs|cjs)$/i.test(commandLine[1] ?? "");

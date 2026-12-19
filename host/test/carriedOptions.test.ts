@@ -39,6 +39,8 @@ describe("the program", () => {
   it("is Claude by its own name, or by npm's folder in Node", () => {
     expect(claudeArgumentsOf("C:\\bin\\claude.exe", ["claude", "--verbose"])).toEqual(["--verbose"]);
     expect(claudeArgumentsOf("C:\\bin\\claude.exe.old.1767323041", ["claude"])).toEqual([]);
+    expect(claudeArgumentsOf("C:\\bin\\claude.exe.old.1797626482733.38764", ["claude"])).toEqual([]);
+    expect(claudeArgumentsOf("C:\\bin\\claude.exe.old.1797626482733.evil.exe", ["claude"])).toBeUndefined();
     const script = "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js";
     expect(claudeArgumentsOf("C:\\node\\node.exe", ["node", script, "-c"])).toEqual(["-c"]);
     expect(claudeArgumentsOf("C:\\node\\node.exe", ["node", "server.js", script])).toBeUndefined();
