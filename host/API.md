@@ -15,7 +15,7 @@ Every request and the WebSocket upgrade need these headers:
 | `Authorization` | `Bearer <token>` (not for `POST /v1/pair`) |
 | `X-Overseer-Protocol` | `1` |
 | `Host` | The name or address from the pairing code, with the port. HTTP clients set it. |
-| `Content-Type` | `application/json`, on a request with a body |
+| `Content-Type` | `application/json`, on a request with a body. `application/octet-stream` for a file. |
 
 Never send `Origin` or any `Sec-Fetch-*` header: the host takes the sender for a browser and answers 403. Some WebSocket clients add `Origin` by themselves, so remove it.
 
@@ -58,6 +58,7 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `GET /v1/asks` | | `{asks}` |
 | `POST /v1/sessions/:id/asks/:askId/answer` | `{requestId, decision, message?, answers?}` | `{}` |
 | `GET /v1/usage` | | `{usage}`, up to about 20 seconds later |
+| `POST /v1/files?name=` | The file's bytes | `{path}` |
 | `GET /v1/start-options` | | `{folders, ais, commands}` |
 | `POST /v1/sessions` | `{requestId, folder, cli, name?, prompt?}` | `{sessionId}` |
 | `GET /v1/sessions/:id/messages?before=&limit=` | | `{messages, before, after}` |
@@ -122,6 +123,17 @@ Then send `when`:
 ### Prompting
 
 Up to 100,000 characters. Control characters are removed. It replaces a draft in the session's prompt box. The host types the prompt and presses Enter only once it has proved that the prompt box holds it, which can take some seconds. `notAtPrompt` means the session is asking something, such as a permission, or is still starting: offer its terminal. While an ask is pending, every prompt gets `notAtPrompt`.
+
+### Files
+
+`POST /v1/files?name=<name>` saves a file on the computer, for a prompt to name. It needs no session, so it also works before a new one.
+
+- The answer's `path` is absolute. Put it in the prompt's text between backticks: ``Look at `C:\...\photo.png` ``. Claude Code turns a bare path to a picture into an attachment, and the host could then not prove that the prompt box holds the prompt.
+- Up to 50 MB, otherwise `tooLarge`. `Content-Length` is optional. The upload breaks off after 60 seconds without data.
+- The host changes a name that Windows can't store, so use the name at the end of `path`.
+- Sending a file again saves a second copy, which does no harm. An upload that broke off leaves nothing behind.
+- The files are kept for 30 days, in `uploads` in the host's data directory. Nothing opens or runs them by itself.
+- A host that doesn't know this request answers `notFound`: Overseer on the computer needs an update.
 
 ### Asks
 
@@ -247,4 +259,4 @@ The host pings every 20 seconds and drops a connection that doesn't answer. Clos
 
 ## Limits
 
-Per phone: bursts of 60 requests, then 20 a second, and bursts of 300 live messages, then 100 a second. A body is up to 512 KB, a live message up to 256 KB.
+Per phone: bursts of 60 requests, then 20 a second, and bursts of 300 live messages, then 100 a second. A body is up to 512 KB (a file: 50 MB), a live message up to 256 KB.

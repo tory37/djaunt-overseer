@@ -11,6 +11,7 @@ const PHONES_FILE_NAME = "phones.json";
 const CLAUDE_SETTINGS_FILE_NAME = "claude-settings.json";
 const CLAUDE_SETTINGS_WITH_LIMITS_FILE_NAME = "claude-settings-limits.json";
 const APP_FOLDER_NAME = "app";
+const UPLOADS_FOLDER_NAME = "uploads";
 const OWNER_ONLY_FILE_MODE = 0o600;
 const START_SCRIPT_NAME = "start-host.js";
 
@@ -55,6 +56,10 @@ export function removeClaudeSettings(directory: string): void {
 
 export function appFolderPath(directory: string): string {
   return path.join(directory, APP_FOLDER_NAME);
+}
+
+export function uploadsFolderPath(directory: string): string {
+  return path.join(directory, UPLOADS_FOLDER_NAME);
 }
 
 // A reader never sees a half-written file.

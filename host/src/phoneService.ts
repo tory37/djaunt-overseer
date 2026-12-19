@@ -7,7 +7,7 @@ import { defaultCodexHome } from "../../src/codexSessions";
 import { defaultClaudeHome } from "../../src/paths";
 import { UsageReport } from "../../src/usageLimits";
 import { isSameUsage, UsageReader } from "../../src/usageReader";
-import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, snapshotPath, writePrivateJson } from "./hostFiles";
+import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, snapshotPath, uploadsFolderPath, writePrivateJson } from "./hostFiles";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
 import { PairedPhones, PairingDesk } from "./pairedPhones";
@@ -17,6 +17,7 @@ import { HeldAsk, PhoneAsks } from "./phoneAsks";
 import { AskOutcome, PhoneAi } from "./phoneProtocol";
 import { PhoneServer } from "./phoneServer";
 import { PhoneSessions } from "./phoneSessions";
+import { PhoneUploads } from "./phoneUploads";
 import { AskContent, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
 import { PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
@@ -101,6 +102,7 @@ export class PhoneService implements PhoneAccess {
   private readonly sessions: PhoneSessions;
   private readonly usageReader: UsageReader;
   private readonly moves: TakeOvers;
+  private readonly uploads: PhoneUploads;
   private snapshot: PublishedSnapshot | undefined;
   private link: TailnetLink | undefined;
   private server: PhoneServer | undefined;
@@ -115,6 +117,7 @@ export class PhoneService implements PhoneAccess {
     const { directory, host, homes, nowMs } = options;
     this.phones = new PairedPhones(phonesPath(directory), nowMs);
     this.desk = new PairingDesk(nowMs);
+    this.uploads = new PhoneUploads(uploadsFolderPath(directory), nowMs);
     this.snapshot = readSnapshot(directory);
     this.usageReader = new UsageReader({ claudeHome: homes.claude, codexHome: homes.codex, askAgy: options.askAgyUsage, nowMs });
     this.watch = new LiveSessionWatch(homes, () => host.hostedSessions());
@@ -165,6 +168,7 @@ export class PhoneService implements PhoneAccess {
     }
     const { port, linkCheckMs, findTailscale: find, log } = this.options;
     this.link = new TailnetLink({ port, checkMs: linkCheckMs, findTailscale: find, log });
+    this.uploads.removeOld();
     this.refresh();
     this.sessionTimer = setInterval(() => void this.checkSessions().catch((error: unknown) => this.logFailure(error)), this.options.sessionCheckMs);
     this.usageTimer = setInterval(() => this.checkUsage(), this.options.usageCheckMs);
@@ -274,6 +278,7 @@ export class PhoneService implements PhoneAccess {
       sessions: this.sessions,
       asks: this.asks,
       takeOvers: this.moves,
+      uploads: this.uploads,
       identity: () => this.link?.identity,
       refreshSessions: async () => {
         await this.watch.check();

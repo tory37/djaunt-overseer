@@ -11,6 +11,7 @@ import { PairedPhones, PairingDesk } from "./pairedPhones";
 import { LiveEvent, parsePhoneObject, PhoneError, PHONE_PROTOCOL_VERSION, PROTOCOL_HEADER, requireProtocol } from "./phoneProtocol";
 import { PhoneAsks } from "./phoneAsks";
 import { PhoneSessions } from "./phoneSessions";
+import { MAX_UPLOAD_BYTES, PhoneUploads } from "./phoneUploads";
 import { isSessionId } from "./protocol";
 import { RequestLedger } from "./requestLedger";
 import { TailnetIdentity } from "./tailnetLink";
@@ -24,6 +25,8 @@ const APP_RELEASE_PATH = "/v1/app";
 const APP_APK_PATH = "/v1/app/apk";
 const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
 const APK_STALL_LIMIT_MS = 60_000;
+const UPLOAD_CONTENT_TYPE = "application/octet-stream";
+const UPLOAD_STALL_LIMIT_MS = 60_000;
 const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume|take-over|take-over\/cancel)$/;
 const ASK_PATH = /^\/v1\/sessions\/([^/]+)\/asks\/([\w-]+)\/answer$/;
 const MAX_HEADER_BYTES = 8 * 1024;
@@ -33,7 +36,9 @@ const MAX_LIVE_MESSAGE_BYTES = 256 * 1024;
 const MAX_CONNECTIONS = 128;
 const MAX_LIVE_CONNECTIONS_PER_PHONE = 4;
 const HEADERS_TIMEOUT_MS = 10_000;
-const REQUEST_TIMEOUT_MS = 20_000;
+const BODY_TIMEOUT_MS = 20_000;
+// Long enough for the largest file over a slow phone connection. Every other body has the shorter limit.
+const REQUEST_TIMEOUT_MS = 30 * 60_000;
 const TIMEOUT_CHECK_MS = 2_000;
 const MAX_PHONE_NAME_CHARS = 60;
 const DEFAULT_PAGE_SIZE = 50;
@@ -56,6 +61,7 @@ export interface PhoneServerOptions {
   sessions: PhoneSessions;
   asks: PhoneAsks;
   takeOvers: TakeOvers;
+  uploads: PhoneUploads;
   identity: () => TailnetIdentity | undefined;
   refreshSessions: () => Promise<void>;
   refreshUsage: () => Promise<UsageReport>;
@@ -90,6 +96,7 @@ async function readBody(request: http.IncomingMessage, maxBytes = MAX_BODY_BYTES
   }
   const chunks: Buffer[] = [];
   let sizeBytes = 0;
+  const deadline = setTimeout(() => request.destroy(), BODY_TIMEOUT_MS);
   try {
     for await (const chunk of request) {
       sizeBytes += (chunk as Buffer).length;
@@ -100,6 +107,8 @@ async function readBody(request: http.IncomingMessage, maxBytes = MAX_BODY_BYTES
     }
   } catch (error) {
     throw error instanceof PhoneError ? error : new PhoneError("badRequest", "The request broke off");
+  } finally {
+    clearTimeout(deadline);
   }
   return parsePhoneObject(Buffer.concat(chunks).toString("utf8"));
 }
@@ -303,6 +312,8 @@ export class PhoneServer {
         return { asks: asks.list() };
       case "GET /v1/usage":
         return { usage: await this.options.refreshUsage() };
+      case "POST /v1/files":
+        return this.receiveFile(request, query, permit);
       case "GET /v1/start-options":
         return sessions.startOptions();
       case "POST /v1/sessions": {
@@ -373,6 +384,24 @@ export class PhoneServer {
       await pipeline(fs.createReadStream(published.apkPath), response, { signal: permit });
     } catch {
       response.destroy();
+    }
+  }
+
+  private async receiveFile(request: http.IncomingMessage, query: URLSearchParams, permit: AbortSignal): Promise<object> {
+    const name = query.get("name");
+    if (name === null || headerOf(request, "content-type") !== UPLOAD_CONTENT_TYPE) {
+      throw new PhoneError("badRequest", "A file needs a name and a binary body");
+    }
+    if (Number(headerOf(request, "content-length") ?? 0) > MAX_UPLOAD_BYTES) {
+      throw new PhoneError("tooLarge", "A file can be up to 50 MB");
+    }
+    request.setTimeout(UPLOAD_STALL_LIMIT_MS, () => request.destroy());
+    try {
+      return { path: await this.options.uploads.save(name, request, permit) };
+    } catch (error) {
+      throw request.complete || error instanceof PhoneError ? error : new PhoneError("badRequest", "The upload broke off");
+    } finally {
+      request.setTimeout(0);
     }
   }
 

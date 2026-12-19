@@ -16,6 +16,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -222,7 +223,7 @@ private fun Unlocked(
                     Header(row?.title ?: "Chat", back, sub = { row?.let { Metadata(it, waiting) } }, menu = { actions = true })
                     ChatBody(chat, nav.draft(pc.id), { nav.edit(pc.id, it) }, actions, { actions = false },
                         { nav.go(Page.Terminal) }, pair, models.updates::checkNow, back, name,
-                        requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts)
+                        requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts, nav.viewModelScope)
                 }
                 Page.Terminal -> {
                     val terminal = if (canConnect) remember(pc.id, id) { models.terminal(id) } else null

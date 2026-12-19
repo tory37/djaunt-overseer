@@ -1,6 +1,7 @@
 package com.djaunt.overseer.mobile.api
 
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -26,14 +27,19 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 
 private val JSON_TYPE = "application/json".toMediaType()
+private val FILE_TYPE = "application/octet-stream".toMediaType()
 private const val CONNECT_TIMEOUT_SECONDS = 10L
 private const val READ_TIMEOUT_SECONDS = 20L
 // Typing a long prompt and waiting for a suspended session to end both take their time.
 private const val ACTION_READ_TIMEOUT_SECONDS = 90L
 private const val PING_SECONDS = 20L
-private const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
+private const val TRANSFER_BUFFER_BYTES = 64 * 1024
+// A phone connection can stand still for a while in the middle of a file.
+private const val UPLOAD_STALL_SECONDS = 60L
+private const val MAX_UPLOAD_BYTES = 50L * 1024 * 1024
 private const val NORMAL_CLOSURE = 1000
 private const val REVOKED_CLOSE_CODE = 4001
 
@@ -53,6 +59,10 @@ class HostClient(private val router: HostRouter) {
         .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
     private val actionHttp = http.newBuilder().readTimeout(ACTION_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
+    private val uploadHttp = http.newBuilder()
+        .writeTimeout(UPLOAD_STALL_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(UPLOAD_STALL_SECONDS, TimeUnit.SECONDS)
+        .build()
     private val liveHttp = http.newBuilder().pingInterval(PING_SECONDS, TimeUnit.SECONDS).build()
 
     suspend fun pair(host: HostAddress, secret: String, phoneName: String): PairAnswer {
@@ -86,6 +96,11 @@ class HostClient(private val router: HostRouter) {
         }
 
         override suspend fun prompt(sessionId: String, request: PromptRequest) = act(sessionId, "prompt", body = bodyOf(request))
+
+        override suspend fun uploadFile(name: String, open: () -> InputStream, onProgress: (Long) -> Unit): String {
+            val request = request("/v1/files") { addQueryParameter("name", name) }.post(FileBody(open, onProgress)).build()
+            return uploadHttp.exchange(request) { decode<UploadAnswer>(it) }.path
+        }
 
         override suspend fun answer(ask: PhoneAsk, request: AnswerRequest) =
             act(ask.sessionId, "asks", ask.askId, "answer", body = bodyOf(request))
@@ -157,6 +172,42 @@ class HostClient(private val router: HostRouter) {
 
 private inline fun <reified T> bodyOf(content: T): RequestBody = HostJson.encodeToString(content).toRequestBody(JSON_TYPE)
 
+/** Why a file couldn't leave the phone, as an IOException because OkHttp ends the request cleanly only for those. */
+private class UploadStopped(val failure: HostFailure, cause: Exception? = null) : IOException(cause)
+
+/** Its length is never promised: the app that holds the file can be wrong about it. */
+private class FileBody(private val open: () -> InputStream, private val onProgress: (Long) -> Unit) : RequestBody() {
+    override fun contentType() = FILE_TYPE
+
+    override fun writeTo(sink: BufferedSink) {
+        val input = readingFile(open)
+        input.use {
+            val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
+            var sentBytes = 0L
+            while (true) {
+                val readBytes = readingFile { input.read(buffer) }
+                if (readBytes < 0) {
+                    return
+                }
+                sentBytes += readBytes
+                if (sentBytes > MAX_UPLOAD_BYTES) {
+                    throw UploadStopped(HostFailure.FileTooLarge)
+                }
+                sink.write(buffer, 0, readBytes)
+                sink.flush()
+                onProgress(sentBytes)
+            }
+        }
+    }
+
+    // The app that holds the file runs here, and can throw anything, such as a SecurityException.
+    private fun <T> readingFile(read: () -> T): T = try {
+        read()
+    } catch (error: Exception) {
+        throw UploadStopped(HostFailure.FileUnreadable, error)
+    }
+}
+
 private inline fun <reified T> decode(response: Response): T = try {
     HostJson.decodeFromString(response.body!!.string())
 } catch (error: SerializationException) {
@@ -165,7 +216,7 @@ private inline fun <reified T> decode(response: Response): T = try {
 
 private fun Response.copyTo(output: OutputStream, onProgress: (Long) -> Unit) {
     val input = body!!.byteStream()
-    val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
+    val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
     var receivedBytes = 0L
     while (true) {
         val readBytes = input.read(buffer)
@@ -191,7 +242,8 @@ private suspend fun <T> OkHttpClient.exchange(request: Request, read: (Response)
     val call = newCall(request)
     continuation.invokeOnCancellation { call.cancel() }
     call.enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(HostException(HostFailure.Unreachable, e))
+        override fun onFailure(call: Call, e: IOException) =
+            continuation.resumeWithException(HostException((e as? UploadStopped)?.failure ?: HostFailure.Unreachable, e))
 
         override fun onResponse(call: Call, response: Response) {
             val result = runCatching {

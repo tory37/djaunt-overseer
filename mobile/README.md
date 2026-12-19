@@ -102,6 +102,24 @@ Home groups sessions that need an answer under **Needs you**. The helmet faces f
 
 `AskUiTest` exercises the safety gates and draft handling with a recording screen model. `PhoneTest` captures the Comic states and six-theme reviews in portrait, landscape and at 200% text. On a phone, check TalkBack announcements and reading order, rotation with the keyboard open, insets, and the live helmet transition.
 
+### Files for a prompt
+
+`ChatState.attachments` go with the next prompt. `attach` uploads them at once, through `FileTray`, which outlives the chat screen.
+
+| State | `status` | Samples, and what to show |
+| --- | --- | --- |
+| Arrived | `Ready` | `chatWithFile`, `chatWithManyFiles`: the name, the size and Remove |
+| On its way | `Uploading(sentBytes)` | `chatWithUploads`: how far it is. `sizeBytes` can be null or wrong. Remove ends it. |
+| Failed | `Failed(failure)` | `chatWithFailedUploads`: the reason, Retry and Remove |
+
+- Tap **Attach files** (+) beside Quick commands. **Photos** opens Android's photo picker for images and videos. **Files** opens the document picker for any file type. Select one or more files, up to 50 MB each. Neither picker needs a storage permission. Cancel to keep the draft and list unchanged.
+- `ui/AttachmentPicker.kt` registers both launchers in the chat, outside the sheet. The PC and session own the saved launcher keys across app lock and rotation. It reads metadata with `ContentFile.of` on an I/O thread and sends the batch to the original model's `attach`.
+- `ui/AttachedFiles.kt` shows a scrollable list above the field. Uploads show a percentage and a bar for positive sizes, or bytes sent otherwise. Retry a failure or remove the file. Files over 50 MB can only be removed.
+- Send follows `canSend(text)`. Files alone are enough once all uploads finish. `sendPrompt` adds the paths on the computer to the text and clears the list. While Stop is visible you can attach files for the next prompt.
+- Leaving and reopening the session keeps its files in memory. An ask, a read-only session or a suspended session hides the composer. Drafts and the tray do not survive process death.
+
+`AttachmentUiTest` exercises the controls and picker results with sample models. `PhoneTest` records the sheet, uploads and failures across six themes, plus single and multiple ready files in Comic. On a phone, check both system pickers, multi-select, URI access after unlocking and rotating, upload and retry against a paired PC, TalkBack, and the keyboard in both orientations at 200% text.
+
 ### Usage limits
 
 Each `UsageCard` is one AI, with a `UsageRow` per window. All times are on the phone's clock already, and `ageMs` updates every 30 seconds.

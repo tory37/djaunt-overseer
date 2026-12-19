@@ -149,7 +149,7 @@ fun Field(value: String, edit: (String) -> Unit, hint: String, modifier: Modifie
         singleLine = lines == 1, maxLines = lines, enabled = enabled,
     ) { input ->
         Box(contentAlignment = if (lines > 1) Alignment.TopStart else Alignment.CenterStart) {
-            if (value.isEmpty()) Text(hint, color = colors.muted)
+            if (value.isEmpty()) Text(hint, color = colors.muted, maxLines = lines, overflow = TextOverflow.Ellipsis)
             input()
         }
     }
@@ -198,6 +198,8 @@ fun HostFailure.messageForUser() = when (this) {
     HostFailure.Revoked -> "This phone was removed on the PC. Pair it again."
     HostFailure.AppTooOld -> "Update this app to reconnect."
     HostFailure.HostTooOld -> "Update Overseer on the PC, then try again."
+    HostFailure.FileUnreadable -> "This phone can’t read that file. Pick it again."
+    HostFailure.FileTooLarge -> "That file is over 50 MB."
     is HostFailure.Refused -> message
 }
 

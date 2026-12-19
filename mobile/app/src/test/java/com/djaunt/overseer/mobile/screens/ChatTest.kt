@@ -52,7 +52,7 @@ class ChatTest {
     private fun TestScope.openChat(pc: ConnectionFixture, firstPage: ChatPage): ChatViewModel {
         pc.api.addPage(null, firstPage)
         pc.api.connections.last().open(listOf(phoneSession(SESSION)))
-        return ChatViewModel(pc.pcId!!, SESSION, pc.api, pc.connection, pc.outbox, pc.askDesk).also { runCurrent() }
+        return ChatViewModel(pc.pcId!!, SESSION, pc.api, pc.connection, pc.outbox, pc.askDesk, pc.fileTray).also { runCurrent() }
     }
 
     private fun TestScope.receive(pc: ConnectionFixture, event: LiveEvent) {
@@ -137,7 +137,7 @@ class ChatTest {
     @Test
     fun aLoadThatFailsIsTriedAgain() = withComputer { pc ->
         pc.api.connections.last().open(listOf(phoneSession(SESSION)))
-        val chat = ChatViewModel(pc.pcId!!, SESSION, pc.api, pc.connection, pc.outbox, pc.askDesk)
+        val chat = ChatViewModel(pc.pcId!!, SESSION, pc.api, pc.connection, pc.outbox, pc.askDesk, pc.fileTray)
         runCurrent()
         assertEquals(ChatStatus.Loading, chat.state.value.status)
         pc.api.addPage(null, page("m1"))

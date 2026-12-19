@@ -228,6 +228,40 @@ class PhoneTest {
         homeAndChat("-landscape")
     }
 
+    private fun attachmentThemes(suffix: String = "") {
+        nav.chat("1")
+        show()
+        OverseerTheme.entries.forEach { design ->
+            compose.runOnIdle {
+                theme = design
+                chat.state.value = ready
+            }
+            icon("Attach files")
+            shot("attach-sheet$suffix")
+            icon("Close")
+            shot("uploads$suffix") { chat.state.value = ready.copy(attachments = SampleData.chatWithUploads.attachments) }
+            shot("failed-uploads$suffix") { chat.state.value = ready.copy(attachments = SampleData.chatWithFailedUploads.attachments) }
+        }
+    }
+
+    @Test fun attachmentThemesPortrait() = attachmentThemes()
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun attachmentThemesDoubleText() {
+        scale = 2f
+        attachmentThemes("-large")
+    }
+
+    @Test @Config(qualifiers = "w915dp-h412dp-land-mdpi")
+    fun attachmentThemesLandscape() = attachmentThemes("-landscape")
+
+    @Test fun attachmentStates() {
+        nav.chat("1")
+        show()
+        shot("file") { chat.state.value = ready.copy(attachments = SampleData.chatWithFile.attachments) }
+        shot("many-files") { chat.state.value = ready.copy(attachments = SampleData.chatWithManyFiles.attachments) }
+    }
+
     private fun askShot(name: String, state: ChatState) {
         compose.runOnIdle {
             if (nav.page != Page.Chat) nav.chat("1")

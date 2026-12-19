@@ -7,6 +7,8 @@ import com.djaunt.overseer.mobile.api.QuestionAnswer
 import com.djaunt.overseer.mobile.api.UsageGap
 import com.djaunt.overseer.mobile.connection.AskDesk
 import com.djaunt.overseer.mobile.connection.AskStatus
+import com.djaunt.overseer.mobile.connection.AttachmentStatus
+import com.djaunt.overseer.mobile.connection.FileTray
 import com.djaunt.overseer.mobile.connection.HostConnection
 import com.djaunt.overseer.mobile.connection.PromptOutbox
 import com.djaunt.overseer.mobile.pairing.PairedPc
@@ -31,6 +33,7 @@ import com.djaunt.overseer.mobile.screens.UsageState
 import com.djaunt.overseer.mobile.screens.UsageViewModel
 import com.djaunt.overseer.mobile.update.hexOf
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -69,6 +72,7 @@ class HostEndToEndTest {
     private lateinit var connection: HostConnection
     private lateinit var outbox: PromptOutbox
     private lateinit var askDesk: AskDesk
+    private lateinit var fileTray: FileTray
 
     @Before
     fun start() {
@@ -77,6 +81,7 @@ class HostEndToEndTest {
         connection = HostConnection(store, ::apiOf, isActive, MutableStateFlow(true), scope)
         outbox = PromptOutbox(scope, apiOf = { apiOf(selectedPc()) })
         askDesk = AskDesk(scope, connection, apiOf = { apiOf(selectedPc()) })
+        fileTray = FileTray(scope, apiOf = { apiOf(selectedPc()) })
     }
 
     @After
@@ -182,6 +187,30 @@ class HostEndToEndTest {
     }
 
     @Test
+    fun sendsAFileWithAPrompt() {
+        pair()
+        rig.run("publishSidebar")
+        val newSession = NewSessionViewModel(apiOf(selectedPc()))
+        newSession.state.awaitState("the options") { it.options == OptionsStatus.Ready }
+        newSession.start()
+        val started = newSession.state.awaitState("the session") { it.start is StartStatus.Started }.start as StartStatus.Started
+        val chat = openChat(started.sessionId)
+        chat.state.awaitState("the empty chat") { it.status == ChatStatus.Empty }
+
+        val content = ByteArray(3_000_000) { (it * 31).toByte() }
+        chat.attach(listOf(TestFile("Café & photo #1.png", content)))
+        val attached = chat.state.awaitState("the upload") { it.canSend("") }.attachments.single()
+        val path = (attached.status as AttachmentStatus.Ready).path
+        assertEquals("Café & photo #1.png", File(path).name)
+        assertTrue(content.contentEquals(File(path).readBytes()))
+
+        chat.sendPrompt("look at this")
+        chat.state.awaitState("the answer") { it.items.size == 2 && it.outgoing.isEmpty() && it.attachments.isEmpty() }
+        val prompt = rig.run("submittedPrompts").jsonArray.single().jsonPrimitive.content
+        assertTrue(prompt.startsWith("look at this") && prompt.endsWith("`$path`"))
+    }
+
+    @Test
     fun usesACodeOnceAndDownloadsTheOfferedApp() {
         val link = pair()
         val again = PairingViewModel(store, "Phone", ::redeem)
@@ -225,7 +254,7 @@ class HostEndToEndTest {
 
     private fun selectedPc() = store.state.value.selected!!
 
-    private fun openChat(sessionId: String) = ChatViewModel(selectedPc().id, sessionId, apiOf(selectedPc()), connection, outbox, askDesk)
+    private fun openChat(sessionId: String) = ChatViewModel(selectedPc().id, sessionId, apiOf(selectedPc()), connection, outbox, askDesk, fileTray)
 
     private fun addMessages(texts: List<String>) =
         rig.run("addMessages", "sessionId" to JsonPrimitive(OLD_SESSION), "texts" to JsonArray(texts.map(::JsonPrimitive)))

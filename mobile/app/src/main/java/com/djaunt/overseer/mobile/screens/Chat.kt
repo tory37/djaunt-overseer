@@ -19,11 +19,16 @@ import com.djaunt.overseer.mobile.api.TakeOverRequest
 import com.djaunt.overseer.mobile.api.TakeOverTime
 import com.djaunt.overseer.mobile.connection.AskCard
 import com.djaunt.overseer.mobile.connection.AskDesk
+import com.djaunt.overseer.mobile.connection.Attachment
+import com.djaunt.overseer.mobile.connection.AttachmentStatus
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
+import com.djaunt.overseer.mobile.connection.FileTray
 import com.djaunt.overseer.mobile.connection.HostConnection
 import com.djaunt.overseer.mobile.connection.LiveChannel
 import com.djaunt.overseer.mobile.connection.OutgoingPrompt
+import com.djaunt.overseer.mobile.connection.PickedFile
 import com.djaunt.overseer.mobile.connection.PromptOutbox
+import com.djaunt.overseer.mobile.connection.promptWithFiles
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -71,6 +76,7 @@ sealed interface TakeOverAdvice {
  * [session] is null until the list has it. [connectionFailure] is set while the chat can't be kept up to date.
  * [pendingAction] is on its way to the computer, and [actionFailure] is how the last one failed.
  * [asks] is what Claude waits for in this session, oldest first, and for a moment how each one ended.
+ * [attachments] go with the next prompt.
  */
 data class ChatState(
     val status: ChatStatus = ChatStatus.Loading,
@@ -86,14 +92,28 @@ data class ChatState(
     val commands: List<SavedCommand> = emptyList(),
     val asks: List<AskCard> = emptyList(),
     val takeOverAdvice: TakeOverAdvice = TakeOverAdvice.Checking,
-)
+    val attachments: List<Attachment> = emptyList(),
+) {
+    /** Files alone are enough for a prompt, but every one must have arrived. */
+    fun canSend(text: String) =
+        (text.isNotBlank() || attachments.isNotEmpty()) && attachments.all { it.status is AttachmentStatus.Ready }
+}
 
 interface ChatScreenModel {
     val state: StateFlow<ChatState>
 
     fun loadOlder()
 
+    /** Sends [ChatState.attachments] with it. Does nothing while [ChatState.canSend] is false. */
     fun sendPrompt(text: String)
+
+    /** Uploads them at once. */
+    fun attach(files: List<PickedFile>)
+
+    fun retryAttachment(attachmentId: String)
+
+    /** Also ends its upload. */
+    fun removeAttachment(attachmentId: String)
 
     fun retryPrompt(promptId: String)
 
@@ -155,6 +175,7 @@ class ChatViewModel(
     private val connection: HostConnection,
     private val outbox: PromptOutbox,
     private val askDesk: AskDesk,
+    private val fileTray: FileTray,
 ) : ViewModel(), ChatScreenModel {
     private val feed = MutableStateFlow<ChatFeed?>(null)
     private val progress = MutableStateFlow(ChatProgress())
@@ -169,6 +190,8 @@ class ChatViewModel(
     override val state: StateFlow<ChatState> =
         combine(feed, progress, sessionAndFailure, outbox.prompts, askDesk.cards) { feed, progress, (session, failure), prompts, asks ->
             stateOf(feed, progress, session, failure, prompts, asks)
+        }.combine(fileTray.attachments) { state, attachments ->
+            state.copy(attachments = attachments.filter { it.pcId == pcId && isThisSession(it.sessionId) })
         }.stateIn(viewModelScope, SharingStarted.Eagerly, ChatState())
 
     init {
@@ -195,10 +218,19 @@ class ChatViewModel(
     }
 
     override fun sendPrompt(text: String) {
-        if (text.isNotBlank()) {
-            outbox.send(pcId, sessionId, text)
+        val current = state.value
+        if (current.canSend(text)) {
+            val paths = current.attachments.map { (it.status as AttachmentStatus.Ready).path }
+            current.attachments.forEach { fileTray.remove(it.id) }
+            outbox.send(pcId, sessionId, promptWithFiles(text, paths))
         }
     }
+
+    override fun attach(files: List<PickedFile>) = fileTray.add(pcId, sessionId, files)
+
+    override fun retryAttachment(attachmentId: String) = fileTray.retry(attachmentId)
+
+    override fun removeAttachment(attachmentId: String) = fileTray.remove(attachmentId)
 
     override fun retryPrompt(promptId: String) = outbox.retry(promptId)
 
@@ -318,6 +350,9 @@ class ChatViewModel(
         event is LiveEvent.Error -> if (event.code == HostErrorCode.NotFound) WatchEnd.SessionGone else WatchEnd.Failed
         else -> null
     }
+
+    private fun isThisSession(id: String) =
+        id == sessionId || connection.sessions.value?.find { it.hasId(sessionId) }?.hasId(id) == true
 
     private fun confirmShown(messages: List<ChatMessage>) {
         val session = connection.sessions.value?.find { it.hasId(sessionId) }

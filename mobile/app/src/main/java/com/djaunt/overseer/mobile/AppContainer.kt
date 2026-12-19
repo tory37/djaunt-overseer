@@ -10,6 +10,7 @@ import com.djaunt.overseer.mobile.api.HostClient
 import com.djaunt.overseer.mobile.api.HostRouter
 import com.djaunt.overseer.mobile.api.TailscaleWatch
 import com.djaunt.overseer.mobile.connection.AskDesk
+import com.djaunt.overseer.mobile.connection.FileTray
 import com.djaunt.overseer.mobile.connection.HostConnection
 import com.djaunt.overseer.mobile.connection.PromptOutbox
 import com.djaunt.overseer.mobile.lock.AppLock
@@ -52,6 +53,7 @@ class AppContainer(context: Context) {
     private val outbox = PromptOutbox(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
 
     private val askDesk = AskDesk(scope, connection, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
+    private val fileTray = FileTray(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
 
     val updater = AppUpdater(
         preferences = context.getSharedPreferences("updates", Context.MODE_PRIVATE),
@@ -83,7 +85,7 @@ class AppContainer(context: Context) {
     /** This and the next three are for the selected computer, and null when it has to be paired again. */
     fun chat(sessionId: String): ChatViewModel? {
         val pc = store.state.value.selected ?: return null
-        return apiOf(pc)?.let { ChatViewModel(pc.id, sessionId, it, connection, outbox, askDesk) }
+        return apiOf(pc)?.let { ChatViewModel(pc.id, sessionId, it, connection, outbox, askDesk, fileTray) }
     }
 
     fun newSession(): NewSessionViewModel? = selectedApi()?.let { NewSessionViewModel(it) }

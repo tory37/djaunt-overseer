@@ -26,6 +26,7 @@ fun CommandSheet(
     confirm: String,
     dismiss: () -> Unit,
     submit: (String) -> Unit,
+    canSubmit: (String) -> Boolean = { true },
 ) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val command = commands.find { it.name == selected }
@@ -46,7 +47,7 @@ fun CommandSheet(
                     }, parameter, Modifier.fillMaxWidth())
                 }
                 Text(prompt, color = palette.text, style = type.body)
-                val ready = prompt.isNotBlank() && command.parameters.all { !values[it].isNullOrBlank() }
+                val ready = prompt.isNotBlank() && canSubmit(prompt) && command.parameters.all { !values[it].isNullOrBlank() }
                 Action(confirm, Modifier.fillMaxWidth(), primary = true, enabled = ready) {
                     dismiss()
                     submit(prompt)
