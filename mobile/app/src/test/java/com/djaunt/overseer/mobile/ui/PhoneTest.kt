@@ -18,6 +18,8 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.*
 import com.djaunt.overseer.mobile.api.*
+import com.djaunt.overseer.mobile.connection.AskCard
+import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.lock.*
 import com.djaunt.overseer.mobile.pairing.PairingProblem
@@ -136,6 +138,93 @@ class PhoneTest {
     fun landscape() {
         show()
         homeAndChat("-landscape")
+    }
+
+    private fun askShot(name: String, state: ChatState) {
+        compose.runOnIdle {
+            if (nav.page != Page.Chat) nav.chat("1")
+            chat.state.value = state.copy(hasOlder = false)
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(600)
+        shot(name)
+    }
+
+    private fun oneQuestion(index: Int): ChatState {
+        val ask = SampleData.questionAsk
+        return SampleData.chatWithQuestion.copy(asks = listOf(AskCard(ask.copy(
+            askId = "question-$index", questions = listOf(ask.questions[index]),
+        ))))
+    }
+
+    private fun askThemes(suffix: String = "") {
+        show()
+        OverseerTheme.entries.forEach {
+            compose.runOnIdle { theme = it }
+            askShot("approval$suffix", SampleData.chatWithPermission)
+            tap("Allow…")
+            compose.onNodeWithText("Allow once").assertExists()
+            compose.mainClock.advanceTimeBy(600)
+            shot("confirm$suffix")
+            icon("Close")
+            compose.onNodeWithText("Allow once").assertDoesNotExist()
+            askShot("question$suffix", oneQuestion(0))
+        }
+    }
+
+    @Test fun askThemesPortrait() = askThemes()
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun askThemesDoubleText() {
+        scale = 2f
+        askThemes("-large")
+    }
+
+    @Test @Config(qualifiers = "w915dp-h412dp-land-mdpi")
+    fun askThemesLandscape() = askThemes("-landscape")
+
+    @Test fun askStates() {
+        show()
+        shot("ask-home") {
+            val rows = SampleData.sessions.map { it.copy(needsAnswer = it.sessionId == "1") }
+            sessions.state.value = SampleData.sessionList.copy(groups = sessionGroupsOf(rows, emptySet()))
+        }
+        val permission = SampleData.permissionAsk
+        val question = SampleData.questionAsk
+        fun waiting(ask: PhoneAsk) = SampleData.chatWithPermission.copy(asks = listOf(AskCard(ask)))
+        fun closed(ask: PhoneAsk, outcome: AskOutcome, here: Boolean) = SampleData.chatWithAllowedAsk.copy(
+            asks = listOf(AskCard(ask, AskStatus.Closed(outcome, isByThisPhone = here))),
+        )
+        val plan = permission.copy(
+            toolName = "ExitPlanMode",
+            fields = listOf(AskField("plan", "### Retry policy\n\n- Stop at **five** attempts.\n- Test the last attempt.")),
+        )
+        val longCommand = "npm test -- " + "src/refunds/".repeat(140) + "last.test.ts"
+        val states = mapOf(
+            "cut" to SampleData.chatWithCutPermission,
+            "marked" to SampleData.chatWithHostilePermission,
+            "long" to waiting(permission.copy(fields = listOf(AskField("command", longCommand)))),
+            "plan" to waiting(plan),
+            "unknown" to waiting(PhoneAsk.Unknown("new", "1", permission.askedAtMs, permission.folder)),
+            "queue" to SampleData.chatWithPermission.copy(asks = listOf(AskCard(permission), AskCard(question))),
+            "sending" to SampleData.chatSendingAnswer,
+            "failed" to SampleData.chatWithFailedAnswer,
+            "offline" to SampleData.chatWithPermission.copy(connectionFailure = HostFailure.Unreachable),
+            "allowed" to SampleData.chatWithAllowedAsk,
+            "denied" to closed(permission, AskOutcome.Denied, true),
+            "answered" to closed(question, AskOutcome.Answered, true),
+            "elsewhere" to SampleData.chatWithAskAnsweredOnPc,
+            "terminal" to SampleData.chatWithAskInTerminal,
+            "expired" to SampleData.chatWithExpiredAsk,
+            "unknown-outcome" to closed(permission, AskOutcome.Unknown, false),
+            "questions" to SampleData.chatWithQuestion,
+            "multiple" to oneQuestion(1),
+            "single" to oneQuestion(0),
+        )
+        states.forEach { (name, state) -> askShot("ask-$name", state) }
+        compose.onNode(hasSetTextAction()).performTextInput("Keep five tries for timeouts only.")
+        compose.onNodeWithText("Answer").assertIsEnabled()
+        shot("ask-free")
     }
 
     @Test fun listStatesAndSettings() {
