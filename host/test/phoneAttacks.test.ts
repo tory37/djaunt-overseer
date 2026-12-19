@@ -37,6 +37,8 @@ describe("tokens", () => {
       ["GET", "/v1/status"],
       ["GET", "/v1/sessions"],
       ["GET", "/v1/start-options"],
+      ["GET", "/v1/app"],
+      ["GET", "/v1/app/apk"],
       ["POST", "/v1/sessions"],
       ["GET", `/v1/sessions/${SESSION_ID}/messages`],
       ["POST", `/v1/sessions/${SESSION_ID}/prompt`],

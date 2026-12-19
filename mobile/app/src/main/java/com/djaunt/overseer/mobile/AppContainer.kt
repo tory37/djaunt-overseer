@@ -1,0 +1,94 @@
+package com.djaunt.overseer.mobile
+
+import android.content.Context
+import android.os.Build
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import com.djaunt.overseer.mobile.api.HostApi
+import com.djaunt.overseer.mobile.api.HostClient
+import com.djaunt.overseer.mobile.api.HostRouter
+import com.djaunt.overseer.mobile.api.TailscaleWatch
+import com.djaunt.overseer.mobile.connection.HostConnection
+import com.djaunt.overseer.mobile.connection.PromptOutbox
+import com.djaunt.overseer.mobile.lock.AppLock
+import com.djaunt.overseer.mobile.lock.LockGate
+import com.djaunt.overseer.mobile.lock.canAskPhoneOwner
+import com.djaunt.overseer.mobile.pairing.PairedPc
+import com.djaunt.overseer.mobile.pairing.PairedPcStore
+import com.djaunt.overseer.mobile.pairing.TokenCipher
+import com.djaunt.overseer.mobile.screens.ChatViewModel
+import com.djaunt.overseer.mobile.screens.NewSessionViewModel
+import com.djaunt.overseer.mobile.screens.PairingViewModel
+import com.djaunt.overseer.mobile.screens.PcListViewModel
+import com.djaunt.overseer.mobile.screens.SessionListViewModel
+import com.djaunt.overseer.mobile.screens.TerminalViewModel
+import com.djaunt.overseer.mobile.theme.ThemeChoice
+import com.djaunt.overseer.mobile.update.AndroidAppInstaller
+import com.djaunt.overseer.mobile.update.AppUpdater
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+
+/** Everything that lives as long as the app, and the view models its screens ask for. */
+class AppContainer(context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val tailscale = TailscaleWatch(context)
+    private val client = HostClient(HostRouter(isTailscaleOn = { tailscale.isOn.value }))
+    private val store = PairedPcStore(File(context.noBackupFilesDir, "paired-pcs.json"), TokenCipher())
+    private val isInFront = MutableStateFlow(false)
+
+    val theme = ThemeChoice(preferences)
+    val appLock = AppLock(preferences, canAskOwner = { canAskPhoneOwner(context) })
+
+    private val isUsable = combine(isInFront, appLock.state) { isInFront, lock -> isInFront && lock.gate == LockGate.Open }
+    private val connection = HostConnection(store, ::apiOf, isUsable, tailscale.isOn, scope)
+    private val outbox = PromptOutbox(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
+
+    val updater = AppUpdater(
+        preferences = context.getSharedPreferences("updates", Context.MODE_PRIVATE),
+        downloadDir = File(context.cacheDir, "updates"),
+        installer = AndroidAppInstaller(context),
+        selectedApi = { store.state.value.selected?.let(::apiOf) },
+        scope = scope,
+    )
+
+    /** Call once, when the app starts. */
+    fun followAppLifecycle() = ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) {
+            isInFront.value = true
+            updater.onAppOpened()
+        }
+
+        override fun onStop(owner: LifecycleOwner) {
+            isInFront.value = false
+            appLock.onAppHidden()
+        }
+    })
+
+    fun pairing() = PairingViewModel(store, Build.MODEL) { offer, phoneName -> client.pair(offer.host, offer.secret, phoneName) }
+
+    fun pcList() = PcListViewModel(store, connection)
+
+    fun sessionList() = SessionListViewModel(store, connection)
+
+    /** This and the next two are for the selected computer, and null when it has to be paired again. */
+    fun chat(sessionId: String): ChatViewModel? {
+        val pc = store.state.value.selected ?: return null
+        return apiOf(pc)?.let { ChatViewModel(pc.id, sessionId, it, connection, outbox) }
+    }
+
+    fun newSession(): NewSessionViewModel? = selectedApi()?.let { NewSessionViewModel(it) }
+
+    fun terminal(sessionId: String): TerminalViewModel? = selectedApi()?.let { TerminalViewModel(sessionId, it, connection) }
+
+    private fun selectedApi(): HostApi? = store.state.value.selected?.let(::apiOf)
+
+    private fun apiOf(pc: PairedPc): HostApi? = store.tokenOf(pc.id)?.let { client.apiOf(pc.host, it) }
+
+    private fun pcWithId(pcId: String) = store.state.value.pcs.find { it.id == pcId }
+}

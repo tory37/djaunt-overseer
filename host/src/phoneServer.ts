@@ -1,6 +1,9 @@
+import * as fs from "fs";
 import * as http from "http";
 import * as net from "net";
+import { pipeline } from "stream/promises";
 import { WebSocketServer } from "ws";
+import { readPublishedApp } from "./appRelease";
 import { isCursor, readChatPage } from "./chatReader";
 import { LiveConnection } from "./liveConnection";
 import { PairedPhones, PairingDesk } from "./pairedPhones";
@@ -14,6 +17,10 @@ import { TokenBucket } from "./tokenBucket";
 const LOCAL_ADDRESS = "127.0.0.1";
 const LIVE_PATH = "/v1/live";
 const PAIR_PATH = "/v1/pair";
+const APP_RELEASE_PATH = "/v1/app";
+const APP_APK_PATH = "/v1/app/apk";
+const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
+const APK_STALL_LIMIT_MS = 60_000;
 const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume)$/;
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_BODY_BYTES = 512 * 1024;
@@ -39,6 +46,7 @@ const REFUSAL_SEND_MS = 1_000;
 export interface PhoneServerOptions {
   port: number;
   computerName: string;
+  appFolder: string;
   phones: PairedPhones;
   desk: PairingDesk;
   sessions: PhoneSessions;
@@ -169,11 +177,11 @@ export class PhoneServer {
 
   private async answer(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
     let status = 200;
-    let body: object;
+    let body: object | undefined;
     try {
       this.requireAppRequest(request);
       const { pathname, searchParams } = urlOf(request);
-      body = request.method === "POST" && pathname === PAIR_PATH ? await this.pair(request) : await this.route(request, pathname, searchParams);
+      body = request.method === "POST" && pathname === PAIR_PATH ? await this.pair(request) : await this.route(request, response, pathname, searchParams);
     } catch (error) {
       const phoneError = asPhoneError(error);
       if (phoneError.code === "internal") {
@@ -182,6 +190,9 @@ export class PhoneServer {
       ({ httpStatus: status, body } = phoneError);
       // The rest of a refused body is never read, so the connection can't be used again.
       response.setHeader("Connection", "close");
+    }
+    if (body === undefined) {
+      return;
     }
     const content = JSON.stringify(body);
     response.writeHead(status, {
@@ -241,10 +252,25 @@ export class PhoneServer {
     return { phoneId, token, computerName: this.options.computerName, protocol: PHONE_PROTOCOL_VERSION };
   }
 
-  private async route(request: http.IncomingMessage, pathname: string, query: URLSearchParams): Promise<object> {
+  // Undefined means the answer was streamed instead.
+  private async route(
+    request: http.IncomingMessage,
+    response: http.ServerResponse,
+    pathname: string,
+    query: URLSearchParams,
+  ): Promise<object | undefined> {
     const phoneId = this.requirePhone(request);
     const permit = this.permitOf(phoneId);
     this.rememberSocket(phoneId, request.socket);
+    // An app too old for this host must still be able to update itself.
+    if (request.method === "GET" && pathname === APP_RELEASE_PATH) {
+      const published = await readPublishedApp(this.options.appFolder);
+      return { release: published?.release ?? null };
+    }
+    if (request.method === "GET" && pathname === APP_APK_PATH) {
+      await this.sendApk(response, permit);
+      return undefined;
+    }
     requireProtocol(headerOf(request, PROTOCOL_HEADER));
     const { sessions, refreshSessions, computerName } = this.options;
     const [, encodedId, action] = SESSION_PATH.exec(pathname) ?? [];
@@ -280,6 +306,26 @@ export class PhoneServer {
         return this.afterChange(sessions.resume(this.sessionIdFrom(encodedId), permit).then(() => ({})));
       default:
         throw new PhoneError("notFound", "There is no such request");
+    }
+  }
+
+  private async sendApk(response: http.ServerResponse, permit: AbortSignal): Promise<void> {
+    const published = await readPublishedApp(this.options.appFolder);
+    if (published === undefined) {
+      throw new PhoneError("notFound", "The computer has no app to install");
+    }
+    permit.throwIfAborted();
+    response.setTimeout(APK_STALL_LIMIT_MS);
+    response.writeHead(200, {
+      "Content-Type": APK_CONTENT_TYPE,
+      "Content-Length": published.release.sizeBytes,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    try {
+      await pipeline(fs.createReadStream(published.apkPath), response, { signal: permit });
+    } catch {
+      response.destroy();
     }
   }
 

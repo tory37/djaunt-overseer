@@ -1,0 +1,139 @@
+package com.djaunt.overseer.mobile.sample
+
+import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.lock.AppLockScreenModel
+import com.djaunt.overseer.mobile.lock.AppLockState
+import com.djaunt.overseer.mobile.lock.LockGate
+import com.djaunt.overseer.mobile.lock.OwnerCheck
+import com.djaunt.overseer.mobile.screens.ChatScreenModel
+import com.djaunt.overseer.mobile.screens.ChatState
+import com.djaunt.overseer.mobile.screens.NewSessionScreenModel
+import com.djaunt.overseer.mobile.screens.NewSessionState
+import com.djaunt.overseer.mobile.screens.PairingScreenModel
+import com.djaunt.overseer.mobile.screens.PairingState
+import com.djaunt.overseer.mobile.screens.PcListScreenModel
+import com.djaunt.overseer.mobile.screens.PcListState
+import com.djaunt.overseer.mobile.screens.SessionGroupKind
+import com.djaunt.overseer.mobile.screens.SessionListScreenModel
+import com.djaunt.overseer.mobile.screens.SessionListState
+import com.djaunt.overseer.mobile.screens.TerminalOutput
+import com.djaunt.overseer.mobile.screens.TerminalScreenModel
+import com.djaunt.overseer.mobile.screens.TerminalStatus
+import com.djaunt.overseer.mobile.update.UpdateScreenModel
+import com.djaunt.overseer.mobile.update.UpdateState
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
+
+// Each shows one state and needs no computer. Only what a form or a list does by itself works.
+
+class SamplePairing(initial: PairingState = PairingState.Waiting) : PairingScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun scanned(text: String) = Unit
+
+    override fun enterByHand(address: String, code: String) = Unit
+
+    override fun startOver() {
+        state.value = PairingState.Waiting
+    }
+}
+
+class SamplePcList(initial: PcListState = SampleData.pcList) : PcListScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun select(pcId: String) = state.update { list -> PcListState(list.pcs.map { it.copy(isSelected = it.id == pcId) }) }
+
+    override fun rename(pcId: String, name: String) =
+        state.update { list -> PcListState(list.pcs.map { if (it.id == pcId) it.copy(name = name) else it }) }
+
+    override fun unpair(pcId: String) = state.update { list -> PcListState(list.pcs.filter { it.id != pcId }) }
+}
+
+class SampleSessionList(initial: SessionListState = SampleData.sessionList) : SessionListScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun retry() = Unit
+
+    override fun toggleGroup(kind: SessionGroupKind) = state.update { list ->
+        list.copy(groups = list.groups.map { if (it.kind == kind) it.copy(isCollapsed = !it.isCollapsed) else it })
+    }
+
+    override fun search(query: String) = state.update { it.copy(query = query) }
+}
+
+class SampleChat(initial: ChatState = SampleData.chat) : ChatScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun loadOlder() = Unit
+
+    override fun sendPrompt(text: String) = Unit
+
+    override fun retryPrompt(promptId: String) = Unit
+
+    override fun discardPrompt(promptId: String) = state.update { chat -> chat.copy(outgoing = chat.outgoing.filter { it.id != promptId }) }
+
+    override fun stop() = Unit
+
+    override fun suspendSession() = Unit
+
+    override fun resume() = Unit
+
+    override fun dismissActionFailure() = state.update { it.copy(actionFailure = null) }
+
+    override fun loadCommands() = Unit
+
+    override fun retryConnection() = Unit
+}
+
+class SampleNewSession(initial: NewSessionState = SampleData.newSession) : NewSessionScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun loadOptions() = Unit
+
+    override fun chooseFolder(folder: String) = state.update { it.copy(folder = folder) }
+
+    override fun chooseAi(ai: Ai) = state.update { it.copy(ai = ai) }
+
+    override fun setName(name: String) = state.update { it.copy(name = name) }
+
+    override fun setPrompt(prompt: String) = state.update { it.copy(prompt = prompt) }
+
+    override fun start() = Unit
+}
+
+class SampleTerminal(initial: TerminalStatus = TerminalStatus.Attached) : TerminalScreenModel {
+    override val status = MutableStateFlow(initial)
+    override val output: Flow<TerminalOutput> = flowOf(TerminalOutput.Replace(SampleData.TERMINAL_SCREEN))
+
+    override fun attach(cols: Int, rows: Int) = Unit
+
+    override fun resize(cols: Int, rows: Int) = Unit
+
+    override fun type(text: String) = true
+
+    override fun detach() = Unit
+}
+
+class SampleUpdates(initial: UpdateState = SampleData.update) : UpdateScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun checkNow() = Unit
+
+    override fun dismissCheckResult() = state.update { it.copy(checkResult = null) }
+
+    override fun notNow() = state.update { it.copy(isOffered = false) }
+
+    override fun install() = Unit
+
+    override fun cancelDownload() = Unit
+}
+
+class SampleAppLock(initial: AppLockState = AppLockState(isEnabled = false, gate = LockGate.Open, canAsk = true)) : AppLockScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun setEnabled(isEnabled: Boolean) = state.update { it.copy(isEnabled = isEnabled) }
+
+    override suspend fun unlock(ownerCheck: OwnerCheck) = state.update { it.copy(gate = LockGate.Open) }
+}

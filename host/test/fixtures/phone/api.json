@@ -45,7 +45,16 @@
       "after": "0123abcd-172"
     },
     "POST /v1/sessions": { "sessionId": "codex-launch-0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e60" },
-    "POST /v1/sessions/:id/stop": {}
+    "POST /v1/sessions/:id/stop": {},
+    "GET /v1/app": {
+      "release": {
+        "versionCode": 8,
+        "versionName": "1.0.8",
+        "sizeBytes": 6,
+        "sha256": "9d0f4f6bd8b6ab9d8c0aa4c8ed14bd5e0f1a06f0e9d8b50a3ab1f9c7a0ee7d1b",
+        "notes": [{ "versionCode": 8, "versionName": "1.0.8", "text": "Faster reconnects." }]
+      }
+    }
   },
   "errors": {
     "unauthorized": { "status": 401, "body": { "error": "unauthorized", "message": "This phone isn't paired with the computer" } },

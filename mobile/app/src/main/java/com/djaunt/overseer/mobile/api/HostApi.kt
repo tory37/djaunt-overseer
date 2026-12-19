@@ -1,0 +1,40 @@
+package com.djaunt.overseer.mobile.api
+
+import java.io.OutputStream
+import kotlinx.coroutines.flow.Flow
+
+/** One computer's API, as this phone. Every call throws [HostException] when it fails. */
+interface HostApi {
+    suspend fun startOptions(): StartOptions
+
+    suspend fun start(request: StartRequest): String
+
+    suspend fun messages(sessionId: String, before: String? = null): ChatPage
+
+    suspend fun prompt(sessionId: String, request: PromptRequest)
+
+    suspend fun stop(sessionId: String)
+
+    suspend fun suspendSession(sessionId: String)
+
+    suspend fun resume(sessionId: String)
+
+    suspend fun appRelease(): AppRelease?
+
+    suspend fun downloadApp(output: OutputStream, onProgress: (receivedBytes: Long) -> Unit)
+
+    /** Opens the live connection while collected. It never completes: it throws [HostException] when the connection ends. */
+    fun live(): Flow<LiveSignal>
+}
+
+sealed interface LiveSignal {
+    /** [send] answers false when the connection is already over. */
+    data class Opened(val send: (LiveRequest) -> Boolean) : LiveSignal
+
+    data class Received(val event: LiveEvent) : LiveSignal
+}
+
+/** Its text never shows the token, so it can't end up in a log. */
+class AccessToken(val value: String) {
+    override fun toString() = "AccessToken"
+}

@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { pathToFileURL } from "url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chatMessagesOfLine } from "../src/chatMessages";
 import { ChatMessage, PHONE_AIS, PHONE_PROTOCOL_VERSION, PhoneAi, pairingLink } from "../src/phoneProtocol";
@@ -80,6 +81,10 @@ describe("the sample API messages", () => {
       sessions: [{ sessionId: SAVED_SESSION_ID, title: "Fix the build", state: "suspended", status: "Blocked", cli: "claude", folder }],
       sessionCommands: [{ name: "Triage", prompt: "Triage {ticket link}" }],
     });
+    const { publishRelease } = await import(pathToFileURL(path.join(__dirname, "..", "..", "mobile", "scripts", "releaseFolder.mjs")).href);
+    const apkSource = path.join(rig.workDir, "built.apk");
+    fs.writeFileSync(apkSource, "an apk");
+    await publishRelease({ appDir: path.join(rig.directory, "app"), apkSource, versionCode: 8, versionName: "1.0.8", text: "Faster reconnects." });
     const started = await phone.startSession({ cli: "codex" });
     const answers: Record<string, Answer> = {
       "POST /v1/pair": paired,
@@ -87,6 +92,7 @@ describe("the sample API messages", () => {
       "GET /v1/status": await phone.get("/v1/status"),
       "GET /v1/sessions": await phone.get("/v1/sessions"),
       "GET /v1/start-options": await phone.get("/v1/start-options"),
+      "GET /v1/app": await phone.get("/v1/app"),
       "GET /v1/sessions/:id/messages": await phone.get(`/v1/sessions/${SAVED_SESSION_ID}/messages`),
       "POST /v1/sessions/:id/stop": await phone.post(`/v1/sessions/${started.body.sessionId}/stop`),
     };

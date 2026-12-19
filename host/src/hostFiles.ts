@@ -7,6 +7,7 @@ export const BUILD_FILE_NAME = "build.json";
 const LOG_FILE_NAME = "host.log";
 const SNAPSHOT_FILE_NAME = "sidebar.json";
 const PHONES_FILE_NAME = "phones.json";
+const APP_FOLDER_NAME = "app";
 const OWNER_ONLY_FILE_MODE = 0o600;
 const START_SCRIPT_NAME = "start-host.js";
 
@@ -29,6 +30,10 @@ export function snapshotPath(directory: string): string {
 
 export function phonesPath(directory: string): string {
   return path.join(directory, PHONES_FILE_NAME);
+}
+
+export function appFolderPath(directory: string): string {
+  return path.join(directory, APP_FOLDER_NAME);
 }
 
 // A reader never sees a half-written file.

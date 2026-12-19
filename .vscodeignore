@@ -2,6 +2,7 @@ src/**
 test/**
 host/**
 mobile-design/**
+mobile/**
 node_modules/**
 .vscode/**
 *.mjs

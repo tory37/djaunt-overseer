@@ -4,7 +4,7 @@ import { AGY_BINARY_NAME, CODEX_BINARY_NAME, cachedForMs, CLAUDE_BINARY_NAME } f
 import { resolveAgyCommand, resolveCliBinary } from "../../src/cliBinaries";
 import { defaultCodexHome } from "../../src/codexSessions";
 import { defaultClaudeHome } from "../../src/paths";
-import { phonesPath, PublishedSnapshot, readSnapshot, snapshotPath, writePrivateJson } from "./hostFiles";
+import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, snapshotPath, writePrivateJson } from "./hostFiles";
 import { LiveSessionWatch } from "./liveSessionWatch";
 import { PairedPhones, PairingDesk } from "./pairedPhones";
 import { PhoneAi } from "./phoneProtocol";
@@ -177,6 +177,7 @@ export class PhoneService implements PhoneAccess {
     return new PhoneServer({
       port: this.options.port,
       computerName: os.hostname(),
+      appFolder: appFolderPath(this.options.directory),
       phones: this.phones,
       desk: this.desk,
       sessions: this.sessions,

@@ -1,0 +1,124 @@
+package com.djaunt.overseer.mobile
+
+import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.AppRelease
+import com.djaunt.overseer.mobile.api.ChatMessage
+import com.djaunt.overseer.mobile.api.ChatPage
+import com.djaunt.overseer.mobile.api.HostApi
+import com.djaunt.overseer.mobile.api.HostErrorCode
+import com.djaunt.overseer.mobile.api.HostException
+import com.djaunt.overseer.mobile.api.HostFailure
+import com.djaunt.overseer.mobile.api.LiveEvent
+import com.djaunt.overseer.mobile.api.LiveRequest
+import com.djaunt.overseer.mobile.api.LiveSignal
+import com.djaunt.overseer.mobile.api.PhoneSession
+import com.djaunt.overseer.mobile.api.PromptRequest
+import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.api.StartOptions
+import com.djaunt.overseer.mobile.api.StartRequest
+import java.io.OutputStream
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
+
+class FakeConnection {
+    val sent = mutableListOf<LiveRequest>()
+    val signals = Channel<LiveSignal>(Channel.UNLIMITED)
+    var isOver = false
+
+    fun open(sessions: List<PhoneSession> = emptyList()) {
+        signals.trySend(LiveSignal.Opened { request -> !isOver && sent.add(request) })
+        receive(LiveEvent.Sessions(sessions))
+    }
+
+    fun receive(event: LiveEvent) {
+        signals.trySend(LiveSignal.Received(event))
+    }
+
+    fun end(failure: HostFailure = HostFailure.Unreachable) {
+        signals.close(HostException(failure))
+    }
+}
+
+/** Answers from lists the test fills. An empty list means no answer. */
+class FakeHostApi : HostApi {
+    val connections = mutableListOf<FakeConnection>()
+    val openConnections get() = connections.count { !it.isOver }
+    val pages = mutableMapOf<String?, ArrayDeque<Result<ChatPage>>>()
+    val prompts = mutableListOf<PromptRequest>()
+    val promptAnswers = ArrayDeque<Result<Unit>>()
+    val starts = mutableListOf<StartRequest>()
+    val startAnswers = ArrayDeque<Result<String>>()
+    val actions = mutableListOf<String>()
+    val actionAnswers = ArrayDeque<Result<Unit>>()
+    var options: Result<StartOptions> = Result.success(StartOptions(listOf("C:\\Code\\app"), listOf(Ai.Claude, Ai.Gpt), emptyList()))
+    var release: Result<AppRelease?> = Result.success(null)
+    var apk: Result<ByteArray> = unanswered()
+    var releaseChecks = 0
+
+    fun addPage(before: String?, page: ChatPage) = pages.getOrPut(before) { ArrayDeque() }.addLast(Result.success(page))
+
+    fun refusePage(before: String?, code: HostErrorCode) = pages.getOrPut(before) { ArrayDeque() }.addLast(refused(code))
+
+    override suspend fun startOptions() = options.getOrThrow()
+
+    override suspend fun start(request: StartRequest): String {
+        starts += request
+        return (startAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
+    }
+
+    override suspend fun messages(sessionId: String, before: String?) = (pages[before]?.removeFirstOrNull() ?: unanswered()).getOrThrow()
+
+    override suspend fun prompt(sessionId: String, request: PromptRequest) {
+        prompts += request
+        (promptAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
+    }
+
+    override suspend fun stop(sessionId: String) = act("stop")
+
+    override suspend fun suspendSession(sessionId: String) = act("suspend")
+
+    override suspend fun resume(sessionId: String) = act("resume")
+
+    override suspend fun appRelease(): AppRelease? {
+        releaseChecks += 1
+        return release.getOrThrow()
+    }
+
+    override suspend fun downloadApp(output: OutputStream, onProgress: (Long) -> Unit) {
+        val bytes = apk.getOrThrow()
+        output.write(bytes)
+        onProgress(bytes.size.toLong())
+    }
+
+    override fun live(): Flow<LiveSignal> = flow {
+        val connection = FakeConnection().also { connections += it }
+        try {
+            emitAll(connection.signals.receiveAsFlow())
+        } finally {
+            connection.isOver = true
+        }
+    }
+
+    private fun act(action: String) {
+        actions += action
+        (actionAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
+    }
+}
+
+fun <T> unanswered(): Result<T> = Result.failure(HostException(HostFailure.Unreachable))
+
+fun <T> refused(code: HostErrorCode): Result<T> = Result.failure(HostException(HostFailure.Refused(code, "The host said no")))
+
+fun userMessage(id: String, text: String = id) = ChatMessage.User(id, atMs = null, text = text)
+
+fun phoneSession(
+    id: String,
+    title: String = id,
+    group: String? = "Work",
+    state: SessionState = SessionState.Idle,
+    isHosted: Boolean = true,
+    launchId: String? = null,
+) = PhoneSession(id, launchId, title, group, status = null, Ai.Claude, "C:\\Code\\app", state, isHosted)

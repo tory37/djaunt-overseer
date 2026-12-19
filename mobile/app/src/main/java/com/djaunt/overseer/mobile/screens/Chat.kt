@@ -1,0 +1,285 @@
+package com.djaunt.overseer.mobile.screens
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.djaunt.overseer.mobile.api.ChatMessage
+import com.djaunt.overseer.mobile.api.HostApi
+import com.djaunt.overseer.mobile.api.HostErrorCode
+import com.djaunt.overseer.mobile.api.HostException
+import com.djaunt.overseer.mobile.api.HostFailure
+import com.djaunt.overseer.mobile.api.LiveEvent
+import com.djaunt.overseer.mobile.api.LiveRequest
+import com.djaunt.overseer.mobile.api.PhoneSession
+import com.djaunt.overseer.mobile.api.SavedCommand
+import com.djaunt.overseer.mobile.connection.ConnectionStatus
+import com.djaunt.overseer.mobile.connection.HostConnection
+import com.djaunt.overseer.mobile.connection.LiveChannel
+import com.djaunt.overseer.mobile.connection.OutgoingPrompt
+import com.djaunt.overseer.mobile.connection.PromptOutbox
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private const val WATCH_RETRY_DELAY_MS = 2_000L
+
+sealed interface ChatStatus {
+    data object Loading : ChatStatus
+
+    data object Empty : ChatStatus
+
+    data object Showing : ChatStatus
+
+    /** The computer no longer lists this session. After `/clear`, the chat goes on in another one. */
+    data object SessionGone : ChatStatus
+
+    /** Nothing is loaded yet, and the computer can't be asked. */
+    data class Unavailable(val failure: HostFailure) : ChatStatus
+}
+
+enum class SessionAction { Stop, Suspend, Resume }
+
+/**
+ * [session] is null until the list has it. [connectionFailure] is set while the chat can't be kept up to date.
+ * [pendingAction] is on its way to the computer, and [actionFailure] is how the last one failed.
+ */
+data class ChatState(
+    val status: ChatStatus = ChatStatus.Loading,
+    val session: SessionRow? = null,
+    val items: List<ChatItem> = emptyList(),
+    val outgoing: List<OutgoingPrompt> = emptyList(),
+    val hasOlder: Boolean = false,
+    val isLoadingOlder: Boolean = false,
+    val didOlderFail: Boolean = false,
+    val connectionFailure: HostFailure? = null,
+    val pendingAction: SessionAction? = null,
+    val actionFailure: HostFailure? = null,
+    val commands: List<SavedCommand> = emptyList(),
+)
+
+interface ChatScreenModel {
+    val state: StateFlow<ChatState>
+
+    fun loadOlder()
+
+    fun sendPrompt(text: String)
+
+    fun retryPrompt(promptId: String)
+
+    fun discardPrompt(promptId: String)
+
+    /** Ends the current turn, like Escape in the terminal. */
+    fun stop()
+
+    fun suspendSession()
+
+    fun resume()
+
+    fun dismissActionFailure()
+
+    /** Loads [ChatState.commands], the user's saved prompts. Fill one in with [filledPrompt]. */
+    fun loadCommands()
+
+    fun retryConnection()
+}
+
+private data class ChatProgress(
+    val isGone: Boolean = false,
+    val isLoadingOlder: Boolean = false,
+    val didOlderFail: Boolean = false,
+    val pendingAction: SessionAction? = null,
+    val actionFailure: HostFailure? = null,
+    val commands: List<SavedCommand> = emptyList(),
+)
+
+private enum class WatchEnd { ChatReplaced, SessionGone, Failed }
+
+/** One session's chat on one computer. Only one may be open at a time, because a connection streams one chat. */
+class ChatViewModel(
+    private val pcId: String,
+    private val sessionId: String,
+    private val api: HostApi,
+    private val connection: HostConnection,
+    private val outbox: PromptOutbox,
+) : ViewModel(), ChatScreenModel {
+    private val feed = MutableStateFlow<ChatFeed?>(null)
+    private val progress = MutableStateFlow(ChatProgress())
+    private val replacements = MutableSharedFlow<WatchEnd>(extraBufferCapacity = 1)
+    private var mustLoad = true
+
+    private val sessionAndFailure = combine(connection.sessions, connection.status) { sessions, status ->
+        sessions?.find { it.hasId(sessionId) } to (status as? ConnectionStatus.Offline)?.failure
+    }
+
+    override val state: StateFlow<ChatState> =
+        combine(feed, progress, sessionAndFailure, outbox.prompts) { feed, progress, (session, failure), prompts ->
+            stateOf(feed, progress, session, failure, prompts)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, ChatState())
+
+    init {
+        viewModelScope.launch {
+            connection.live.collectLatest { channel -> channel?.let { follow(it) } }
+        }
+    }
+
+    override fun loadOlder() {
+        val before = feed.value?.before
+        if (before == null || progress.value.isLoadingOlder) {
+            return
+        }
+        progress.update { it.copy(isLoadingOlder = true, didOlderFail = false) }
+        viewModelScope.launch {
+            val failure = failureOf { loadOlderThan(before) }
+            val isChatReplaced = failure.hasCode(HostErrorCode.ChatChanged)
+            if (isChatReplaced) {
+                mustLoad = true
+                replacements.tryEmit(WatchEnd.ChatReplaced)
+            }
+            progress.update { it.copy(isLoadingOlder = false, didOlderFail = failure != null && !isChatReplaced) }
+        }
+    }
+
+    override fun sendPrompt(text: String) {
+        if (text.isNotBlank()) {
+            outbox.send(pcId, sessionId, text)
+        }
+    }
+
+    override fun retryPrompt(promptId: String) = outbox.retry(promptId)
+
+    override fun discardPrompt(promptId: String) = outbox.discard(promptId)
+
+    override fun stop() = act(SessionAction.Stop) { api.stop(sessionId) }
+
+    override fun suspendSession() = act(SessionAction.Suspend) { api.suspendSession(sessionId) }
+
+    override fun resume() = act(SessionAction.Resume) { api.resume(sessionId) }
+
+    override fun dismissActionFailure() = progress.update { it.copy(actionFailure = null) }
+
+    override fun loadCommands() {
+        viewModelScope.launch {
+            failureOf {
+                val commands = api.startOptions().commands
+                progress.update { it.copy(commands = commands) }
+            }
+        }
+    }
+
+    override fun retryConnection() = connection.retryNow()
+
+    private fun act(action: SessionAction, request: suspend () -> Unit) {
+        if (progress.value.pendingAction != null) {
+            return
+        }
+        progress.update { it.copy(pendingAction = action, actionFailure = null) }
+        viewModelScope.launch {
+            val failure = failureOf(request)
+            progress.update { it.copy(pendingAction = null, actionFailure = failure) }
+        }
+    }
+
+    private suspend fun follow(channel: LiveChannel) {
+        while (true) {
+            val loadFailure = if (mustLoad) failureOf(::loadNewest) else null
+            val end = when {
+                loadFailure == null -> watch(channel)
+                loadFailure.hasCode(HostErrorCode.NotFound) -> WatchEnd.SessionGone
+                else -> WatchEnd.Failed
+            }
+            when (end) {
+                WatchEnd.ChatReplaced -> mustLoad = true
+                WatchEnd.SessionGone -> {
+                    progress.update { it.copy(isGone = true) }
+                    return
+                }
+                WatchEnd.Failed -> delay(WATCH_RETRY_DELAY_MS)
+            }
+        }
+    }
+
+    private suspend fun loadNewest() {
+        var loaded = ChatFeed(api.messages(sessionId))
+        while (loaded.messages.isEmpty() && loaded.hasOlder) {
+            loaded = loaded.withOlder(api.messages(sessionId, loaded.before))
+        }
+        feed.value = loaded
+        mustLoad = false
+    }
+
+    private suspend fun loadOlderThan(before: String) {
+        var page = api.messages(sessionId, before)
+        while (page.messages.isEmpty() && page.before != null) {
+            page = api.messages(sessionId, page.before)
+        }
+        feed.update { if (it?.before == before) it.withOlder(page) else it }
+    }
+
+    private suspend fun watch(channel: LiveChannel): WatchEnd {
+        val after = feed.value?.after ?: return WatchEnd.ChatReplaced
+        progress.update { it.copy(isGone = false) }
+        val events = channel.events.onSubscription { channel.send(LiveRequest.WatchChat(sessionId, after)) }
+        return merge(events.mapNotNull { endAfter(it) }, replacements).first()
+    }
+
+    private fun endAfter(event: LiveEvent): WatchEnd? = when {
+        event is LiveEvent.Messages && event.sessionId == sessionId -> {
+            feed.update { it?.withNew(event.messages, event.after) }
+            confirmShown(event.messages)
+            null
+        }
+        event is LiveEvent.ChatReset && event.sessionId == sessionId -> WatchEnd.ChatReplaced
+        event is LiveEvent.Error -> if (event.code == HostErrorCode.NotFound) WatchEnd.SessionGone else WatchEnd.Failed
+        else -> null
+    }
+
+    private fun confirmShown(messages: List<ChatMessage>) {
+        val session = connection.sessions.value?.find { it.hasId(sessionId) }
+        val ids = setOfNotNull(sessionId, session?.sessionId, session?.launchId)
+        outbox.confirmShown(pcId, ids, messages.filterIsInstance<ChatMessage.User>().map { it.text })
+    }
+
+    private suspend fun failureOf(request: suspend () -> Unit): HostFailure? = try {
+        request()
+        null
+    } catch (error: HostException) {
+        error.failure
+    }
+
+    private fun stateOf(
+        feed: ChatFeed?,
+        progress: ChatProgress,
+        session: PhoneSession?,
+        failure: HostFailure?,
+        prompts: List<OutgoingPrompt>,
+    ) = ChatState(
+        status = when {
+            progress.isGone -> ChatStatus.SessionGone
+            feed == null -> failure?.let { ChatStatus.Unavailable(it) } ?: ChatStatus.Loading
+            feed.messages.isEmpty() -> ChatStatus.Empty
+            else -> ChatStatus.Showing
+        },
+        session = session?.let(::sessionRowOf),
+        items = chatItemsOf(feed?.messages.orEmpty()),
+        outgoing = prompts.filter { it.pcId == pcId && (it.sessionId == sessionId || session?.hasId(it.sessionId) == true) },
+        hasOlder = feed?.hasOlder == true,
+        isLoadingOlder = progress.isLoadingOlder,
+        didOlderFail = progress.didOlderFail,
+        connectionFailure = failure,
+        pendingAction = progress.pendingAction,
+        actionFailure = progress.actionFailure,
+        commands = progress.commands,
+    )
+}
+
+private fun HostFailure?.hasCode(code: HostErrorCode) = this is HostFailure.Refused && this.code == code

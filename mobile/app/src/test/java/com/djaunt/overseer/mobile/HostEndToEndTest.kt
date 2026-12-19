@@ -1,0 +1,190 @@
+package com.djaunt.overseer.mobile
+
+import com.djaunt.overseer.mobile.api.HostFailure
+import com.djaunt.overseer.mobile.connection.HostConnection
+import com.djaunt.overseer.mobile.connection.PromptOutbox
+import com.djaunt.overseer.mobile.pairing.PairedPc
+import com.djaunt.overseer.mobile.pairing.PairedPcStore
+import com.djaunt.overseer.mobile.pairing.PairingOffer
+import com.djaunt.overseer.mobile.pairing.PairingProblem
+import com.djaunt.overseer.mobile.screens.ChatItem
+import com.djaunt.overseer.mobile.screens.ChatState
+import com.djaunt.overseer.mobile.screens.ChatStatus
+import com.djaunt.overseer.mobile.screens.ChatViewModel
+import com.djaunt.overseer.mobile.screens.NewSessionViewModel
+import com.djaunt.overseer.mobile.screens.OptionsStatus
+import com.djaunt.overseer.mobile.screens.PairingState
+import com.djaunt.overseer.mobile.screens.PairingViewModel
+import com.djaunt.overseer.mobile.screens.SessionListStatus
+import com.djaunt.overseer.mobile.screens.SessionListViewModel
+import com.djaunt.overseer.mobile.screens.StartStatus
+import com.djaunt.overseer.mobile.screens.TerminalOutput
+import com.djaunt.overseer.mobile.screens.TerminalStatus
+import com.djaunt.overseer.mobile.screens.TerminalViewModel
+import com.djaunt.overseer.mobile.update.hexOf
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.runningFold
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+private const val OLD_SESSION = "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f"
+
+/** The app's own client and state holders against the real host code. */
+class HostEndToEndTest {
+    @get:Rule
+    val main = MainDispatcherRule(singleThreadDispatcher())
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val client = localClient()
+    private val isActive = MutableStateFlow(true)
+    private val scope = CoroutineScope(SupervisorJob() + main.dispatcher)
+    private lateinit var rig: HostRig
+    private lateinit var store: PairedPcStore
+    private lateinit var connection: HostConnection
+    private lateinit var outbox: PromptOutbox
+
+    @Before
+    fun start() {
+        rig = HostRig()
+        store = PairedPcStore(folder.root.resolve("pcs.json"), testCipher())
+        connection = HostConnection(store, ::apiOf, isActive, MutableStateFlow(true), scope)
+        outbox = PromptOutbox(scope, apiOf = { apiOf(selectedPc()) })
+    }
+
+    @After
+    fun stop() {
+        scope.cancel()
+        rig.close()
+    }
+
+    @Test
+    fun pairsListsStartsPromptsResumesAndIsRevoked() {
+        pair()
+        rig.run("publishSidebar")
+        val list = SessionListViewModel(store, connection)
+        list.state.awaitState("the empty list") { it.status == SessionListStatus.Empty }
+
+        val newSession = NewSessionViewModel(apiOf(selectedPc()))
+        newSession.state.awaitState("the options") { it.options == OptionsStatus.Ready }
+        newSession.setName("Fix it")
+        newSession.start()
+        val started = newSession.state.awaitState("the session") { it.start is StartStatus.Started }.start as StartStatus.Started
+        list.state.awaitState("the new session") { state -> state.groups.flatMap { it.rows }.any { it.title == "Fix it" && it.isHosted } }
+
+        val chat = openChat(started.sessionId)
+        chat.state.awaitState("the empty chat") { it.status == ChatStatus.Empty }
+        chat.sendPrompt("hello")
+        chat.state.awaitState("the answer") { textsOf(it) == listOf("hello", "Answer to hello") && it.outgoing.isEmpty() }
+
+        chat.sendPrompt("sent while the line drops")
+        rig.run("dropConnections")
+        val expected = listOf("hello", "Answer to hello", "sent while the line drops", "Answer to sent while the line drops")
+        chat.state.awaitState("the prompt, once") { textsOf(it) == expected && it.connectionFailure == null }
+        assertEquals(listOf("hello", "sent while the line drops"), rig.run("submittedPrompts").jsonArray.map { it.jsonPrimitive.content })
+
+        val terminal = TerminalViewModel(started.sessionId, apiOf(selectedPc()), connection)
+        terminal.attach(100, 30)
+        terminal.status.awaitState("the terminal") { it == TerminalStatus.Attached }
+        assertTrue(terminal.type("raw keys"))
+        terminal.output.runningFold("") { screen, output -> screenAfter(screen, output) }.awaitState("the echo") { "raw keys" in it }
+        terminal.detach()
+
+        rig.run("revokePhones")
+        list.state.awaitState("the revoked phone") { (it.status as? SessionListStatus.Unavailable)?.failure == HostFailure.Revoked }
+        assertTrue(selectedPc().needsPairing)
+        assertEquals(null, store.tokenOf(selectedPc().id))
+        pair()
+        list.state.awaitState("the list again") { it.status == SessionListStatus.Showing }
+        assertEquals(1, store.state.value.pcs.size)
+    }
+
+    @Test
+    fun losesAndRepeatsNothingInAChatAcrossDropsAndTheBackground() {
+        pair()
+        val texts = (1..120).map { "message $it" }
+        addMessages(texts)
+        rig.run("publishSidebar", "sessionId" to JsonPrimitive(OLD_SESSION), "title" to JsonPrimitive("Old"))
+        val chat = openChat(OLD_SESSION)
+        chat.state.awaitState("the newest page") { textsOf(it) == texts.takeLast(50) }
+        chat.loadOlder()
+        chat.state.awaitState("the page before") { textsOf(it) == texts.takeLast(100) && !it.isLoadingOlder }
+
+        rig.run("dropConnections")
+        addMessages(listOf("while dropped 1", "while dropped 2"))
+        chat.state.awaitState("what came while dropped") { textsOf(it).takeLast(2) == listOf("while dropped 1", "while dropped 2") }
+
+        isActive.value = false
+        rig.run("waitForPhone", "isConnected" to JsonPrimitive(false))
+        addMessages(listOf("while away"))
+        isActive.value = true
+        chat.state.awaitState("what came while away") { textsOf(it).last() == "while away" }
+        rig.run("waitForPhone", "isConnected" to JsonPrimitive(true))
+
+        chat.loadOlder()
+        val all = texts + listOf("while dropped 1", "while dropped 2", "while away")
+        val state = chat.state.awaitState("the whole chat") { !it.hasOlder && !it.isLoadingOlder }
+        assertEquals(all, textsOf(state))
+        assertEquals(all.size, state.items.map { it.key }.toSet().size)
+    }
+
+    @Test
+    fun usesACodeOnceAndDownloadsTheOfferedApp() {
+        val link = pair()
+        val again = PairingViewModel(store, "Phone", ::redeem)
+        again.scanned(link)
+        again.state.awaitState("the used code") { it == PairingState.Failed(PairingProblem.CodeExpired) }
+
+        val api = apiOf(selectedPc())
+        assertEquals(null, runBlocking { api.appRelease() })
+        rig.run("publishApp", "versionCode" to JsonPrimitive(9), "sizeBytes" to JsonPrimitive(3_000_000))
+        val release = runBlocking { api.appRelease() }
+        assertNotNull(release)
+        val apk = ByteArrayOutputStream()
+        runBlocking { api.downloadApp(apk) { } }
+        assertEquals(release!!.sha256, hexOf(MessageDigest.getInstance("SHA-256").digest(apk.toByteArray())))
+    }
+
+    private fun pair(): String {
+        val link = rig.run("offerPairing").jsonPrimitive.content
+        val pairing = PairingViewModel(store, "Test phone", ::redeem)
+        pairing.scanned(link)
+        pairing.state.awaitState("the pairing") { it is PairingState.Paired }
+        return link
+    }
+
+    private suspend fun redeem(offer: PairingOffer, phoneName: String) = client.pair(offer.host, offer.secret, phoneName)
+
+    private fun apiOf(pc: PairedPc) = client.apiOf(pc.host, store.tokenOf(pc.id)!!)
+
+    private fun selectedPc() = store.state.value.selected!!
+
+    private fun openChat(sessionId: String) = ChatViewModel(selectedPc().id, sessionId, apiOf(selectedPc()), connection, outbox)
+
+    private fun addMessages(texts: List<String>) =
+        rig.run("addMessages", "sessionId" to JsonPrimitive(OLD_SESSION), "texts" to JsonArray(texts.map(::JsonPrimitive)))
+
+    private fun textsOf(state: ChatState) = state.items.mapNotNull { (it as? ChatItem.FromUser)?.text ?: (it as? ChatItem.FromAi)?.markdown }
+
+    private fun screenAfter(screen: String, output: TerminalOutput) = when (output) {
+        is TerminalOutput.Replace -> output.text
+        is TerminalOutput.Append -> screen + output.text
+    }
+}

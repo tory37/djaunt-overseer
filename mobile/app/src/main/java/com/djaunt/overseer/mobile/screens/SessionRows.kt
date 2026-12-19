@@ -1,0 +1,79 @@
+package com.djaunt.overseer.mobile.screens
+
+import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.PhoneSession
+import com.djaunt.overseer.mobile.api.SessionState
+
+/** [status] is the workflow badge the user set in the sidebar. */
+data class SessionRow(
+    val id: String,
+    val title: String,
+    val ai: Ai,
+    val folderName: String?,
+    val status: String?,
+    val state: SessionState,
+    val isHosted: Boolean,
+) {
+    val isSuspended: Boolean
+        get() = state == SessionState.Suspended
+
+    /** It runs outside the host, so the phone can only read its chat. */
+    val isReadOnly: Boolean
+        get() = !isHosted && !isSuspended
+    val canPrompt: Boolean
+        get() = isHosted
+    val canStop: Boolean
+        get() = isHosted && state == SessionState.Working
+    val canSuspend: Boolean
+        get() = isHosted
+    val canResume: Boolean
+        get() = !isHosted && isSuspended
+    val canOpenTerminal: Boolean
+        get() = isHosted
+}
+
+sealed interface SessionGroupKind {
+    /** Finished and not looked at yet. These rows leave their own group until they are read. */
+    data object NeedsYou : SessionGroupKind
+
+    data class Sidebar(val title: String) : SessionGroupKind
+
+    /** Started from a phone while VS Code was closed, so the sidebar hasn't placed them yet. */
+    data object NotInSidebar : SessionGroupKind
+}
+
+data class SessionGroup(val kind: SessionGroupKind, val rows: List<SessionRow>, val isCollapsed: Boolean = false)
+
+fun folderNameOf(folder: String): String = folder.trimEnd('\\', '/').substringAfterLast('\\').substringAfterLast('/').ifEmpty { folder }
+
+fun sessionRowOf(session: PhoneSession) = SessionRow(
+    id = session.sessionId,
+    title = session.title,
+    ai = session.ai,
+    folderName = session.folder?.let(::folderNameOf),
+    status = session.status,
+    state = session.state,
+    isHosted = session.isHosted,
+)
+
+/** Keeps the sidebar's order, inside each group and between them. */
+fun sessionGroupsOf(sessions: List<PhoneSession>, collapsed: Set<SessionGroupKind>): List<SessionGroup> {
+    val (ready, others) = sessions.partition { it.state == SessionState.Ready }
+    val needsYou = ready.map { SessionGroupKind.NeedsYou to it }
+    val placed = others.map { session ->
+        val kind = session.group?.let { SessionGroupKind.Sidebar(it) } ?: SessionGroupKind.NotInSidebar
+        kind to session
+    }
+    return (needsYou + placed)
+        .groupBy({ (kind) -> kind }, { (_, session) -> sessionRowOf(session) })
+        .map { (kind, rows) -> SessionGroup(kind, rows, kind in collapsed) }
+}
+
+/** Every word must be in the title, the AI's name, the folder, the group or the status. */
+fun sessionsMatching(sessions: List<PhoneSession>, query: String): List<SessionRow> {
+    val words = query.split(' ').filter { it.isNotBlank() }
+    return sessions.filter { session ->
+        val searched = listOfNotNull(session.title, session.ai.displayName, session.folder?.let(::folderNameOf), session.group, session.status)
+        words.all { word -> searched.any { it.contains(word, ignoreCase = true) } }
+    }.map(::sessionRowOf)
+}

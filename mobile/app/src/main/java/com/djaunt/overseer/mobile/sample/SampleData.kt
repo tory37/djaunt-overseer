@@ -1,0 +1,157 @@
+package com.djaunt.overseer.mobile.sample
+
+import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.HostErrorCode
+import com.djaunt.overseer.mobile.api.HostFailure
+import com.djaunt.overseer.mobile.api.PhoneSession
+import com.djaunt.overseer.mobile.api.ReleaseNote
+import com.djaunt.overseer.mobile.api.SavedCommand
+import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.connection.ConnectionStatus
+import com.djaunt.overseer.mobile.connection.OutgoingPrompt
+import com.djaunt.overseer.mobile.connection.SendStatus
+import com.djaunt.overseer.mobile.screens.ChatItem
+import com.djaunt.overseer.mobile.screens.ChatState
+import com.djaunt.overseer.mobile.screens.ChatStatus
+import com.djaunt.overseer.mobile.screens.NewSessionState
+import com.djaunt.overseer.mobile.screens.OptionsStatus
+import com.djaunt.overseer.mobile.screens.PcListState
+import com.djaunt.overseer.mobile.screens.PcRow
+import com.djaunt.overseer.mobile.screens.SessionListState
+import com.djaunt.overseer.mobile.screens.SessionListStatus
+import com.djaunt.overseer.mobile.screens.ToolStatus
+import com.djaunt.overseer.mobile.screens.sessionGroupsOf
+import com.djaunt.overseer.mobile.screens.sessionRowOf
+import com.djaunt.overseer.mobile.update.AvailableUpdate
+import com.djaunt.overseer.mobile.update.UpdateState
+
+private const val SAMPLE_TIME_MS = 1_767_323_041_000
+
+/** Ready-made states for previews and screenshots. Copy one and change a field for the state you need. */
+object SampleData {
+    val sessions = listOf(
+        session("1", "Fix the refund retry loop", "Ungrouped", "In Progress", Ai.Claude, "payments-api", SessionState.Working),
+        session("2", "Add webhook signatures", "Checkout", "AI Review", Ai.Gpt, "webhooks", SessionState.Ready),
+        session("3", "Split the ledger module", "Ungrouped", "In Progress", Ai.Antigravity, "ledger", SessionState.Working),
+        session("4", "Clean up flaky tests", "Ungrouped", "Triage", Ai.Claude, "storefront", SessionState.Idle),
+        session("5", "Reconcile partial captures", "Checkout", "Blocked", Ai.Gpt, "payments-api", SessionState.Suspended, isHosted = false),
+        session("6", "Trace duplicate events", "Checkout", "Human Review", Ai.Claude, "webhooks", SessionState.Idle, isHosted = false),
+        session("7", "New session", null, null, Ai.Claude, "storefront", SessionState.Idle),
+    )
+
+    val sessionList = SessionListState(
+        status = SessionListStatus.Showing,
+        pcName = "Studio PC",
+        groups = sessionGroupsOf(sessions, collapsed = emptySet()),
+        matches = sessions.map(::sessionRowOf),
+        isAnyWorking = true,
+    )
+    val sessionListLoading = SessionListState(SessionListStatus.Loading, pcName = "Studio PC")
+    val sessionListEmpty = SessionListState(SessionListStatus.Empty, pcName = "Studio PC")
+    val sessionListWithoutPc = SessionListState(SessionListStatus.NoPc)
+    val sessionListUnreachable = unavailable(HostFailure.Unreachable)
+    val sessionListTailscaleOff = unavailable(HostFailure.TailscaleOff)
+    val sessionListAppTooOld = unavailable(HostFailure.AppTooOld)
+    val sessionListHostTooOld = unavailable(HostFailure.HostTooOld)
+    val sessionListRevoked = SessionListState(SessionListStatus.Unavailable(HostFailure.Revoked, isRetrying = false), pcName = "Studio PC")
+
+    val pcList = PcListState(
+        listOf(
+            PcRow("pc-1", "Studio PC", "STUDIO", "studio.example.ts.net", isSelected = true, needsPairing = false, ConnectionStatus.Online),
+            PcRow("pc-2", "Laptop", "LAPTOP", "laptop.example.ts.net", isSelected = false, needsPairing = false, connection = null),
+            PcRow("pc-3", "Old desktop", "DESKTOP", "100.101.102.103", isSelected = false, needsPairing = true, connection = null),
+        ),
+    )
+
+    private val refundChat = listOf(
+        ChatItem.FromUser("1.0", SAMPLE_TIME_MS, "Check why refunds keep retrying. Match the webhook limit and show me the change.", false),
+        ChatItem.FromAi(
+            "2.0",
+            SAMPLE_TIME_MS + 4_000,
+            """
+            The worker retries past the fifth attempt. The missing guard is in `refundRetry.ts`.
+
+            ### Refund retry policy
+
+            | Response | Before | After |
+            |---|---|---|
+            | Timeout | Unlimited | 5 tries |
+            | Declined | Retry | Stop |
+
+            ```typescript
+            const retryDelays = [1, 4, 16, 64, 256];
+            ```
+
+            - Stopped retries for declined refunds.
+            - Added a test for the **last attempt**.
+            """.trimIndent(),
+            false,
+        ),
+        toolUse("3.0", "Read", "src/refunds/refundRetry.ts", "86 lines", ToolStatus.Done),
+        toolUse("4.0", "Bash", "Run the refund tests", "PASS refundRetry.test.ts\n12 tests passed", ToolStatus.Done),
+        toolUse("5.0", "Bash", "Run the whole suite", "1 failed", ToolStatus.Failed),
+        ChatItem.Notice("6.0", SAMPLE_TIME_MS + 9_000, "Conversation compacted", false),
+        toolUse("7.0", "Edit", "src/refunds/refundRetry.ts", null, ToolStatus.Unfinished),
+    )
+
+    val commands = listOf(
+        SavedCommand("Review the diff", "Review the diff.", emptyList()),
+        SavedCommand("Triage", "Start triage for: {ticket link}", listOf("ticket link")),
+    )
+
+    val chat = ChatState(ChatStatus.Showing, sessionRowOf(sessions[0]), refundChat, hasOlder = true, commands = commands)
+    val chatLoading = ChatState(session = sessionRowOf(sessions[0]))
+    val chatEmpty = ChatState(ChatStatus.Empty, sessionRowOf(sessions[6]))
+    val chatGone = ChatState(ChatStatus.SessionGone)
+    val chatSuspended = chat.copy(session = sessionRowOf(sessions[4]))
+    val chatReadOnly = chat.copy(session = sessionRowOf(sessions[5]))
+    val chatOffline = chat.copy(connectionFailure = HostFailure.Unreachable)
+    val chatWithSendingPrompt = chat.copy(outgoing = listOf(outgoing(SendStatus.Sending)))
+    val chatWithFailedPrompt = chat.copy(outgoing = listOf(outgoing(SendStatus.Failed(HostFailure.Unreachable))))
+    val chatWithBlockedPrompt = chat.copy(
+        outgoing = listOf(outgoing(SendStatus.Failed(HostFailure.Refused(HostErrorCode.NotAtPrompt, "The session isn't waiting for a prompt.")))),
+    )
+
+    val newSession = NewSessionState(
+        options = OptionsStatus.Ready,
+        folders = listOf("C:\\Code\\payments-api", "C:\\Code\\webhooks", "C:\\Code\\ledger"),
+        ais = listOf(Ai.Claude, Ai.Gpt, Ai.Antigravity),
+        commands = commands,
+        folder = "C:\\Code\\payments-api",
+        ai = Ai.Claude,
+    )
+
+    const val TERMINAL_SCREEN = "PS payments-api> npm test -- refunds\r\n\r\n\u001b[32mPASS\u001b[0m src/refunds/refundRetry.test.ts\r\nTests  \u001b[32m12 passed\u001b[0m\r\n> "
+
+    val update = UpdateState(
+        installedVersionName = "1.0.4",
+        available = AvailableUpdate(
+            versionCode = 5,
+            versionName = "1.0.5",
+            sizeBytes = 18_000_000,
+            notes = listOf(ReleaseNote(5, "1.0.5", "Reconnects faster after the computer wakes.")),
+        ),
+        isOffered = true,
+    )
+
+    private fun unavailable(failure: HostFailure) = sessionList.copy(
+        status = SessionListStatus.Unavailable(failure, isRetrying = false),
+        lastOnlineAtMs = SAMPLE_TIME_MS,
+    )
+
+    private fun session(
+        id: String,
+        title: String,
+        group: String?,
+        status: String?,
+        ai: Ai,
+        folder: String,
+        state: SessionState,
+        isHosted: Boolean = true,
+    ) = PhoneSession(id, null, title, group, status, ai, "C:\\Code\\$folder", state, isHosted)
+
+    private fun toolUse(key: String, name: String, summary: String, output: String?, status: ToolStatus) =
+        ChatItem.ToolUse(key, SAMPLE_TIME_MS + 5_000, name, summary, "{\n  \"path\": \"src/refunds\"\n}", output, status, isTruncated = false)
+
+    private fun outgoing(status: SendStatus) = OutgoingPrompt("prompt-1", "pc-1", "1", "Run the whole suite, please.", status)
+}

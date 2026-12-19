@@ -1,0 +1,24 @@
+package com.djaunt.overseer.mobile.api
+
+sealed interface HostFailure {
+    /** No VPN runs on the phone, so nothing was sent. */
+    data object TailscaleOff : HostFailure
+
+    /** No answer: the computer is off or asleep, or Overseer Mobile is off. A request that changes something may still have run. */
+    data object Unreachable : HostFailure
+
+    /** The computer no longer knows this phone. Only pairing again helps. */
+    data object Revoked : HostFailure
+
+    data object AppTooOld : HostFailure
+
+    data object HostTooOld : HostFailure
+
+    /** [message] is written by the host, to be shown. */
+    data class Refused(val code: HostErrorCode, val message: String) : HostFailure
+}
+
+val HostFailure.isAnswerFromHost: Boolean
+    get() = this != HostFailure.Unreachable && this != HostFailure.TailscaleOff
+
+class HostException(val failure: HostFailure, cause: Throwable? = null) : Exception(failure.javaClass.simpleName, cause)

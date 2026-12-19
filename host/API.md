@@ -62,6 +62,8 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `POST /v1/sessions/:id/stop` | | `{}` |
 | `POST /v1/sessions/:id/suspend` | | `{}`, up to about 25 seconds later |
 | `POST /v1/sessions/:id/resume` | | `{}` |
+| `GET /v1/app` | | `{release}`, or `{release: null}` |
+| `GET /v1/app/apk` | | The APK's bytes |
 
 `requestId` is a random id (letters, digits, `_`, `.`, `-`, up to 128). If an answer is lost, send the same request with the same `requestId`: it runs once, and both get the first answer, also when that was an error. Use a new one when the user tries again. The host forgets them when it restarts.
 
@@ -90,6 +92,20 @@ In sidebar order. Sessions the sidebar doesn't have yet come last, with `group: 
 ### Prompting
 
 Up to 100,000 characters. Control characters are removed. It replaces a draft in the session's prompt box. The host types the prompt and presses Enter only once it has proved that the prompt box holds it, which can take some seconds. `notAtPrompt` means the session is asking something, such as a permission, or is still starting: offer its terminal.
+
+## App updates
+
+The host offers the app that `mobile/scripts/publish-app.mjs` put in the `app` folder of its data directory. It offers one version, the newest.
+
+```json
+{"versionCode": 8, "versionName": "1.0.8", "sizeBytes": 18000000, "sha256": "<hex>",
+ "notes": [{"versionCode": 8, "versionName": "1.0.8", "text": "Faster reconnects."}]}
+```
+
+- `notes` is newest first, up to 30 versions back. Show those newer than the installed one.
+- Both requests need the token, but answer any `X-Overseer-Protocol`, so an app that is too old can still update.
+- `GET /v1/app/apk` is `notFound` without an app. It breaks off when the phone is revoked or Overseer Mobile is turned off, and after 60 seconds in which the phone reads nothing. A new version can arrive between the two requests, so check the size and `sha256`.
+- Before installing, the phone refuses another package name, an equal or older version, another signing certificate, or a wrong `sha256`.
 
 ## Chat messages
 

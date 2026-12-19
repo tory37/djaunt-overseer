@@ -1,0 +1,29 @@
+package com.djaunt.overseer.mobile
+
+import com.djaunt.overseer.mobile.api.PairAnswer
+import com.djaunt.overseer.mobile.connection.HostConnection
+import com.djaunt.overseer.mobile.connection.PromptOutbox
+import com.djaunt.overseer.mobile.connection.ReconnectDelays
+import com.djaunt.overseer.mobile.pairing.PairedPcStore
+import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+
+/** The shared connection to a fake computer, in virtual time. */
+class ConnectionFixture(test: TestScope, dir: File, isPaired: Boolean = true) {
+    val api = FakeHostApi()
+    val store = PairedPcStore(dir.resolve("pcs.json"), testCipher())
+    val isActive = MutableStateFlow(true)
+    val isTailscaleOn = MutableStateFlow(true)
+    val pcId: String? = if (isPaired) store.add(testHost(), PairAnswer("phone-1", "token", "PC", 1)).id else null
+    val connection = HostConnection(
+        store,
+        apiOf = { pc -> api.takeIf { store.tokenOf(pc.id) != null } },
+        isActive = isActive,
+        isTailscaleOn = isTailscaleOn,
+        scope = test.backgroundScope,
+        delays = ReconnectDelays(firstMs = 1_000, longestMs = 30_000),
+        nowMs = { 42 },
+    )
+    val outbox = PromptOutbox(test.backgroundScope, apiOf = { api })
+}
