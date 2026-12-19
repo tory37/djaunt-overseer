@@ -2,6 +2,8 @@ package com.djaunt.overseer.mobile.ui
 
 import android.text.format.DateUtils
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -104,20 +107,36 @@ fun Home(
     model: SessionListScreenModel, search: Boolean, pc: String,
     open: (String) -> Unit, switch: () -> Unit, pair: () -> Unit, update: () -> Unit,
     settings: () -> Unit, create: () -> Unit, toggleSearch: () -> Unit,
+    usage: UsageScreenModel?, openUsage: () -> Unit,
 ) {
     val list by model.state.collectAsStateWithLifecycle()
     val status = list.status
     val online = status == SessionListStatus.Empty || status == SessionListStatus.Showing
     val outage = (status as? SessionListStatus.Unavailable)?.failure
     val scrollBrand = LocalWindowShort.current || largeText
-    val brand = @Composable { Masthead(pc, online, status == SessionListStatus.Empty, switch) }
-    Column(Modifier.fillMaxSize()) {
+    val report = usage?.state?.collectAsStateWithLifecycle()
+    var held by remember(usage) { mutableStateOf<UsageState?>(null) }
+    val brand = @Composable {
+        Masthead(pc, online, status == SessionListStatus.Empty, switch)
+        CompactUsage((held ?: report?.value)?.cards.orEmpty(), openUsage)
+    }
+    // Keep session targets in place if usage arrives between finger down and up.
+    Column(Modifier.fillMaxSize().pointerInput(report) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            held = report?.value
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+            } while (event.changes.any { it.pressed })
+            held = null
+        }
+    }) {
         if (search) {
             Header("Search", toggleSearch)
             Box(Modifier.padding(16.dp, 8.dp)) { Field(list.query, model::search, "Search title, AI, folder or status") }
         } else if (!scrollBrand) brand()
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            if (scrollBrand && !search) item { brand() }
+            if (scrollBrand && !search) item { Column { brand() } }
             when (status) {
                 SessionListStatus.NoPc -> item { Action("Pair a PC", Modifier.padding(16.dp), true, onClick = pair) }
                 SessionListStatus.Loading -> {

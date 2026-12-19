@@ -2,6 +2,7 @@ package com.djaunt.overseer.mobile.ui
 
 import android.app.Application
 import android.graphics.BitmapFactory
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -30,6 +31,8 @@ import com.djaunt.overseer.mobile.theme.OverseerTheme
 import com.djaunt.overseer.mobile.update.*
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -52,7 +55,8 @@ class PhoneTest {
     private val update = SampleUpdates(SampleData.update.copy(isOffered = false, available = null))
     private val pairing = SamplePairing()
     private val nav = PhoneNavigation()
-    private val models = Models(SamplePcList(), sessions, pairing, lock, update, { chat }, { SampleTerminal() }, { SampleNewSession() })
+    private val usage = SampleUsage(SampleData.usageLoading)
+    private val models = Models(SamplePcList(), sessions, pairing, lock, update, { chat }, { SampleTerminal() }, { SampleNewSession() }, { usage })
     private var theme by mutableStateOf(OverseerTheme.Comic)
     private var scale by mutableFloatStateOf(1f)
     private var helmetPose: HelmetPose? = null
@@ -118,6 +122,88 @@ class PhoneTest {
         compose.runOnIdle { nav.chat("1") }
         compose.onNodeWithTag("history").performScrollToIndex(0)
         shot("chat$suffix")
+    }
+
+    private fun mockUsage(): UsageState {
+        Settings.System.putString(compose.activity.contentResolver, Settings.System.TIME_12_24, "24")
+        val today = LocalDate.of(2026, 1, 1)
+        fun time(day: Long, hour: Int, minute: Int) =
+            today.plusDays(day).atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        fun card(ai: Ai, age: Int, short: Double, weekly: Double, next: Long, week: Long): UsageCard {
+            val ageMs = age * 60_000L
+            val measured = time(0, 13, 42) - ageMs
+            return UsageCard(ai, listOf(
+                UsageRow(UsageWindowKind.Short, 300, null, short, next, measured, ageMs),
+                UsageRow(UsageWindowKind.Weekly, 10080, null, weekly, week, measured, ageMs),
+            ))
+        }
+        return UsageState(UsageStatus.Showing, listOf(
+            card(Ai.Claude, 2, 68.0, 42.0, time(0, 14, 20), time(1, 9, 0)),
+            card(Ai.Gpt, 4, 36.0, 74.0, time(0, 16, 0), time(4, 12, 0)),
+            card(Ai.Antigravity, 8, 21.0, 18.0, time(0, 15, 30), time(6, 9, 0)),
+        ))
+    }
+
+    private fun usageThemes(suffix: String) {
+        usage.state.value = mockUsage()
+        show()
+        OverseerTheme.entries.forEach {
+            compose.runOnIdle { theme = it }
+            shot("home-usage$suffix") { nav.go(Page.Home) }
+            shot("usage$suffix") { nav.go(Page.Usage) }
+        }
+    }
+
+    @Test fun usageThemes() = usageThemes("")
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun usageDoubleText() {
+        scale = 2f
+        usageThemes("-large")
+    }
+
+    @Test @Config(qualifiers = "w915dp-h412dp-land-mdpi")
+    fun usageLandscape() = usageThemes("-landscape")
+
+    @Test fun usageStates() {
+        val mock = mockUsage()
+        nav.go(Page.Usage)
+        show()
+        shot("usage-loading")
+        shot("usage-missing") {
+            usage.state.value = mock.copy(cards = mock.cards.take(2) + UsageCard(Ai.Antigravity, gap = UsageGap.NoData))
+        }
+        shot("usage-gaps") {
+            usage.state.value = mock.copy(cards = listOf(
+                UsageCard(Ai.Claude, gap = UsageGap.Failed), UsageCard(Ai.Gpt, gap = UsageGap.Unknown),
+                UsageCard(Ai.Antigravity, gap = UsageGap.TooOld),
+            ))
+        }
+        shot("usage-mixed") {
+            val first = mock.cards.first().rows.first()
+            val other = first.copy(kind = UsageWindowKind.Other, windowMinutes = 90, resetsAtMs = null,
+                ageMs = 3_900_000, measuredAtMs = first.measuredAtMs - 3_780_000)
+            usage.state.value = mock.copy(cards = listOf(UsageCard(Ai.Claude, listOf(first, other))))
+        }
+        shot("usage-reset") { usage.state.value = SampleData.usageMissing }
+        shot("usage-refreshing") { usage.state.value = SampleData.usageRefreshing }
+        shot("usage-failed") { usage.state.value = SampleData.usageOffline }
+        shot("usage-offline") {
+            sessions.state.value = SampleData.sessionListUnreachable
+            usage.state.value = SampleData.usage
+        }
+        shot("usage-unavailable") { usage.state.value = SampleData.usageUnavailable }
+        shot("usage-host-old") {
+            sessions.state.value = SampleData.sessionListHostTooOld
+            usage.state.value = SampleData.usageHostTooOld
+        }
+        shot("usage-groups") {
+            sessions.state.value = SampleData.sessionList
+            usage.state.value = SampleData.usage
+        }
+        compose.onNodeWithText("Claude and GPT update", substring = true).performScrollTo()
+        shot("usage-groups-end")
+        shot("home-usage-groups") { nav.go(Page.Home) }
     }
 
     @Test fun allThemes() {

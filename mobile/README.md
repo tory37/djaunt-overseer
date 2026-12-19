@@ -115,7 +115,13 @@ Each `UsageCard` is one AI, with a `UsageRow` per window. All times are on the p
 | A refresh failed | `usageOffline` | The cards stay. `refreshFailure` has the reason. |
 | Nothing to show | `usageUnavailable`, `usageHostTooOld` | `status` is `Unavailable(failure)` |
 
-It refreshes once when it starts, so create it with the screen. Claude and GPT numbers change only when a session runs on the computer.
+Open **Usage** from the meters below the Home header or from **Settings → Usage**. Home shows only measured short windows. For several model groups it shows the highest short-window percentage. The row waits for a tap to finish before changing. The full screen names each group and shows all windows, including windows that have reset.
+
+- `PhoneNavigation` keeps a separate view model store for usage. Home and Usage share one `UsageViewModel` for the selected PC. It refreshes on creation and follows live reports. Rotation and back navigation reuse it. Switching PCs or losing pairing clears it.
+- A shared timestamp appears once per AI. Different timestamps appear beside their windows. Readings at least an hour old say **Old**. Reset times follow the phone’s time zone and clock format. A reset removes the meter until another measurement arrives.
+- Claude and GPT change only while a session runs on the PC. Claude reports only from sessions run through Overseer Mobile. **Refresh usage** requests the latest report. While it runs the button is disabled. A failed refresh keeps the previous numbers and shows why it failed.
+
+`UsageUiTest` covers navigation, spoken summaries, missing and reset readings, refresh and retry. `PhoneTest` records `*-usage*.png` and `*-home-usage*.png` in `screenshots/` for all six themes in portrait, landscape and at 200% text. Comic also covers the sample states, mixed ages, nonstandard durations and every gap. On a paired phone, check TalkBack, clock settings, targets during a live update, reconnection, rotation, system insets and helmet motion.
 
 ## Rules for screens
 

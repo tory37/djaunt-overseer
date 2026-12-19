@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
                 chat = { id -> nav.model("chat-$id") { app.chat(id) } },
                 terminal = { id -> nav.model("terminal-$id") { app.terminal(id) } },
                 create = { nav.model("create") { app.newSession() } },
+                usage = { nav.usageOwner.model("usage") { app.usage() } },
             )
             PhoneTheme(theme) {
                 Box(Modifier.background(palette.surface).safeDrawingPadding()) {
