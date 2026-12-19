@@ -41,6 +41,9 @@ class MessagesTest {
             "GET /v1/sessions/:id/messages" to serializer<ChatPage>(),
             "POST /v1/sessions" to serializer<StartAnswer>(),
             "POST /v1/sessions/:id/stop" to serializer<NoContent>(),
+            "GET /v1/sessions/:id/take-over" to serializer<TakeOverCheck>(),
+            "POST /v1/sessions/:id/take-over" to serializer<NoContent>(),
+            "POST /v1/sessions/:id/take-over/cancel" to serializer<NoContent>(),
             "GET /v1/app" to serializer<AppReleaseAnswer>(),
         )
         val samples = api.getValue("responses").jsonObject
@@ -90,6 +93,12 @@ class MessagesTest {
         val window = """{"kind":"monthly","windowMinutes":43200,"group":null,"usedPercent":5,"resetsAtMs":null,"measuredAtMs":1}"""
         val usage = HostJson.decodeFromString<UsageReport>("""{"readAtMs":1,"ais":[{"ai":"claude","windows":[$window],"unavailable":"resting"}]}""")
         assertEquals(AiUsage(Ai.Claude, listOf(UsageWindow(UsageWindowKind.Other, 43_200, null, 5.0, null, 1)), UsageGap.Unknown), usage.ais.single())
+    }
+
+    @Test
+    fun aTakeOverIsAskedInTheHostsWords() {
+        assertEquals("""{"requestId":"r","when":"now"}""", HostJson.encodeToString(TakeOverRequest("r", TakeOverTime.Now)))
+        assertEquals("""{"requestId":"r","when":"idle"}""", HostJson.encodeToString(TakeOverRequest("r", TakeOverTime.WhenIdle)))
     }
 
     @Test

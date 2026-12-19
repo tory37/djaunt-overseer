@@ -4,12 +4,15 @@ import * as http from "http";
 import * as net from "net";
 import * as os from "os";
 import * as path from "path";
+import * as pty from "node-pty";
 import WebSocket from "ws";
 import { AgyUsageAnswer } from "../../src/agyLimits";
 import { rolloutDayDirs } from "../../src/codexRollout";
+import { isProcessAlive } from "../../src/processTable";
 import { HostConnection } from "../src/hostConnection";
 import { HostEndpoint, newHostEndpoint, removeHostEndpoint, writeHostEndpoint } from "../src/hostEndpoint";
 import { claudeSettingsFor } from "../src/limitsStatusLine";
+import { OutsidePrograms, windowsPrograms } from "../src/outsidePrograms";
 import { writeClaudeSettings } from "../src/permissionHook";
 import { PHONE_AIS, PHONE_PROTOCOL_VERSION } from "../src/phoneProtocol";
 import { PhoneService } from "../src/phoneService";
@@ -44,6 +47,17 @@ export interface CliNote {
   askKey?: string;
   hookExit?: number | null;
   hookOutput?: string;
+  hasExited?: boolean;
+  otherWriters?: number[];
+}
+
+// A Claude that someone started in a plain terminal.
+export interface OutsideClaude {
+  sessionId: string;
+  pid: number;
+  type: (text: string) => void;
+  output: () => string;
+  hasEnded: () => boolean;
 }
 type LiveEvent = any;
 type HeaderChanges = Record<string, string | undefined>;
@@ -82,6 +96,9 @@ export class PhoneRig {
   agyUsageAsks = 0;
   phoneReturnMs = 300;
   cliLookup: Promise<void> = Promise.resolve();
+  programs: OutsidePrograms = windowsPrograms;
+  takeOverWaitLimitMs = 60_000;
+  private readonly outsideTerminals: pty.IPty[] = [];
   host!: SessionHost;
   phones!: PhoneService;
   private control!: HostConnection;
@@ -136,6 +153,13 @@ export class PhoneRig {
       },
       askHoldLimitMs: this.askHoldLimitMs,
       phoneReturnMs: this.phoneReturnMs,
+      outsidePrograms: {
+        inspect: (identity) => this.programs.inspect(identity),
+        end: (identity, options) => this.programs.end(identity, options),
+      },
+      takeOverCheckMs: 50,
+      takeOverWaitLimitMs: this.takeOverWaitLimitMs,
+      takeOverStartLimitMs: 10_000,
       nowMs: () => Date.now() + this.clockOffsetMs,
       log: (line) => this.logLines.push(line),
     });
@@ -153,6 +177,7 @@ export class PhoneRig {
   async stop(): Promise<void> {
     this.sockets.forEach(({ socket }) => socket.terminate());
     await this.stopHost();
+    this.outsideTerminals.filter(({ pid }) => isProcessAlive(pid)).forEach(({ pid }) => process.kill(pid));
     fs.rmSync(this.workDir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 
@@ -200,6 +225,24 @@ export class PhoneRig {
       throw new Error(`Pairing failed: ${answer.text}`);
     }
     return new Phone(this, answer.body.token, answer.body.phoneId);
+  }
+
+  // Runs from a folder named as npm names Claude's, which is how the host knows a script in Node as Claude.
+  async startOutside(options: { sessionId?: string; args?: string[]; isStubborn?: boolean } = {}): Promise<OutsideClaude> {
+    const { sessionId = randomUUID(), args = [], isStubborn = false } = options;
+    const script = path.join(this.home, "node_modules", "@anthropic-ai", "claude-code", "cli.js");
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    const standInArgs = ["claude", this.home, this.cliLog].map((arg) => JSON.stringify(arg)).join(", ");
+    fs.writeFileSync(script, `process.argv.splice(2, 0, ${standInArgs});\nrequire(${JSON.stringify(STAND_IN_CLI)});\n`);
+    const env = { ...process.env, HOME: this.home, STAND_IN_OUTSIDE: isStubborn ? "stubborn" : "polite" };
+    const terminal = pty.spawn(process.execPath, [script, "--session-id", sessionId, ...args], { cwd: this.project, env, cols: 100, rows: 30 });
+    this.outsideTerminals.push(terminal);
+    let output = "";
+    terminal.onData((chunk) => (output += chunk));
+    terminal.onExit(() => this.outsideTerminals.splice(this.outsideTerminals.indexOf(terminal), 1));
+    await waitUntil(() => this.notes().some(({ pid, args: startArgs }) => startArgs !== undefined && pid === terminal.pid), "the outside Claude");
+    await waitUntil(() => output.includes("an earlier answer"), "its prompt box");
+    return { sessionId, pid: terminal.pid, type: (text) => terminal.write(text), output: () => output, hasEnded: () => !isProcessAlive(terminal.pid) };
   }
 
   notes(): CliNote[] {

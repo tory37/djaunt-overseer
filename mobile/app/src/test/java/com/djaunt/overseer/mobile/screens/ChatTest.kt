@@ -8,6 +8,12 @@ import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.LiveEvent
 import com.djaunt.overseer.mobile.api.LiveRequest
+import com.djaunt.overseer.mobile.api.PhoneTakeOver
+import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.api.TakeOverActivity
+import com.djaunt.overseer.mobile.api.TakeOverCheck
+import com.djaunt.overseer.mobile.api.TakeOverStage
+import com.djaunt.overseer.mobile.api.TakeOverTime
 import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.phoneSession
 import com.djaunt.overseer.mobile.refused
@@ -199,6 +205,55 @@ class ChatTest {
         assertEquals(HostFailure.Unreachable, chat.state.value.actionFailure)
         chat.dismissActionFailure()
         assertNull(chat.state.value.actionFailure)
+    }
+
+    @Test
+    fun aTakeOverKeepsItsRequestIdUntilTheHostAnswers() = withComputer { pc ->
+        val chat = openChat(pc, page("m1"))
+        pc.api.actionAnswers += listOf(unanswered(), Result.success(Unit), refused(HostErrorCode.TakeOverStarted), Result.success(Unit))
+        chat.takeOver(TakeOverTime.WhenIdle)
+        runCurrent()
+        assertEquals(SessionAction.TakeOver, chat.state.value.pendingAction)
+        advanceTimeBy(60_000)
+        assertNull(chat.state.value.pendingAction)
+        assertNull(chat.state.value.actionFailure)
+        chat.cancelTakeOver()
+        runCurrent()
+        assertEquals(HostErrorCode.TakeOverStarted, (chat.state.value.actionFailure as HostFailure.Refused).code)
+        chat.takeOver(TakeOverTime.Now)
+        runCurrent()
+        assertEquals(listOf("takeOver", "takeOver", "cancelTakeOver", "takeOver"), pc.api.actions)
+        assertEquals(listOf(TakeOverTime.WhenIdle, TakeOverTime.WhenIdle, TakeOverTime.Now), pc.api.takeOvers.map { it.time })
+        val (first, repeated, next) = pc.api.takeOvers.map { it.requestId }
+        assertEquals(first, repeated)
+        assertTrue(first != next)
+    }
+
+    @Test
+    fun theAdviceForATakeOverIsLoadedAgainEachTime() = withComputer { pc ->
+        val chat = openChat(pc, page("m1"))
+        val check = TakeOverCheck(canTakeOver = true, reason = null, TakeOverActivity.Busy, backgroundWork = null)
+        pc.api.takeOverChecks += listOf(Result.success(check), unanswered())
+        assertEquals(TakeOverAdvice.Checking, chat.state.value.takeOverAdvice)
+        chat.checkTakeOver()
+        runCurrent()
+        assertEquals(TakeOverAdvice.Checked(check), chat.state.value.takeOverAdvice)
+        chat.checkTakeOver()
+        runCurrent()
+        assertEquals(TakeOverAdvice.Failed(HostFailure.Unreachable), chat.state.value.takeOverAdvice)
+    }
+
+    @Test
+    fun aSessionThatIsBeingTakenOverCantBeResumedHalfway() {
+        fun row(stage: TakeOverStage, state: SessionState) =
+            sessionRowOf(phoneSession(SESSION, state = state, isHosted = false, takeOver = PhoneTakeOver(stage)))
+        val running = row(TakeOverStage.Running, SessionState.Suspended)
+        assertTrue(running.isReadOnly)
+        assertFalse(running.canResume)
+        val failed = row(TakeOverStage.Failed, SessionState.Suspended)
+        assertTrue(failed.canResume)
+        assertFalse(failed.isReadOnly)
+        assertTrue(row(TakeOverStage.Waiting, SessionState.Working).isReadOnly)
     }
 
     @Test

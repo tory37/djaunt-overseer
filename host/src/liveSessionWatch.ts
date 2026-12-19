@@ -1,5 +1,3 @@
-import * as fs from "fs";
-import * as path from "path";
 import { AgySessionScanner } from "../../src/agySessions";
 import { pairAgyLaunches } from "../../src/agyLaunch";
 import { isCliLaunchId } from "../../src/cliProgram";
@@ -8,13 +6,12 @@ import { CodexSessionScanner } from "../../src/codexSessions";
 import { LiveSession, LiveStatus } from "../../src/liveParse";
 import { liveTransitions } from "../../src/liveTransitions";
 import { sessionIdsByTerminalPid } from "../../src/processAncestry";
-import { ClaudeAncestry, isProcessAlive } from "../../src/processTable";
+import { ClaudeAncestry } from "../../src/processTable";
 import { nextReadyIds, readyIdsAfterFocus } from "../../src/readyState";
+import { readClaudeLiveFiles } from "./claudeLiveFiles";
 import { PhoneAi } from "./phoneProtocol";
-import { HostedSession, parseObject } from "./protocol";
+import { HostedSession } from "./protocol";
 import { CliHomes } from "./transcriptFiles";
-
-const SESSION_FILE_PATTERN = /^\d+\.json$/;
 
 interface ClaudeProcessFile {
   pid: number;
@@ -85,18 +82,8 @@ export class LiveSessionWatch {
   }
 
   private async readClaudeProcesses(): Promise<ClaudeProcessFile[]> {
-    const sessionsDir = path.join(this.homes.claude, "sessions");
-    const fileNames = (await fs.promises.readdir(sessionsDir).catch(() => [])).filter((fileName) => SESSION_FILE_PATTERN.test(fileName));
-    const processes: ClaudeProcessFile[] = [];
-    for (const fileName of fileNames) {
-      const fileText = await fs.promises.readFile(path.join(sessionsDir, fileName), "utf8").catch(() => "");
-      // A crash can leave the file padded with NULs.
-      const { pid, sessionId, status } = parseObject(fileText.replace(/\0+$/, "")) ?? {};
-      if (typeof pid === "number" && typeof sessionId === "string" && isProcessAlive(pid)) {
-        processes.push({ pid, sessionId, status: status === "busy" ? "busy" : "idle" });
-      }
-    }
-    return processes;
+    const liveFiles = await readClaudeLiveFiles(this.homes.claude);
+    return liveFiles.map(({ pid, sessionId, status }) => ({ pid, sessionId, status: status === "busy" ? "busy" : "idle" }));
   }
 
   private async claudeIdsByTerminalPid(claudeProcesses: ClaudeProcessFile[]): Promise<Map<number, string>> {

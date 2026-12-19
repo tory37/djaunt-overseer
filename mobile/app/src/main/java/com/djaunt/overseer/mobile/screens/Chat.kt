@@ -2,6 +2,7 @@ package com.djaunt.overseer.mobile.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.djaunt.overseer.mobile.api.CancelTakeOverRequest
 import com.djaunt.overseer.mobile.api.ChatMessage
 import com.djaunt.overseer.mobile.api.HostApi
 import com.djaunt.overseer.mobile.api.HostErrorCode
@@ -11,7 +12,11 @@ import com.djaunt.overseer.mobile.api.LiveEvent
 import com.djaunt.overseer.mobile.api.LiveRequest
 import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.QuestionAnswer
+import com.djaunt.overseer.mobile.api.RepeatableRequest
 import com.djaunt.overseer.mobile.api.SavedCommand
+import com.djaunt.overseer.mobile.api.TakeOverCheck
+import com.djaunt.overseer.mobile.api.TakeOverRequest
+import com.djaunt.overseer.mobile.api.TakeOverTime
 import com.djaunt.overseer.mobile.connection.AskCard
 import com.djaunt.overseer.mobile.connection.AskDesk
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
@@ -19,6 +24,7 @@ import com.djaunt.overseer.mobile.connection.HostConnection
 import com.djaunt.overseer.mobile.connection.LiveChannel
 import com.djaunt.overseer.mobile.connection.OutgoingPrompt
 import com.djaunt.overseer.mobile.connection.PromptOutbox
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,7 +56,16 @@ sealed interface ChatStatus {
     data class Unavailable(val failure: HostFailure) : ChatStatus
 }
 
-enum class SessionAction { Stop, Suspend, Resume }
+enum class SessionAction { Stop, Suspend, Resume, TakeOver, CancelTakeOver }
+
+/** What the computer says before the user confirms a take over. */
+sealed interface TakeOverAdvice {
+    data object Checking : TakeOverAdvice
+
+    data class Checked(val check: TakeOverCheck) : TakeOverAdvice
+
+    data class Failed(val failure: HostFailure) : TakeOverAdvice
+}
 
 /**
  * [session] is null until the list has it. [connectionFailure] is set while the chat can't be kept up to date.
@@ -70,6 +85,7 @@ data class ChatState(
     val actionFailure: HostFailure? = null,
     val commands: List<SavedCommand> = emptyList(),
     val asks: List<AskCard> = emptyList(),
+    val takeOverAdvice: TakeOverAdvice = TakeOverAdvice.Checking,
 )
 
 interface ChatScreenModel {
@@ -102,6 +118,15 @@ interface ChatScreenModel {
 
     fun resume()
 
+    /** Loads [ChatState.takeOverAdvice]. Ask again when the session's state changes. */
+    fun checkTakeOver()
+
+    /** Ends the session's program on the computer and goes on with the chat in the host. [SessionRow.takeOver] shows how it goes. */
+    fun takeOver(time: TakeOverTime)
+
+    /** Ends a wait. Too late once the take over runs. */
+    fun cancelTakeOver()
+
     fun dismissActionFailure()
 
     /** Loads [ChatState.commands], the user's saved prompts. Fill one in with [filledPrompt]. */
@@ -117,6 +142,7 @@ private data class ChatProgress(
     val pendingAction: SessionAction? = null,
     val actionFailure: HostFailure? = null,
     val commands: List<SavedCommand> = emptyList(),
+    val takeOverAdvice: TakeOverAdvice = TakeOverAdvice.Checking,
 )
 
 private enum class WatchEnd { ChatReplaced, SessionGone, Failed }
@@ -134,6 +160,7 @@ class ChatViewModel(
     private val progress = MutableStateFlow(ChatProgress())
     private val replacements = MutableSharedFlow<WatchEnd>(extraBufferCapacity = 1)
     private var mustLoad = true
+    private var takeOverCheck: Job? = null
 
     private val sessionAndFailure = combine(connection.sessions, connection.status) { sessions, status ->
         sessions?.find { it.hasId(sessionId) } to (status as? ConnectionStatus.Offline)?.failure
@@ -190,6 +217,29 @@ class ChatViewModel(
     override fun suspendSession() = act(SessionAction.Suspend) { api.suspendSession(sessionId) }
 
     override fun resume() = act(SessionAction.Resume) { api.resume(sessionId) }
+
+    override fun checkTakeOver() {
+        takeOverCheck?.cancel()
+        progress.update { it.copy(takeOverAdvice = TakeOverAdvice.Checking) }
+        takeOverCheck = viewModelScope.launch {
+            val advice = try {
+                TakeOverAdvice.Checked(api.checkTakeOver(sessionId))
+            } catch (error: HostException) {
+                TakeOverAdvice.Failed(error.failure)
+            }
+            progress.update { it.copy(takeOverAdvice = advice) }
+        }
+    }
+
+    override fun takeOver(time: TakeOverTime) {
+        val request = RepeatableRequest()
+        act(SessionAction.TakeOver) { request.send { api.takeOver(sessionId, TakeOverRequest(it, time)) } }
+    }
+
+    override fun cancelTakeOver() {
+        val request = RepeatableRequest()
+        act(SessionAction.CancelTakeOver) { request.send { api.cancelTakeOver(sessionId, CancelTakeOverRequest(it)) } }
+    }
 
     override fun dismissActionFailure() = progress.update { it.copy(actionFailure = null) }
 
@@ -306,6 +356,7 @@ class ChatViewModel(
         pendingAction = progress.pendingAction,
         actionFailure = progress.actionFailure,
         commands = progress.commands,
+        takeOverAdvice = progress.takeOverAdvice,
         asks = asks.filter { (ask) -> ask.sessionId == sessionId || session?.hasId(ask.sessionId) == true },
     )
 }

@@ -80,7 +80,7 @@ fun ChatBody(
             when {
                 state.status == ChatStatus.SessionGone -> Text("Session gone.")
                 session == null -> Text("Session unavailable.")
-                session.isReadOnly -> Text("Running outside the host. Use the PC to manage this session.")
+                session.isReadOnly -> Text("Running outside the host. Take it over to manage it here.")
                 state.pendingAction != null -> Text("Waiting for the PC…")
                 else -> {
                     if (session.canResume) CommandRow("play", "Resume") {
@@ -119,11 +119,9 @@ private fun Composer(
 ) {
     Column(Modifier.fillMaxWidth().background(palette.surface)) {
         RuleLine()
+        TakeOverProblem(session)
         when {
-            session.isReadOnly -> Column(Modifier.padding(16.dp, 8.dp)) {
-                Text("Read only", style = type.row, color = palette.warn)
-                Text("Running outside the host. Reply on the PC.", style = type.control, color = palette.muted)
-            }
+            session.isReadOnly -> TakeOverFooter(model, state, session)
             session.canResume -> Action(
                 "Resume session", Modifier.fillMaxWidth().padding(16.dp, 12.dp), primary = true,
                 enabled = state.pendingAction == null, icon = "play", onClick = model::resume,

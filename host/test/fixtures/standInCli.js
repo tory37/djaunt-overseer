@@ -1,5 +1,5 @@
 // Plays claude, codex or agy: it echoes typing as a prompt box does, and as claude it writes the files the real one would.
-const { spawn } = require("child_process");
+const { execFileSync, spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
@@ -7,7 +7,7 @@ const [cli, home, logFile, ...args] = process.argv.slice(2);
 const note = (entry) => fs.appendFileSync(logFile, `${JSON.stringify({ cli, pid: process.pid, cwd: process.cwd(), ...entry })}\n`);
 const valueAfter = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
 let sessionId = valueAfter("--session-id") ?? valueAfter("--resume") ?? valueAfter("resume");
-const INPUTS = /\x1b\[200~([\s\S]*?)\x1b\[201~|\x1b|\x15|\r|\x7f|[^\x1b\x15\r\x7f]+/g;
+const INPUTS = /\x1b\[200~([\s\S]*?)\x1b\[201~|\x1b|\x03|\x15|\r|\x7f|[^\x1b\x03\x15\r\x7f]+/g;
 const QUESTION = "Allow this command? yes\r\n\u276f 1. Yes\r\n  2. No";
 const firstPrompt = args.at(-1) ?? "";
 const asksAtErase = firstPrompt.includes("ask-when-marker-erased");
@@ -18,12 +18,41 @@ const transcriptDir = path.join(home, ".claude", "projects", process.cwd().repla
 const TOOL_PROMPT = /^use-tool (\S+)$/;
 // Claude ignores an allow for these that brings no input of its own.
 const TOOLS_THAT_NEED_INPUT = ["AskUserQuestion", "ExitPlanMode"];
+// Set by a test that runs it outside the host: "polite" or "stubborn", which ignores Ctrl+C.
+const outsideManner = process.env.STAND_IN_OUTSIDE;
+const EXIT_PRESSES_WITHIN_MS = 800;
 let openTool;
+let status;
+let lastExitPressMs = 0;
 
-function setStatus(status) {
+function processStart() {
+  const command = `(Get-Process -Id ${process.pid}).StartTime.ToFileTimeUtc()`;
+  return execFileSync("powershell.exe", ["-NoProfile", "-Command", command], { encoding: "utf8", windowsHide: true }).trim();
+}
+
+const outsideFields = outsideManner === undefined ? {} : { procStart: processStart(), entrypoint: "cli" };
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Two of these on one transcript at any time would show up here.
+function otherWriters() {
+  const lines = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").trim().split("\n") : [];
+  const writers = lines.filter(Boolean).map((line) => JSON.parse(line)).filter(({ writes }) => writes !== undefined && writes === sessionId);
+  return writers.map(({ pid }) => pid).filter(isAlive);
+}
+
+function setStatus(newStatus) {
+  status = newStatus;
   if (cli === "claude") {
     fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
-    fs.writeFileSync(sessionFile, JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), kind: "interactive", status }));
+    fs.writeFileSync(sessionFile, JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), kind: "interactive", status, ...outsideFields }));
   }
 }
 
@@ -95,6 +124,30 @@ function useTool(name) {
   hookProcess.stdin.end(JSON.stringify({ ...input, tool_name: tool.toolName, tool_input: tool.toolInput }));
 }
 
+function exit() {
+  fs.rmSync(sessionFile, { force: true });
+  note({ hasExited: true });
+  process.exit(0);
+}
+
+// As Claude does: it stops a turn first, then clears a draft, and leaves on two presses in a row.
+function pressCtrlC() {
+  if (outsideManner === "stubborn") {
+    return;
+  }
+  if (status === "busy") {
+    setStatus("idle");
+    note({ isStopped: true });
+  } else if (draft !== "") {
+    draft = "";
+    drawDraft();
+  } else if (Date.now() - lastExitPressMs < EXIT_PRESSES_WITHIN_MS) {
+    exit();
+  } else {
+    lastExitPressMs = Date.now();
+  }
+}
+
 function submit(prompt) {
   note({ submitted: prompt });
   if (TOOL_PROMPT.test(prompt)) {
@@ -102,8 +155,11 @@ function submit(prompt) {
     return;
   }
   if (prompt === "/exit") {
-    fs.rmSync(sessionFile, { force: true });
-    process.exit(0);
+    exit();
+  }
+  if (prompt === "/background") {
+    setStatus("shell");
+    return;
   }
   if (prompt.startsWith("/clear ")) {
     sessionId = prompt.slice("/clear ".length);
@@ -118,7 +174,7 @@ function submit(prompt) {
   }
 }
 
-note({ args, askKey: process.env.OVERSEER_ASK_KEY });
+note({ writes: sessionId, otherWriters: otherWriters(), args, askKey: process.env.OVERSEER_ASK_KEY });
 setStatus("idle");
 process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
@@ -135,6 +191,10 @@ function drawDraft() {
 }
 
 function receive(key, pasted) {
+  if (key === "\x03") {
+    pressCtrlC();
+    return;
+  }
   if (isAskingPermission) {
     return;
   }
@@ -188,6 +248,9 @@ process.stdin.on("data", (typed) => {
   }
 });
 
+if (args.includes("--resume") && fs.existsSync(path.join(home, "fail-resume"))) {
+  exit();
+}
 if (TOOL_PROMPT.test(firstPrompt)) {
   submit(firstPrompt);
 }

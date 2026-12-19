@@ -229,6 +229,36 @@ class PhoneTest {
         }
     }
 
+    @Test fun takeOver() {
+        show()
+        compose.runOnIdle { nav.chat("1") }
+        val footers = mapOf(
+            "takeover-waiting" to SampleData.chatTakeOverWaiting, "takeover-running" to SampleData.chatTakeOverRunning,
+            "takeover-refused" to SampleData.chatTakeOverRefused, "takeover-suspended" to SampleData.chatTakeOverResumeFailed,
+        )
+        footers.forEach { (name, state) -> shot(name) { chat.state.value = state } }
+        shot("takeover-footer") { chat.state.value = SampleData.chatReadOnly }
+        tap("Take over")
+        val sheets = mapOf(
+            "takeover-idle" to SampleData.chatReadOnly, "takeover-busy" to SampleData.chatReadOnlyBusy,
+            "takeover-background" to SampleData.chatReadOnlyBackground, "takeover-unknown" to SampleData.chatReadOnlyUnknown,
+            "takeover-unprovable" to SampleData.chatReadOnlyUnprovable,
+        )
+        sheets.forEach { (name, state) ->
+            shot(name) { chat.state.value = state }
+            val canChoose = name != "takeover-unprovable"
+            compose.onAllNodesWithText("Now").assertCountEquals(if (canChoose) 1 else 0)
+        }
+        compose.runOnIdle { chat.state.value = SampleData.chatReadOnlyBusy }
+        tap("When it finishes")
+        compose.onNodeWithText("Waiting to take over").assertIsDisplayed()
+        tap("Cancel")
+        tap("Take over")
+        tap("Now")
+        compose.onNodeWithText("Taking over…").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
+    }
+
     @Test fun backClosesTerminalThenChatAndKeepsDraft() {
         show()
         tap(ready.session!!.title)

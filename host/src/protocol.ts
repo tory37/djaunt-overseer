@@ -32,6 +32,19 @@ export interface HostedSession extends TerminalSize {
   clientPids: number[];
 }
 
+// A session that a phone moves from a program outside the host into the host.
+export interface TakeOverNotice {
+  sessionId: string;
+  title: string;
+  stage: "waiting" | "running" | "done" | "failed";
+  endsAtMs?: number;
+  message?: string;
+  // The old program and what started it, nearest first, so a window knows its own terminal.
+  launchPids: number[];
+  // The VS Code window that shows the session when the old program ran in none.
+  windowPid?: number;
+}
+
 export interface HostStatus {
   buildHash?: string;
   sessionCount: number;
@@ -125,6 +138,7 @@ export type HostRequest =
   | { type: "offerPairing" }
   | { type: "withdrawPairing" }
   | { type: "revokePhone"; phoneId: string }
+  | { type: "cancelTakeOver"; sessionId: string }
   | { type: "askPhone"; askKey: string; content: AskContent }
   | { type: "frontTab"; tabPid: number | null }
   | ({ type: "attach"; sessionId: string } & TerminalSize);
@@ -139,7 +153,15 @@ export type ClientMessage =
 export type HostMessage =
   | { type: "proof"; proof: string; hostNonce: string }
   | { type: "welcome" }
-  | { type: "reply"; requestId: number; sessions?: HostedSession[]; status?: HostStatus; pairing?: PairingOffer; decision?: AskDecision }
+  | {
+      type: "reply";
+      requestId: number;
+      sessions?: HostedSession[];
+      takeOvers?: TakeOverNotice[];
+      status?: HostStatus;
+      pairing?: PairingOffer;
+      decision?: AskDecision;
+    }
   | { type: "stillAsking" }
   | { type: "error"; requestId?: number; message: string; reason?: RefusalReason }
   | { type: "screen"; data: string }
@@ -327,6 +349,7 @@ function isClientMessage(message: Record<string, unknown>): boolean {
       return Number.isInteger(message.requestId);
     case "find":
     case "end":
+    case "cancelTakeOver":
       return Number.isInteger(message.requestId) && isSessionId(message.sessionId);
     case "rename":
       return Number.isInteger(message.requestId) && isSessionId(message.sessionId) && isSessionId(message.newSessionId);

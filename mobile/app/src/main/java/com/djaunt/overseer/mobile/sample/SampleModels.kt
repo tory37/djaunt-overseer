@@ -2,7 +2,10 @@ package com.djaunt.overseer.mobile.sample
 
 import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.AskOutcome
+import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.QuestionAnswer
+import com.djaunt.overseer.mobile.api.TakeOverStage
+import com.djaunt.overseer.mobile.api.TakeOverTime
 import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.lock.AppLockScreenModel
 import com.djaunt.overseer.mobile.lock.AppLockState
@@ -96,6 +99,16 @@ class SampleChat(initial: ChatState = SampleData.chat) : ChatScreenModel {
     override fun suspendSession() = Unit
 
     override fun resume() = Unit
+
+    override fun checkTakeOver() = Unit
+
+    override fun takeOver(time: TakeOverTime) = showTakeOver(
+        if (time == TakeOverTime.Now) PhoneTakeOver(TakeOverStage.Running) else SampleData.takeOverWait,
+    )
+
+    override fun cancelTakeOver() = showTakeOver(null)
+
+    private fun showTakeOver(takeOver: PhoneTakeOver?) = state.update { it.copy(session = it.session?.copy(takeOver = takeOver)) }
 
     override fun dismissActionFailure() = state.update { it.copy(actionFailure = null) }
 

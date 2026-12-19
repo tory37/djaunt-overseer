@@ -2,7 +2,9 @@ package com.djaunt.overseer.mobile.screens
 
 import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.PhoneSession
+import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.api.TakeOverStage
 
 /** [status] is the workflow badge the user set in the sidebar. With [needsAnswer], the chat has an ask the user can answer. */
 data class SessionRow(
@@ -14,13 +16,17 @@ data class SessionRow(
     val state: SessionState,
     val isHosted: Boolean,
     val needsAnswer: Boolean = false,
+    val takeOver: PhoneTakeOver? = null,
 ) {
     val isSuspended: Boolean
         get() = state == SessionState.Suspended
 
-    /** It runs outside the host, so the phone can only read its chat. */
+    private val isBeingTakenOver: Boolean
+        get() = takeOver?.stage == TakeOverStage.Running
+
+    /** It runs outside the host, so the phone can only read its chat or take it over. */
     val isReadOnly: Boolean
-        get() = !isHosted && !isSuspended
+        get() = !isHosted && (!isSuspended || isBeingTakenOver)
     val canPrompt: Boolean
         get() = isHosted
     val canStop: Boolean
@@ -28,7 +34,7 @@ data class SessionRow(
     val canSuspend: Boolean
         get() = isHosted
     val canResume: Boolean
-        get() = !isHosted && isSuspended
+        get() = !isHosted && isSuspended && !isBeingTakenOver
     val canOpenTerminal: Boolean
         get() = isHosted
 }
@@ -56,6 +62,7 @@ fun sessionRowOf(session: PhoneSession) = SessionRow(
     state = session.state,
     isHosted = session.isHosted,
     needsAnswer = session.needsAnswer,
+    takeOver = session.takeOver,
 )
 
 /** Keeps the sidebar's order, inside each group and between them. */
