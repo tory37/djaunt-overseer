@@ -1,6 +1,12 @@
 package com.djaunt.overseer.mobile.ui
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +23,7 @@ import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
 import com.djaunt.overseer.mobile.lock.*
+import com.djaunt.overseer.mobile.notices.*
 import com.djaunt.overseer.mobile.screens.*
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import com.djaunt.overseer.mobile.update.*
@@ -25,11 +32,16 @@ import com.djaunt.overseer.mobile.update.CheckResult
 @Composable
 fun Option(
     label: String, icon: String? = null, note: String? = null, checked: Boolean? = null,
-    swatch: OverseerTheme? = null, toggle: Boolean = false, onClick: () -> Unit,
+    swatch: OverseerTheme? = null, toggle: Boolean = false, announceNote: Boolean = false,
+    noteIsError: Boolean = false, onClick: () -> Unit,
 ) {
-    val state = if (checked == null) Modifier else Modifier.semantics {
-        if (toggle) toggleableState = androidx.compose.ui.state.ToggleableState(checked)
-        else selected = checked
+    val state = Modifier.semantics {
+        if (checked != null) {
+            if (toggle) toggleableState = androidx.compose.ui.state.ToggleableState(checked)
+            else selected = checked
+        }
+        if (announceNote) liveRegion = LiveRegionMode.Polite
+        if (noteIsError && note != null) error(note)
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).then(state)
         .clickable(role = if (toggle) Role.Switch else Role.Button, onClick = onClick).padding(vertical = 8.dp),
@@ -42,7 +54,7 @@ fun Option(
         }
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Text(label, style = type.control, fontWeight = FontWeight.Bold)
-            if (note != null) Text(note, style = type.label, color = palette.muted)
+            if (note != null) Text(note, style = type.label, color = if (noteIsError) palette.warn else palette.muted)
         }
         when {
             toggle -> {
@@ -115,12 +127,13 @@ private fun Section(label: String, content: @Composable () -> Unit) {
 
 @Composable
 fun Preferences(
-    lock: AppLockScreenModel, updates: UpdateScreenModel, pc: String, choose: (OverseerTheme) -> Unit,
-    manage: () -> Unit, usage: () -> Unit, back: () -> Unit,
+    lock: AppLockScreenModel, updates: UpdateScreenModel, notifications: NotificationsScreenModel,
+    pc: String, choose: (OverseerTheme) -> Unit, manage: () -> Unit, usage: () -> Unit, back: () -> Unit,
 ) {
     val privacy by lock.state.collectAsStateWithLifecycle()
     val update by updates.state.collectAsStateWithLifecycle()
     var themes by rememberSaveable { mutableStateOf(false) }
+    DisposableEffect(notifications) { onDispose(notifications::dismissTest) }
     Column {
         Header("Settings", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(16.dp)) {
@@ -129,6 +142,7 @@ fun Preferences(
                 Option("Paired machines", "monitor", pc, onClick = manage)
                 Option("Usage", "chart", onClick = usage)
             }
+            NotificationSettings(notifications, pc)
             Section("Privacy") {
                 Option("App lock", "lock", checked = privacy.isEnabled, toggle = true) { lock.setEnabled(!privacy.isEnabled) }
                 if (!privacy.canAsk) Text("Set a screen lock on your phone first.", color = palette.warn)
@@ -144,6 +158,54 @@ fun Preferences(
             Option(it.name, checked = LocalDesign.current == it, swatch = it) { choose(it); themes = false }
         }
     }
+}
+
+@Composable
+private fun NotificationSettings(model: NotificationsScreenModel, pc: String) {
+    val state by model.state.collectAsStateWithLifecycle()
+    if (!state.isAvailable) return
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        model.checkAllowed()
+    }
+    Section("Notifications") {
+        Option("Notifications", "ready", "When a session needs you or finishes", state.isEnabled, toggle = true) {
+            val enable = !state.isEnabled
+            model.setEnabled(enable)
+            if (enable && !state.isAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (!state.isEnabled) return@Section
+        if (!state.isAllowed) {
+            Text("Android blocks notifications from Overseer.", color = palette.warn)
+            Option("Open Android settings", "settings") {
+                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            }
+            return@Section
+        }
+        when (val setup = state.setup) {
+            NoticeSetup.NoKeyOnPc -> Text("$pc has no Firebase key, so it can't send notifications.", color = palette.warn)
+            NoticeSetup.GoogleUnreachable -> Text(
+                "Google did not answer. Check your connection, then turn notifications off and on.", color = palette.warn)
+            is NoticeSetup.Failed -> Text(setup.failure.messageForUser(), color = palette.warn)
+            NoticeSetup.Working -> Text("Setting up…", color = palette.muted)
+            NoticeSetup.Ready -> TestNotification(state.test, model::sendTest)
+            NoticeSetup.None -> Unit
+        }
+    }
+}
+
+@Composable
+private fun TestNotification(test: NoticeTest, send: () -> Unit) {
+    val note = when (test) {
+        NoticeTest.NotSent -> null
+        NoticeTest.Sending -> "Sending…"
+        NoticeTest.Sent -> "Sent. It should arrive in a few seconds."
+        is NoticeTest.Failed -> test.failure.messageForUser()
+    }
+    Option("Send a test", "send", note, announceNote = true, noteIsError = test is NoticeTest.Failed, onClick = send)
 }
 
 fun CheckResult.label() = when (this) {

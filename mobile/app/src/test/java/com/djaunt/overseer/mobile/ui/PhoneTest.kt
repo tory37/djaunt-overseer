@@ -23,6 +23,7 @@ import com.djaunt.overseer.mobile.connection.AskCard
 import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.lock.*
+import com.djaunt.overseer.mobile.notices.NoticeSetup
 import com.djaunt.overseer.mobile.pairing.PairingProblem
 import com.djaunt.overseer.mobile.repoDir
 import com.djaunt.overseer.mobile.sample.*
@@ -56,7 +57,9 @@ class PhoneTest {
     private val pairing = SamplePairing()
     private val nav = PhoneNavigation()
     private val usage = SampleUsage(SampleData.usageLoading)
-    private val models = Models(SamplePcList(), sessions, pairing, lock, update, { chat }, { SampleTerminal() }, { SampleNewSession() }, { usage })
+    private val notifications = SampleNotifications()
+    private val models = Models(SamplePcList(), sessions, pairing, lock, update, notifications,
+        { chat }, { SampleTerminal() }, { SampleNewSession() }, { usage })
     private var theme by mutableStateOf(OverseerTheme.Comic)
     private var scale by mutableFloatStateOf(1f)
     private var helmetPose: HelmetPose? = null
@@ -402,6 +405,17 @@ class PhoneTest {
         tap("Add a denial message")
         compose.onNode(hasSetTextAction()).performTextInput("Run the tests only.")
         shot("ask-deny-message")
+    }
+
+    @Test fun notificationSettings() {
+        nav.go(Page.Settings)
+        show()
+        val ready = notifications.state.value
+        for (design in listOf(OverseerTheme.Comic, OverseerTheme.Parchment)) {
+            shot("notifications-ready") { theme = design; notifications.state.value = ready }
+            shot("notifications-blocked") { notifications.state.value = ready.copy(isAllowed = false) }
+            shot("notifications-no-key") { notifications.state.value = ready.copy(setup = NoticeSetup.NoKeyOnPc) }
+        }
     }
 
     @Test fun listStatesAndSettings() {

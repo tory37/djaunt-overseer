@@ -62,7 +62,7 @@ class MainActivity : ComponentActivity() {
                 viewModel<PcListViewModel> { app.pcList() },
                 viewModel<SessionListViewModel> { app.sessionList() },
                 viewModel<PairingViewModel> { app.pairing() },
-                app.appLock, app.updater,
+                app.appLock, app.updater, app.notifications,
                 chat = { id -> nav.model("chat-$id") { app.chat(id) } },
                 terminal = { id -> nav.model("terminal-$id") { app.terminal(id) } },
                 create = { nav.model("create") { app.newSession() } },

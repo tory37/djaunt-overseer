@@ -48,7 +48,7 @@ class UsageUiTest {
         nav.go(page)
         val models = Models(
             pcs, SampleSessionList(), SamplePairing(), SampleAppLock(),
-            SampleUpdates(SampleData.update.copy(isOffered = false, available = null)),
+            SampleUpdates(SampleData.update.copy(isOffered = false, available = null)), SampleNotifications(),
             { SampleChat() }, { SampleTerminal() }, { SampleNewSession() }, usage = { model },
         )
         compose.setContent {

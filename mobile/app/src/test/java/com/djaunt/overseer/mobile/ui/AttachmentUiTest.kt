@@ -66,7 +66,7 @@ class AttachmentUiTest {
         )
         val models = Models(
             SamplePcList(), SampleSessionList(), SamplePairing(), lock,
-            SampleUpdates(SampleData.update.copy(isOffered = false, available = null)),
+            SampleUpdates(SampleData.update.copy(isOffered = false, available = null)), SampleNotifications(),
             chat = { id -> model.takeIf { id == "1" } },
             terminal = { null }, create = { null }, usage = { null },
         )
