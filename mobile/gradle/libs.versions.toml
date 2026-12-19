@@ -1,4 +1,5 @@
 [versions]
+commonmark = "0.26.0"
 agp = "8.13.2"
 kotlin = "2.2.21"
 composeBom = "2025.12.00"
@@ -16,6 +17,8 @@ roborazzi = "1.52.0"
 androidxTest = "1.7.0"
 
 [libraries]
+commonmark-core = { module = "org.commonmark:commonmark", version.ref = "commonmark" }
+commonmark-tables = { module = "org.commonmark:commonmark-ext-gfm-tables", version.ref = "commonmark" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 androidx-lifecycle-process = { group = "androidx.lifecycle", name = "lifecycle-process", version.ref = "lifecycle" }

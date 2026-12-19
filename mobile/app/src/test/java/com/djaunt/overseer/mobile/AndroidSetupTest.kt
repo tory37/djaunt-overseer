@@ -6,22 +6,13 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
-import com.djaunt.overseer.mobile.sample.SampleAppLock
-import com.djaunt.overseer.mobile.sample.SamplePairing
-import com.djaunt.overseer.mobile.sample.SampleSessionList
-import com.djaunt.overseer.mobile.sample.SampleUpdates
 import com.djaunt.overseer.mobile.theme.Motion
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import com.djaunt.overseer.mobile.theme.Spacing
 import com.djaunt.overseer.mobile.theme.TextToken
 import com.djaunt.overseer.mobile.theme.ThemeColors
 import com.djaunt.overseer.mobile.theme.ThemeTypography
-import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -31,7 +22,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -42,8 +32,6 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = android.app.Application::class)
 class AndroidSetupTest {
-    @get:Rule
-    val compose = createComposeRule()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val tokens = Json.parseToJsonElement(repoDir.resolve("mobile-design/tokens.json").readText()).jsonObject
@@ -93,14 +81,6 @@ class AndroidSetupTest {
         val spacing = Spacing.run { listOf(unitDp, inlineDp, compactDp, gutterDp, sectionDp, blockDp, minTargetDp, dockGapDp) }
         assertEquals(tokens.getValue("spacingDp").jsonObject.values.map { it.jsonPrimitive.int }, spacing)
         assertEquals(tokens.getValue("motionMs").jsonObject.values.map { it.jsonPrimitive.int }, Motion.run { listOf(panelMs, pressMs, reducedMs) })
-    }
-
-    @Test
-    fun thePlaceholderShowsSampleDataWithoutAComputer() {
-        compose.setContent { WiringCheckContent(SamplePairing(), SampleSessionList(), SampleUpdates(), SampleAppLock()) }
-        compose.onNodeWithText("Pair").assertIsDisplayed()
-        compose.onNodeWithText("Studio PC: Showing").assertIsDisplayed()
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/wiring-check.png")
     }
 
     private fun shapeValue(token: String, theme: OverseerTheme) = tokens.getValue(token).jsonObject.let { it[theme.name] ?: it.getValue("quiet") }

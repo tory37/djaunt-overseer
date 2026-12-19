@@ -5,6 +5,7 @@ build/
 *.iml
 local.properties
 captures/
+screenshots/
 *.apk
 *.aab
 *.jks

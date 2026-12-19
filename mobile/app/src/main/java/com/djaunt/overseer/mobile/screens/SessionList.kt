@@ -7,7 +7,11 @@ import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
 import com.djaunt.overseer.mobile.connection.HostConnection
+import com.djaunt.overseer.mobile.connection.OutgoingPrompt
+import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.pairing.PairedPcStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +41,7 @@ data class SessionListState(
     val matches: List<SessionRow> = emptyList(),
     val isAnyWorking: Boolean = false,
     val lastOnlineAtMs: Long? = null,
+    val needsTerminal: Set<String> = emptySet(),
 )
 
 interface SessionListScreenModel {
@@ -51,7 +56,11 @@ interface SessionListScreenModel {
 
 private data class ListView(val collapsed: Set<SessionGroupKind> = emptySet(), val query: String = "")
 
-class SessionListViewModel(store: PairedPcStore, private val connection: HostConnection) : ViewModel(), SessionListScreenModel {
+class SessionListViewModel(
+    store: PairedPcStore,
+    private val connection: HostConnection,
+    prompts: Flow<List<OutgoingPrompt>> = flowOf(emptyList()),
+) : ViewModel(), SessionListScreenModel {
     private val view = MutableStateFlow(ListView())
 
     override val state: StateFlow<SessionListState> = combine(
@@ -59,9 +68,14 @@ class SessionListViewModel(store: PairedPcStore, private val connection: HostCon
         connection.status,
         connection.sessions,
         connection.lastOnlineAtMs,
-        view,
-    ) { paired, status, sessions, lastOnlineAtMs, view -> stateOf(paired.selected?.name, status, sessions, lastOnlineAtMs, view) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, SessionListState(listStatusOf(connection.status.value, connection.sessions.value)))
+        combine(view, prompts) { view, outgoing -> view to outgoing },
+    ) { paired, status, sessions, lastOnlineAtMs, (view, outgoing) ->
+        val blocked = outgoing.filter { it.pcId == paired.selectedId && (it.status as? SendStatus.Failed)?.needsTerminal == true }
+        val waiting = sessions.orEmpty().filter { session ->
+            session.isHosted && blocked.any { session.hasId(it.sessionId) }
+        }.map { it.sessionId }.toSet()
+        stateOf(paired.selected?.name, status, sessions, lastOnlineAtMs, view, waiting)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, SessionListState(listStatusOf(connection.status.value, connection.sessions.value)))
 
     override fun retry() = connection.retryNow()
 
@@ -71,11 +85,12 @@ class SessionListViewModel(store: PairedPcStore, private val connection: HostCon
 
     override fun search(query: String) = view.update { it.copy(query = query) }
 
-    private fun stateOf(pcName: String?, status: ConnectionStatus, sessions: List<PhoneSession>?, lastOnlineAtMs: Long?, view: ListView) =
+    private fun stateOf(pcName: String?, status: ConnectionStatus, sessions: List<PhoneSession>?, lastOnlineAtMs: Long?, view: ListView, waiting: Set<String>) =
         SessionListState(
             status = listStatusOf(status, sessions),
             pcName = pcName,
-            groups = sessionGroupsOf(sessions.orEmpty(), view.collapsed),
+            groups = sessionGroupsOf(sessions.orEmpty(), view.collapsed, waiting),
+            needsTerminal = waiting,
             query = view.query,
             matches = sessionsMatching(sessions.orEmpty(), view.query),
             isAnyWorking = sessions.orEmpty().any { it.state == SessionState.Working },
