@@ -44,7 +44,7 @@ internal fun AskStatus.Closed.summary() = when (outcome) {
     AskOutcome.Answered -> if (isByThisPhone) "Answered" else "Answered elsewhere"
     AskOutcome.Withdrawn -> "Answered elsewhere or withdrawn"
     AskOutcome.MovedToTerminal -> "Moved to terminal"
-    AskOutcome.Expired -> "Request expired"
+    AskOutcome.Expired -> "Request expired. Check the terminal."
     AskOutcome.Unknown -> "Request closed. The result is unknown."
 }
 
@@ -69,34 +69,44 @@ internal fun ColumnScope.Conversation(
     }
 
     ChatHistory(state, model, terminal, Modifier.weight(1f).fillMaxWidth(), card) {
-        if (card != null && draft != null) key(card.ask.askId) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (card != null && draft != null) key(card.ask) {
+            Column(Modifier.semantics { isTraversalGroup = true }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 closed.filterNot { it == card }.forEach {
-                    Text((it.status as AskStatus.Closed).summary(), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    val summary = (it.status as AskStatus.Closed).summary()
+                    Text("Previous request · $summary", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         color = palette.info, style = type.control)
                 }
                 if (pending.size > 1) {
                     val index = pending.indexOf(card)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("${index + 1} of ${pending.size}", Modifier.weight(1f), style = type.row)
-                        Action("Next", icon = "forward", enabled = !offline && card.status != AskStatus.Sending) {
-                            drafts.selected = pending[(index + 1) % pending.size].ask.askId
+                    val enabled = !offline && card.status != AskStatus.Sending
+                    FlowRow(Modifier.semantics {
+                        isTraversalGroup = true
+                        traversalIndex = 1f
+                    },
+                        verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("${index + 1} of ${pending.size}", Modifier.align(Alignment.CenterVertically)
+                            .semantics { liveRegion = LiveRegionMode.Polite }, style = type.row)
+                        if (index > 0) Action("Previous", icon = "back", enabled = enabled) {
+                            drafts.selected = pending[index - 1].ask.askId
+                        }
+                        if (index < pending.lastIndex) Action("Next", icon = "forward", enabled = enabled) {
+                            drafts.selected = pending[index + 1].ask.askId
                         }
                     }
                 }
                 AskPaper(card, draft, online = !offline)
-                val status = card.status
-                if (status is AskStatus.Closed) {
-                    if (status.outcome == AskOutcome.Expired || status.outcome == AskOutcome.MovedToTerminal) {
-                        Action("Open terminal", Modifier.fillMaxWidth(), primary = true, enabled = canOpen, icon = "terminal", onClick = terminal)
-                    }
-                    Action("Back to chat", Modifier.fillMaxWidth()) { model.dismissAsk(card.ask.askId) }
-                }
             }
         }
     }
-    if (current != null && draft != null) {
-        key(current, offline, pcName) {
+    if (current == null && card != null) {
+        val outcome = (card.status as AskStatus.Closed).outcome
+        val inTerminal = outcome == AskOutcome.Expired || outcome == AskOutcome.MovedToTerminal
+        Dock {
+            Action("Back to chat", Modifier.weight(1f), primary = !inTerminal) { model.dismissAsk(card.ask.askId) }
+            if (inTerminal) Action("Open terminal", Modifier.weight(1f), true, canOpen, onClick = terminal)
+        }
+    } else if (current != null && draft != null) {
+        key(current, offline, pcName, model) {
             AskActions(current, draft, model, pcName, offline, canOpen, terminal)
         }
     }
@@ -106,6 +116,7 @@ internal fun ColumnScope.Conversation(
 private fun tapsReady(): Boolean {
     var ready by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
+        withFrameNanos { }
         delay(TAP_GUARD_MS)
         ready = true
     }
@@ -125,7 +136,14 @@ private fun AskActions(
     val ask = card.ask
     var confirming by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
-    val ready = tapsReady() && !submitted && !offline && card.status != AskStatus.Sending
+    // A fast retry can fail identically before Compose observes the intermediate Sending state.
+    LaunchedEffect(submitted) {
+        if (submitted && card.status is AskStatus.Failed) {
+            delay(TAP_GUARD_MS)
+            submitted = false
+        }
+    }
+    val ready = key(confirming) { tapsReady() } && !submitted && !offline && card.status != AskStatus.Sending
     fun current(): Boolean {
         val latest = model.state.value
         return ready && !submitted && latest.connectionFailure == null && card in latest.asks
@@ -136,7 +154,7 @@ private fun AskActions(
         confirming = false
         send()
     }
-    val cut = ask is PhoneAsk.Permission && (ask.isCut || ask.fields.any { it.isCut })
+    val cut = ask is PhoneAsk.Permission && ask.incomplete
     val allow = card.canAllow && !cut
     Dock {
         if (card.canDeny || card.status == AskStatus.Sending && ask !is PhoneAsk.Unknown) {
@@ -145,9 +163,11 @@ private fun AskActions(
                 submit { model.deny(ask.askId, draft.message) }
             }
         }
-        val button = Modifier.weight(if (largeText) 1.6f else 1f)
+        val button = Modifier.weight(if (largeText) 1.4f else 1f)
         when {
-            card.needsTerminal || cut -> Action("Open terminal", button, true, ready && canOpen, onClick = terminal)
+            card.needsTerminal || cut -> Action("Open terminal", button, true, ready && canOpen) {
+                if (current() && canOpen) terminal()
+            }
             ask is PhoneAsk.Permission -> Action("Allow…", button, true, ready && allow, "shield") {
                 if (current() && allow) confirming = true
             }
@@ -161,13 +181,21 @@ private fun AskActions(
     }
     if (confirming && allow && ask is PhoneAsk.Permission) {
         val close = { confirming = false }
-        Sheet("Run once on $pcName?", close) {
+        val title = if (ask.toolName == "ExitPlanMode") "Approve plan on $pcName?" else "Run once on $pcName?"
+        Sheet(title, close) {
             val armed = tapsReady()
+            var visible by remember { mutableStateOf(true) }
+            DisposableEffect(Unit) { onDispose { visible = false } }
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Claude can use this tool once.", style = type.body)
+                val scope = when {
+                    ask.toolName == "ExitPlanMode" -> "Claude can proceed with this plan."
+                    ask.fields.any { it.name == "command" } -> "Claude can run this command once."
+                    else -> "Claude can use this tool once."
+                }
+                Text(scope, style = type.body)
                 PermissionDetails(ask, confirm = true)
                 Action("Allow once", Modifier.fillMaxWidth(), true, armed && ready, "shield") {
-                    if (armed && confirming) submit { model.allow(ask.askId) }
+                    if (visible && armed && confirming) submit { model.allow(ask.askId) }
                 }
                 Action("Cancel", Modifier.fillMaxWidth(), onClick = close)
             }

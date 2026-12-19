@@ -121,7 +121,7 @@ fun Action(
     icon: String? = null,
     onClick: () -> Unit,
 ) {
-    val filled = primary
+    val filled = primary && enabled
     val foreground = if (filled) palette.onAccent else if (enabled) palette.text else palette.muted
     val shade = palette.ink
     val shape = corner
@@ -129,7 +129,7 @@ fun Action(
     Row(
         modifier.heightIn(min = 48.dp).drawBehind {
             if (depth > 0.dp) drawRect(shade, Offset(depth.toPx(), depth.toPx()), size)
-        }.clip(shape).background(if (filled) palette.accent.copy(alpha = if (enabled) 1f else 0.9f) else palette.surface)
+        }.clip(shape).background(if (filled) palette.accent else palette.surface)
             .border(1.dp, if (filled) shade else palette.line, shape)
             .clickable(enabled, role = Role.Button, onClick = onClick).padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -168,18 +168,26 @@ fun Dock(content: @Composable RowScope.() -> Unit) {
 
 @Composable
 fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val density = LocalDensity.current
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            Spacer(Modifier.matchParentSize().clickable(interactionSource = null, indication = null, onClick = close).clearAndSetSemantics {})
-            Column(Modifier.fillMaxWidth().statusBarsPadding().background(palette.surface)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                .verticalScroll(rememberScrollState()).padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f).semantics { heading() }, style = type.row, fontSize = 21.sp, lineHeight = 26.sp)
-                    Tool("x", "Close", close)
-                }
-                content()
+        CompositionLocalProvider(LocalDensity provides density) {
+            SheetBody(title, close, content)
+        }
+    }
+}
+
+@Composable
+private fun SheetBody(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Spacer(Modifier.matchParentSize().clickable(interactionSource = null, indication = null, onClick = close).clearAndSetSemantics {})
+        Column(Modifier.fillMaxWidth().statusBarsPadding().background(palette.surface)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f).semantics { heading() }, style = type.row, fontSize = 21.sp, lineHeight = 26.sp)
+                Tool("x", "Close", close)
             }
+            content()
         }
     }
 }

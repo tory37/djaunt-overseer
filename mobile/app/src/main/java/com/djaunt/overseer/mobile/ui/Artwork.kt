@@ -120,7 +120,7 @@ fun Header(
     val colors = palette
     val dotted = comic
     val compact = LocalWindowShort.current
-    Row(Modifier.fillMaxWidth().background(colors.surface).drawWithCache {
+    val background = Modifier.fillMaxWidth().background(colors.surface).drawWithCache {
         val path = Path().apply {
             moveTo(size.width * 0.54f, size.height)
             lineTo(size.width * 0.54f + size.height * 0.36f, 0f)
@@ -137,7 +137,22 @@ fun Header(
                 }
             }
         }
-    }.heightIn(min = if (compact) 48.dp else 72.dp).padding(horizontal = 8.dp),
+    }.heightIn(min = if (compact) 48.dp else 72.dp).padding(horizontal = 8.dp)
+    if (largeText && !compact && menu != null && sub != null) {
+        Column(background.padding(vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Tool("back", "Back", back)
+                Text(if (comic) label.uppercase() else label,
+                    Modifier.weight(1f).heightIn(max = 104.dp).verticalScroll(rememberScrollState()).semantics { heading() },
+                    style = type.row)
+                Tool("more", "Session actions", menu)
+            }
+            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { sub() }
+                if (showHead) Slot(Modifier.size(80.dp, 64.dp))
+            }
+        }
+    } else Row(background,
         Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         Tool("back", "Back", back)
         Column(Modifier.weight(1f).padding(vertical = if (compact) 0.dp else 8.dp), Arrangement.spacedBy(4.dp)) {

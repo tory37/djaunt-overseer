@@ -30,7 +30,7 @@ class HelmetMotionTest {
         for (pose in HelmetPose.entries) {
             val still = motion.advance(pose, 0f, true)
             assertFalse(motion.settling)
-            assertTrue(still.yaw < 0)
+            if (pose == HelmetPose.Waiting) assertEquals(0f, still.yaw) else assertTrue(still.yaw < 0)
             assertEquals(still, motion.advance(pose, 12f, true))
         }
     }

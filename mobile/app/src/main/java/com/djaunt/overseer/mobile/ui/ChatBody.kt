@@ -48,8 +48,10 @@ internal fun ChatBody(
     val session = state.session
     var commands by rememberSaveable { mutableStateOf(false) }
     val pending = state.openAsks.isNotEmpty()
+    val hasCards = state.asks.isNotEmpty()
     LaunchedEffect(pending) { if (pending) commands = false }
-    when (val status = state.status) {
+    val display = if (hasCards && state.status != ChatStatus.SessionGone) ChatStatus.Showing else state.status
+    when (val status = display) {
         ChatStatus.SessionGone -> Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -72,7 +74,7 @@ internal fun ChatBody(
                     }
                 }
                 Conversation(state, model, terminal, pcName, askDrafts)
-                if (session != null && !pending) {
+                if (session != null && !hasCards) {
                     Composer(model, state, session, draft, edit, compact) {
                         model.loadCommands()
                         commands = true

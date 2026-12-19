@@ -55,6 +55,7 @@ class PhoneTest {
     private val models = Models(SamplePcList(), sessions, pairing, lock, update, { chat }, { SampleTerminal() }, { SampleNewSession() })
     private var theme by mutableStateOf(OverseerTheme.Comic)
     private var scale by mutableFloatStateOf(1f)
+    private var helmetPose: HelmetPose? = null
 
     @Composable
     private fun TerminalPreview(model: TerminalScreenModel, modifier: Modifier) {
@@ -87,6 +88,7 @@ class PhoneTest {
                             }
                         },
                     ) { rect, pose ->
+                        SideEffect { helmetPose = pose }
                         if (rect != null) with(LocalDensity.current) {
                             Image(head, null, Modifier.offset(rect.left.toDp(), rect.top.toDp())
                                 .size(rect.width.toDp(), rect.height.toDp()), contentScale = ContentScale.Fit,
@@ -145,9 +147,29 @@ class PhoneTest {
             if (nav.page != Page.Chat) nav.chat("1")
             chat.state.value = state.copy(hasOlder = false)
         }
+        settleAsk()
+        shot(name)
+    }
+
+    private fun settleAsk() {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+    }
+
+    private fun confirmationShot(name: String, showEnd: Boolean = false) {
+        compose.onNodeWithText("Allow…").assertIsEnabled().performClick()
+        val allow = compose.onNode(hasAnyAncestor(isDialog()) and hasText("Allow once"))
+        settleAsk()
+        allow.assertIsEnabled()
         shot(name)
+        if (showEnd) {
+            compose.onNodeWithText("Cancel").performScrollTo()
+            allow.assertIsDisplayed()
+            shot("$name-end")
+            tap("Cancel")
+        } else icon("Close")
+        allow.assertDoesNotExist()
     }
 
     private fun oneQuestion(index: Int): ChatState {
@@ -162,13 +184,10 @@ class PhoneTest {
         OverseerTheme.entries.forEach {
             compose.runOnIdle { theme = it }
             askShot("approval$suffix", SampleData.chatWithPermission)
-            tap("Allow…")
-            compose.onNodeWithText("Allow once").assertExists()
-            compose.mainClock.advanceTimeBy(600)
-            shot("confirm$suffix")
-            icon("Close")
-            compose.onNodeWithText("Allow once").assertDoesNotExist()
+            assertEquals(HelmetPose.Waiting, helmetPose)
+            confirmationShot("confirm$suffix", showEnd = suffix.isNotEmpty())
             askShot("question$suffix", oneQuestion(0))
+            compose.onNodeWithText("Answer").assertIsNotEnabled()
         }
     }
 
@@ -189,6 +208,8 @@ class PhoneTest {
             val rows = SampleData.sessions.map { it.copy(needsAnswer = it.sessionId == "1") }
             sessions.state.value = SampleData.sessionList.copy(groups = sessionGroupsOf(rows, emptySet()))
         }
+        compose.onNodeWithText("Needs answer").assertIsDisplayed()
+        assertEquals(HelmetPose.Waiting, helmetPose)
         val permission = SampleData.permissionAsk
         val question = SampleData.questionAsk
         fun waiting(ask: PhoneAsk) = SampleData.chatWithPermission.copy(asks = listOf(AskCard(ask)))
@@ -200,10 +221,13 @@ class PhoneTest {
             fields = listOf(AskField("plan", "### Retry policy\n\n- Stop at **five** attempts.\n- Test the last attempt.")),
         )
         val longCommand = "npm test -- " + "src/refunds/".repeat(140) + "last.test.ts"
+        askShot("ask-long", waiting(permission.copy(fields = listOf(AskField("command", longCommand)))))
+        compose.onNodeWithText(longCommand, substring = true).assertExists()
+        confirmationShot("ask-long-confirm", showEnd = true)
+        askShot("ask-marked", SampleData.chatWithHostilePermission)
+        confirmationShot("ask-marked-confirm")
         val states = mapOf(
             "cut" to SampleData.chatWithCutPermission,
-            "marked" to SampleData.chatWithHostilePermission,
-            "long" to waiting(permission.copy(fields = listOf(AskField("command", longCommand)))),
             "plan" to waiting(plan),
             "unknown" to waiting(PhoneAsk.Unknown("new", "1", permission.askedAtMs, permission.folder)),
             "queue" to SampleData.chatWithPermission.copy(asks = listOf(AskCard(permission), AskCard(question))),
@@ -214,17 +238,31 @@ class PhoneTest {
             "denied" to closed(permission, AskOutcome.Denied, true),
             "answered" to closed(question, AskOutcome.Answered, true),
             "elsewhere" to SampleData.chatWithAskAnsweredOnPc,
+            "allowed-elsewhere" to closed(permission, AskOutcome.Allowed, false),
+            "denied-elsewhere" to closed(permission, AskOutcome.Denied, false),
+            "answered-elsewhere" to closed(question, AskOutcome.Answered, false),
             "terminal" to SampleData.chatWithAskInTerminal,
             "expired" to SampleData.chatWithExpiredAsk,
             "unknown-outcome" to closed(permission, AskOutcome.Unknown, false),
             "questions" to SampleData.chatWithQuestion,
-            "multiple" to oneQuestion(1),
-            "single" to oneQuestion(0),
         )
         states.forEach { (name, state) -> askShot("ask-$name", state) }
+        askShot("ask-multiple", oneQuestion(1))
+        tap("Last attempt")
+        tap("Declined refund")
+        compose.onNodeWithText("Answer").assertIsEnabled()
+        shot("ask-multiple-selected")
+        askShot("ask-single", oneQuestion(0))
+        tap("5 times")
+        compose.onNodeWithText("Answer").assertIsEnabled()
+        shot("ask-single-selected")
         compose.onNode(hasSetTextAction()).performTextInput("Keep five tries for timeouts only.")
         compose.onNodeWithText("Answer").assertIsEnabled()
         shot("ask-free")
+        askShot("ask-agent", waiting(permission.copy(agentName = "Explore")))
+        tap("Add a denial message")
+        compose.onNode(hasSetTextAction()).performTextInput("Run the tests only.")
+        shot("ask-deny-message")
     }
 
     @Test fun listStatesAndSettings() {

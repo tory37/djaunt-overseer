@@ -83,19 +83,22 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | --- | --- | --- | --- |
 | Permission | `Waiting` | `chatWithPermission`, `chatWithHostilePermission` | Tool, folder, `agentName` if any, every field, then Allow once and Deny |
 | Too long to allow | `Waiting`, `needsTerminal` | `chatWithCutPermission` | That it is cut, Open terminal and Deny. `canAllow` is false. |
-| Question | `Waiting` | `chatWithQuestion` | Every question. One option or a text, or with `isMultiSelect` any mix. Enable Send when every question `accepts` its answer. |
+| Question | `Waiting` | `chatWithQuestion` | Every question. One option or text, or with `isMultiSelect` any mix. Enable Answer when every question `accepts` its answer. |
 | Sending | `Sending` | `chatSendingAnswer` | All buttons off |
 | Not sent | `Failed(failure)` | `chatWithFailedAnswer` | The reason. The same answer again keeps its retry id, so it counts once. |
 | Answered here | `Closed(outcome, isByThisPhone = true)` | `chatWithAllowedAsk` | Allowed, denied or answered |
 | Answered elsewhere | `Closed(Withdrawn)`, or another outcome without `isByThisPhone` | `chatWithAskAnsweredOnPc` | That it is done. `Unknown`: this phone missed how. |
 | Asked in the terminal | `Closed(MovedToTerminal)`, `Closed(Expired)` | `chatWithAskInTerminal`, `chatWithExpiredAsk` | That the terminal asks now, with Open terminal |
 
-- Use the `can...` flags for buttons. Never offer "always allow": the host has no such answer.
-- Show `fields`, questions and options as plain text, all of it, wrapped. Never use an ellipsis or Markdown. Marks such as `⟨U+202E⟩` stand for hidden characters: make them stand out. Letters that only look alike are not marked.
-- Ask for a confirmation before `allow` if the mock does. The state layer sends at once.
-- While offline the last asks stay, so turn the buttons off when `connectionFailure` is set.
-- A prompt is refused while an ask is open. Opening the terminal moves the ask there.
-- A closed card leaves after 15 seconds, or with `dismissAsk`.
+Home groups sessions that need an answer under **Needs you**. The helmet faces forward and holds still. Chat shows the oldest open request first. Previous and Next switch requests. Each keeps its own choices, free text and optional denial message in memory across rotation. Leaving the session clears those drafts.
+
+- **Review.** `ui/AskPaper.kt` shows the agent, tool, folder and all fields. Commands and changes wrap in monospace. Underlined codes such as `⟨U+202E⟩` mark hidden characters. Lookalike letters may still look identical. Only an `ExitPlanMode` plan gets a Markdown preview with links disabled. Marked plans and the final confirmation show the original text.
+- **Allow once.** `ui/AskActions.kt` replaces the composer with the available actions. Allow… opens a sheet that repeats the full input and folder. Only Allow once sends approval. Each step ignores taps for 500 ms. A changed or closed request invalidates the sheet. A cut request or field leaves only Deny and Open terminal. Opening the terminal moves the request there.
+- **Deny.** Optionally add a message of up to 4,000 characters, then tap Deny. This sends immediately.
+- **Answer.** `ui/AskQuestions.kt` shows the descriptions and previews. Typing replaces a single selection. Multiple selections can include a note. After a failure, retry the same action with the same answer to reuse its request ID.
+- **Offline.** The last requests stay visible. Answering is disabled during an outage or while sending. A closed card leaves after 15 seconds or when dismissed with Back to chat.
+
+`AskUiTest` exercises the safety gates and draft handling with a recording screen model. `PhoneTest` captures the Comic states and six-theme reviews in portrait, landscape and at 200% text. On a phone, check TalkBack announcements and reading order, rotation with the keyboard open, insets, and the live helmet transition.
 
 ## Rules for screens
 

@@ -9,6 +9,7 @@ import com.djaunt.overseer.mobile.api.AskField
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.QuestionAnswer
 import com.djaunt.overseer.mobile.connection.AskCard
+import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.sample.SampleChat
 import com.djaunt.overseer.mobile.sample.SampleData
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
@@ -45,9 +46,11 @@ class AskUiTest {
     private fun show(state: ChatState = SampleData.chatWithPermission): StateRestorationTester {
         chat.state.value = state.copy(items = emptyList(), hasOlder = false)
         val restoration = StateRestorationTester(compose)
+        val navigation = PhoneNavigation()
         restoration.setContent {
             PhoneTheme(OverseerTheme.Comic) {
-                ChatBody(model, "", {}, false, {}, { openedTerminal = true }, {}, {}, {})
+                val entry = requireNotNull(navigation.model("asks") { AskEntry() })
+                ChatBody(model, "", {}, false, {}, { openedTerminal = true }, {}, {}, {}, askDrafts = entry.drafts)
             }
         }
         return restoration
@@ -108,6 +111,36 @@ class AskUiTest {
         compose.runOnIdle { assertEquals(listOf(permission.askId to ""), denied) }
     }
 
+    @Test fun cancelledConfirmationCannotSendAfterReopening() {
+        show()
+        confirm()
+        settle()
+        val first = button("Allow once").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        button("Cancel").performClick()
+        button("Deny").assertIsNotEnabled()
+        confirm()
+        compose.runOnIdle {
+            first()
+            assertTrue(allowed.isEmpty())
+        }
+        settle()
+        button("Allow once").performClick()
+        compose.runOnIdle { assertEquals(listOf(permission.askId), allowed) }
+    }
+
+    @Test fun goingOfflineDuringReviewRequiresFreshConfirmation() {
+        show()
+        confirm()
+        settle()
+        compose.runOnIdle { chat.state.value = chat.state.value.copy(connectionFailure = HostFailure.Unreachable) }
+        button("Allow once").assertDoesNotExist()
+        button("Allow…").assertIsNotEnabled()
+        compose.runOnIdle { chat.state.value = chat.state.value.copy(connectionFailure = null) }
+        button("Allow…").assertIsNotEnabled()
+        confirm()
+        button("Allow once").assertIsNotEnabled()
+    }
+
     @Test fun denyIncludesOptionalMessageInOneTap() {
         show()
         settle()
@@ -137,7 +170,7 @@ class AskUiTest {
         val staleClick = button("Allow once").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnIdle { chat.state.value = SampleData.chatWithAskAnsweredOnPc }
         button("Allow once").assertDoesNotExist()
-        button("Answered elsewhere").assertExists()
+        button("Answered elsewhere or withdrawn").assertExists()
         compose.runOnIdle {
             staleClick()
             assertTrue(allowed.isEmpty())
@@ -186,5 +219,55 @@ class AskUiTest {
         settle()
         button("Allow…").assertIsDisplayed()
         button("Deny").assertIsDisplayed()
+    }
+
+    @Test fun aCutFieldAloneBlocksApproval() {
+        val partial = permission.copy(fields = listOf(AskField("command", "npm", isCut = true)))
+        show(SampleData.chatWithPermission.copy(asks = listOf(AskCard(partial))))
+        settle()
+        button("Allow…").assertDoesNotExist()
+        button("Deny").assertIsEnabled()
+        button("Open terminal").assertIsEnabled()
+    }
+
+    @Test fun changedCommandInvalidatesAnOpenConfirmation() {
+        show()
+        confirm()
+        settle()
+        val stale = button("Allow once").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.runOnIdle { chat.state.value = SampleData.chatWithHostilePermission }
+        button("Allow once").assertDoesNotExist()
+        compose.runOnIdle { stale() }
+        confirm()
+        val marked = "⟨U+202E⟩"
+        compose.onNode(hasAnyAncestor(isDialog()) and hasText(marked, substring = true)
+            and hasText("echo done", substring = true)).assertExists()
+        compose.onNode(hasAnyAncestor(isDialog()) and hasText("hidden characters", substring = true)).assertExists()
+        button("Cancel").performClick()
+        compose.runOnIdle { assertTrue(allowed.isEmpty()) }
+    }
+
+    @Test fun failedAnswerKeepsSelectionsAndTextForRetry() {
+        show(SampleData.chatWithQuestion)
+        settle()
+        button("3 times").performScrollTo().performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("Four")
+        button("Last attempt").performScrollTo().performClick()
+        button("Declined refund").performScrollTo().performClick()
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("Also check timeouts")
+        button("Answer").performClick()
+        fun change(status: AskStatus) {
+            compose.runOnIdle {
+                chat.state.value = chat.state.value.copy(asks = listOf(AskCard(SampleData.questionAsk, status)))
+            }
+            settle()
+        }
+        change(AskStatus.Sending)
+        button("Answer").assertIsNotEnabled()
+        button("Deny").assertIsNotEnabled()
+        change(AskStatus.Failed(HostFailure.Unreachable))
+        button("Answer").assertIsEnabled().performClick()
+        val expected = listOf(QuestionAnswer(text = "Four"), QuestionAnswer(listOf(0, 1), "Also check timeouts"))
+        compose.runOnIdle { assertEquals(listOf(expected, expected), replies) }
     }
 }
