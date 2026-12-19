@@ -149,7 +149,7 @@ fun Field(value: String, edit: (String) -> Unit, hint: String, modifier: Modifie
         singleLine = lines == 1, maxLines = lines, enabled = enabled,
     ) { input ->
         Box(contentAlignment = if (lines > 1) Alignment.TopStart else Alignment.CenterStart) {
-            if (value.isEmpty()) Text(hint, color = colors.muted)
+            if (value.isEmpty()) Text(hint, color = colors.muted, maxLines = lines, overflow = TextOverflow.Ellipsis)
             input()
         }
     }
