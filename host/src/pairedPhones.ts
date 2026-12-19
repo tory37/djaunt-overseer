@@ -106,7 +106,8 @@ export class PairedPhones {
     phone.lastSeenMs = this.nowMs();
     if (phone.lastSeenMs - (this.lastSeenSavedAtMs.get(phoneId) ?? 0) >= SAVE_LAST_SEEN_EVERY_MS) {
       this.lastSeenSavedAtMs.set(phoneId, phone.lastSeenMs);
-      this.save();
+      // The next check saves it, so a file that can't be written never fails a phone's request.
+      this.isSaveDue = true;
     }
   }
 

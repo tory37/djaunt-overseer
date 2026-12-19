@@ -203,7 +203,16 @@ export class PhoneService implements PhoneAccess {
     this.moves.cancelAll();
     this.link?.stop();
     this.link = undefined;
+    this.savePhonesIfDue();
     await this.applyServer();
+  }
+
+  private savePhonesIfDue(): void {
+    try {
+      this.phones.saveIfDue();
+    } catch (error) {
+      this.logFailure(error);
+    }
   }
 
   describe(): Pick<HostStatus, "phoneLink" | "phones"> {
@@ -322,7 +331,7 @@ export class PhoneService implements PhoneAccess {
   }
 
   private async checkSessions(): Promise<void> {
-    this.phones.saveIfDue();
+    this.savePhonesIfDue();
     if (this.server === undefined) {
       return;
     }

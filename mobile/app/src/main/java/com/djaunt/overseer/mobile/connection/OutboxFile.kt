@@ -10,7 +10,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 
 @Serializable
-data class SavedPrompt(val id: String, val pcId: String, val sessionId: String, val text: String, val requestId: String)
+data class SavedPrompt(val id: String, val pcId: String, val sessionId: String, val text: String, val requestId: String, val createdAtMs: Long)
 
 /** The prompts that haven't arrived yet, so they are still there after Android ended the app. */
 class OutboxFile(private val file: File) {

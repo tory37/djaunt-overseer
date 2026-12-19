@@ -138,10 +138,12 @@ class Notifications(
         scope.launch {
             turn.withLock {
                 if (preferences.getBoolean(KEY_HAS_ADDRESS, false)) {
-                    if (store.state.value.pcs.isEmpty()) {
+                    val otherPcs = store.state.value.pcs
+                    // A computer that doesn't hear it must not go on reaching this phone.
+                    if (!tellNoAddress(api) || otherPcs.isEmpty()) {
                         killAddress()
+                        if (canShow && otherPcs.isNotEmpty()) register(otherPcs)
                     }
-                    tellNoAddress(api)
                 }
             }
         }
@@ -224,12 +226,12 @@ class Notifications(
         }
     }
 
-    private suspend fun tellNoAddress(api: HostApi?) {
-        try {
-            api?.setPushToken(null)
-        } catch (_: HostException) {
-            // The computer forgets the address itself, once Google calls it dead.
-        }
+    /** False when the computer doesn't know. It finds out once Google calls the address dead. */
+    private suspend fun tellNoAddress(api: HostApi?): Boolean = try {
+        api?.setPushToken(null)
+        api != null
+    } catch (_: HostException) {
+        false
     }
 
     private fun setUp(pc: PairedPc, setup: NoticeSetup) {

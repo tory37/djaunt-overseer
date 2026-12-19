@@ -1,5 +1,6 @@
 package com.djaunt.overseer.mobile.connection
 
+import com.djaunt.overseer.mobile.api.ChatMessage
 import com.djaunt.overseer.mobile.api.HostApi
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostException
@@ -17,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 private const val SENT_SHOWN_MS = 15_000L
+private const val CLOCK_DIFFERENCE_MS = 10_000L
 private val WHITESPACE = Regex("\\s+")
 
 sealed interface SendStatus {
@@ -34,6 +36,9 @@ sealed interface SendStatus {
 
 data class OutgoingPrompt(val id: String, val pcId: String, val sessionId: String, val text: String, val status: SendStatus)
 
+/** [mayHaveArrived]: the computer got it, or an answer was lost and nobody knows. */
+private class Delivery(val request: RepeatableRequest, val createdAtMs: Long, var mayHaveArrived: Boolean)
+
 /**
  * Prompts on their way. It outlives the chat screen, so leaving the chat never drops one. One that Android cut off by ending the
  * app comes back as failed, because nobody knows whether it ran: only the user sends it again.
@@ -42,11 +47,12 @@ class PromptOutbox(
     private val scope: CoroutineScope,
     private val file: OutboxFile,
     private val apiOf: (pcId: String) -> HostApi?,
-    private val newRequest: () -> RepeatableRequest = ::RepeatableRequest,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private val cutOff = file.read()
-    private val requestById = cutOff.associateTo(mutableMapOf()) { it.id to RepeatableRequest(requestId = it.requestId) }
-    private val startedIds = mutableSetOf<String>()
+    private val deliveryById = cutOff.associateTo(mutableMapOf()) {
+        it.id to Delivery(RepeatableRequest(requestId = it.requestId), it.createdAtMs, mayHaveArrived = true)
+    }
     private val turnBySession = mutableMapOf<String, Mutex>()
     private val _prompts = MutableStateFlow(
         cutOff.map { OutgoingPrompt(it.id, it.pcId, it.sessionId, it.text, SendStatus.Failed(HostFailure.Unreachable)) },
@@ -55,7 +61,7 @@ class PromptOutbox(
 
     fun send(pcId: String, sessionId: String, text: String) {
         val prompt = OutgoingPrompt(UUID.randomUUID().toString(), pcId, sessionId, text, SendStatus.Sending)
-        requestById[prompt.id] = newRequest()
+        deliveryById[prompt.id] = Delivery(RepeatableRequest(), nowMs(), mayHaveArrived = false)
         change { it + prompt }
         deliver(prompt)
     }
@@ -68,28 +74,30 @@ class PromptOutbox(
     }
 
     fun discard(id: String) {
-        requestById.remove(id)
-        startedIds.remove(id)
+        deliveryById.remove(id)
         change { prompts -> prompts.filter { it.id != id } }
     }
 
     /** Drops what was meant for a computer that was unpaired. */
     fun forget(pcId: String) = _prompts.value.filter { it.pcId == pcId }.forEach { discard(it.id) }
 
-    /** The chat shows these texts now, so their prompts arrived, whatever the answer to the request was. */
-    fun confirmShown(pcId: String, sessionIds: Set<String>, texts: List<String>) {
-        for (text in texts) {
-            val sameTexts = _prompts.value.filter { it.pcId == pcId && it.sessionId in sessionIds && isSameText(it.text, text) }
-            sameTexts.filter { arrivalRank(it) != null }.minByOrNull { arrivalRank(it)!! }?.let { discard(it.id) }
+    /**
+     * The chat shows these messages, so their prompts arrived, whatever the answer to the request was. A message that isn't new can
+     * be older than a prompt with the same text, so then its time decides.
+     */
+    fun confirmShown(pcId: String, sessionIds: Set<String>, messages: List<ChatMessage.User>, areNew: Boolean) {
+        for (message in messages) {
+            val arrived = _prompts.value.filter { prompt ->
+                val delivery = deliveryById[prompt.id]
+                prompt.pcId == pcId && prompt.sessionId in sessionIds && isSameText(prompt.text, message.text) &&
+                    delivery?.mayHaveArrived == true && (areNew || isNoOlder(message, delivery))
+            }
+            (arrived.find { it.status == SendStatus.Sent } ?: arrived.firstOrNull())?.let { discard(it.id) }
         }
     }
 
-    /** The likeliest to have arrived comes first. Null for one that can't have: the same text then came from somewhere else. */
-    private fun arrivalRank(prompt: OutgoingPrompt): Int? = when (prompt.status) {
-        SendStatus.Sent -> 0
-        SendStatus.Sending -> 1.takeIf { prompt.id in startedIds }
-        is SendStatus.Failed -> 2.takeIf { prompt.status.failure == HostFailure.Unreachable }
-    }
+    private fun isNoOlder(message: ChatMessage.User, delivery: Delivery) =
+        message.atMs != null && message.atMs >= delivery.createdAtMs - CLOCK_DIFFERENCE_MS
 
     private fun deliver(prompt: OutgoingPrompt) {
         val turn = turnBySession.getOrPut("${prompt.pcId} ${prompt.sessionId}") { Mutex() }
@@ -105,13 +113,26 @@ class PromptOutbox(
 
     private suspend fun statusAfterSending(prompt: OutgoingPrompt): SendStatus {
         val api = apiOf(prompt.pcId) ?: return SendStatus.Failed(HostFailure.Revoked)
-        val request = requestById[prompt.id] ?: return SendStatus.Sent
-        startedIds += prompt.id
+        val delivery = deliveryById[prompt.id] ?: return SendStatus.Sent
         return try {
-            request.send { requestId -> api.prompt(prompt.sessionId, PromptRequest(requestId, prompt.text)) }
+            delivery.request.send { requestId -> sendOnce(api, delivery, prompt.sessionId, PromptRequest(requestId, prompt.text)) }
             SendStatus.Sent
         } catch (error: HostException) {
             SendStatus.Failed(error.failure)
+        }
+    }
+
+    private suspend fun sendOnce(api: HostApi, delivery: Delivery, sessionId: String, request: PromptRequest) {
+        val mayHaveArrivedBefore = delivery.mayHaveArrived
+        delivery.mayHaveArrived = true
+        try {
+            api.prompt(sessionId, request)
+        } catch (error: HostException) {
+            // A refusal answers for every earlier try with the same id.
+            if (error.failure != HostFailure.Unreachable) {
+                delivery.mayHaveArrived = error.failure == HostFailure.TailscaleOff && mayHaveArrivedBefore
+            }
+            throw error
         }
     }
 
@@ -122,7 +143,7 @@ class PromptOutbox(
         _prompts.update(update)
         val unsent = _prompts.value.filter { it.status != SendStatus.Sent }
         file.write(unsent.mapNotNull { prompt ->
-            requestById[prompt.id]?.let { SavedPrompt(prompt.id, prompt.pcId, prompt.sessionId, prompt.text, it.requestId) }
+            deliveryById[prompt.id]?.let { SavedPrompt(prompt.id, prompt.pcId, prompt.sessionId, prompt.text, it.request.requestId, it.createdAtMs) }
         })
     }
 

@@ -158,9 +158,10 @@ class AppUpdater(
         }
     }
 
-    /** Null when the user said no. */
-    internal fun onInstallEnded(problem: InstallProblem?) =
-        _state.update { it.copy(install = problem?.let(InstallStep::Failed) ?: InstallStep.NotStarted) }
+    /** Null when the user said no. An earlier install can still end while a new try downloads. */
+    internal fun onInstallEnded(problem: InstallProblem?) = _state.update {
+        if (it.install == InstallStep.Installing) it.copy(install = problem?.let(InstallStep::Failed) ?: InstallStep.NotStarted) else it
+    }
 
     private suspend fun check(isAskedFor: Boolean) {
         val api = selectedApi()

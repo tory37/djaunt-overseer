@@ -150,6 +150,21 @@ class NotificationsTest {
     }
 
     @Test
+    fun anUnpairedPcThatDoesNotHearItLosesTheAddress() = runTest {
+        val pc = ConnectionFixture(this, folder.root)
+        val notifications = notifications(pc)
+        notifications.setEnabled(true)
+        connect(pc)
+        address.calls.clear()
+        pc.api.pushTokens.clear()
+        pc.api.pushAnswers.addLast(unanswered())
+        notifications.onUnpaired("another computer", pc.api)
+        runCurrent()
+        assertEquals(listOf("forget", "get"), address.calls)
+        assertEquals(listOf(null, TOKEN), pc.api.pushTokens)
+    }
+
+    @Test
     fun itSaysWhyThePcCantSendAny() = runTest {
         val pc = ConnectionFixture(this, folder.root)
         val notifications = notifications(pc)

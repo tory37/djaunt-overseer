@@ -5,6 +5,7 @@ import com.djaunt.overseer.mobile.MainDispatcherRule
 import com.djaunt.overseer.mobile.api.ChatMessage
 import com.djaunt.overseer.mobile.api.ChatPage
 import com.djaunt.overseer.mobile.api.HostErrorCode
+import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.LiveEvent
 import com.djaunt.overseer.mobile.api.LiveRequest
@@ -179,12 +180,43 @@ class ChatTest {
     }
 
     @Test
+    fun aPromptThatArrivedBeforeTheAppEndedIsConfirmedByTheFirstPage() = withComputer { pc ->
+        pc.phoneNowMs = 1_000_000
+        pc.outbox.send(pc.pcId!!, SESSION, "continue")
+        runCurrent()
+        val restarted = pc.openOutbox()
+        fun openChatWith(atMs: Long): Int {
+            pc.api.addPage(null, ChatPage(listOf(ChatMessage.User("m1", atMs, "continue")), null, "after-m1"))
+            ChatViewModel(pc.pcId, SESSION, pc.api, pc.connection, restarted, pc.askDesk, pc.fileTray)
+            runCurrent()
+            return restarted.prompts.value.size
+        }
+        pc.api.connections.last().open(listOf(phoneSession(SESSION)))
+        assertEquals(1, openChatWith(atMs = 900_000))
+        assertEquals(0, openChatWith(atMs = 1_000_500))
+    }
+
+    @Test
+    fun aPromptThatMayHaveArrivedIsConfirmedAlsoWhenTailscaleWentOffMeanwhile() = withComputer { pc ->
+        pc.api.promptAnswers += unanswered<Unit>()
+        pc.api.promptAnswers += Result.failure(HostException(HostFailure.TailscaleOff))
+        pc.api.promptAnswers += Result.failure(HostException(HostFailure.TailscaleOff))
+        pc.outbox.send(pc.pcId!!, SESSION, "one")
+        advanceTimeBy(5_000)
+        pc.outbox.send(pc.pcId, SESSION, "two")
+        runCurrent()
+        assertEquals(2, pc.outbox.prompts.value.size)
+        pc.outbox.confirmShown(pc.pcId, setOf(SESSION), listOf(userMessage("a", "one"), userMessage("b", "two")), areNew = true)
+        assertEquals(listOf("two"), pc.outbox.prompts.value.map { it.text })
+    }
+
+    @Test
     fun aMessageWithTheSameTextNeverDropsAPromptThatWasNotSent() = withComputer { pc ->
         val pcId = pc.pcId!!
         pc.api.promptAnswers += refused<Unit>(HostErrorCode.NotAtPrompt)
         pc.outbox.send(pcId, SESSION, "continue")
         runCurrent()
-        pc.outbox.confirmShown(pcId, setOf(SESSION), listOf("continue"))
+        pc.outbox.confirmShown(pcId, setOf(SESSION), listOf(userMessage("m", "continue")), areNew = true)
         assertEquals(1, pc.outbox.prompts.value.size)
         pc.outbox.forget("another computer")
         assertEquals(1, pc.outbox.prompts.value.size)

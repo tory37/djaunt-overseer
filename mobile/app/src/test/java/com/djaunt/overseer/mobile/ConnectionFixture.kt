@@ -34,5 +34,5 @@ class ConnectionFixture(private val test: TestScope, private val dir: File, isPa
     val fileTray = FileTray(test.backgroundScope, apiOf = { api })
 
     /** A second one finds what the first left, as after Android ended the app. */
-    fun openOutbox() = PromptOutbox(test.backgroundScope, OutboxFile(dir.resolve("outbox.json")), apiOf = { api })
+    fun openOutbox() = PromptOutbox(test.backgroundScope, OutboxFile(dir.resolve("outbox.json")), apiOf = { api }, nowMs = { phoneNowMs })
 }

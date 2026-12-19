@@ -23,6 +23,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.djaunt.overseer.mobile.TappedSession
 import com.djaunt.overseer.mobile.api.*
 import com.djaunt.overseer.mobile.connection.SendStatus
+import com.djaunt.overseer.mobile.connection.ConnectionStatus
 import com.djaunt.overseer.mobile.lock.*
 import com.djaunt.overseer.mobile.notices.NotificationsScreenModel
 import com.djaunt.overseer.mobile.screens.*
@@ -171,14 +172,16 @@ private fun Unlocked(
     val name = pc?.name ?: "Choose PC"
     val page = if (pcs.pcs.isEmpty()) Page.Pair else nav.page
     val canConnect = pc != null && !pc.needsPairing
-    val usage = remember(pc?.id, canConnect) {
+    // The models stay in their stores, so this only makes one that couldn't be made before.
+    val isOnline = pc?.connection == ConnectionStatus.Online
+    val usage = remember(pc?.id, canConnect, isOnline) {
         nav.selectUsagePc(pc?.id.takeIf { canConnect })
         if (canConnect) models.usage() else null
     }
     val openUsage = { nav.go(Page.Usage) }
     val id = nav.session
     val inSession = page == Page.Chat || page == Page.Terminal
-    val chat = if (canConnect && inSession) remember(pc.id, id, nav.entry) { models.chat(id) } else null
+    val chat = if (canConnect && inSession) remember(pc.id, id, nav.entry, isOnline) { models.chat(id) } else null
     val chatState = chat?.state?.collectAsStateWithLifecycle()?.value
     val waiting = chatState?.session?.needsAnswer == true || chatState?.openAsks?.isNotEmpty() == true ||
         chatState?.outgoing?.any { (it.status as? SendStatus.Failed)?.needsTerminal == true } == true
@@ -242,7 +245,7 @@ private fun Unlocked(
                         requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts, nav.viewModelScope)
                 }
                 Page.Terminal -> {
-                    val terminal = if (canConnect) remember(pc.id, id, nav.entry) { models.terminal(id) } else null
+                    val terminal = if (canConnect) remember(pc.id, id, nav.entry, isOnline) { models.terminal(id) } else null
                     if (terminal == null) Repair(back, pair) else Column {
                         Header("Terminal", back, sub = { Text(chatState?.session?.folderName ?: name, style = type.label, color = palette.muted) })
                         TerminalBody(terminal, Modifier.weight(1f).fillMaxWidth(), terminalView)

@@ -322,6 +322,7 @@ class ChatViewModel(
             loaded = loaded.withOlder(api.messages(sessionId, loaded.before))
         }
         feed.value = loaded
+        confirmShown(loaded.messages, areNew = false)
         mustLoad = false
     }
 
@@ -343,7 +344,7 @@ class ChatViewModel(
     private fun endAfter(event: LiveEvent): WatchEnd? = when {
         event is LiveEvent.Messages && event.sessionId == sessionId -> {
             feed.update { it?.withNew(event.messages, event.after) }
-            confirmShown(event.messages)
+            confirmShown(event.messages, areNew = true)
             null
         }
         event is LiveEvent.ChatReset && event.sessionId == sessionId -> WatchEnd.ChatReplaced
@@ -354,10 +355,10 @@ class ChatViewModel(
     private fun isThisSession(id: String) =
         id == sessionId || connection.sessions.value?.find { it.hasId(sessionId) }?.hasId(id) == true
 
-    private fun confirmShown(messages: List<ChatMessage>) {
+    private fun confirmShown(messages: List<ChatMessage>, areNew: Boolean) {
         val session = connection.sessions.value?.find { it.hasId(sessionId) }
         val ids = setOfNotNull(sessionId, session?.sessionId, session?.launchId)
-        outbox.confirmShown(pcId, ids, messages.filterIsInstance<ChatMessage.User>().map { it.text })
+        outbox.confirmShown(pcId, ids, messages.filterIsInstance<ChatMessage.User>(), areNew)
     }
 
     private suspend fun failureOf(request: suspend () -> Unit): HostFailure? = try {

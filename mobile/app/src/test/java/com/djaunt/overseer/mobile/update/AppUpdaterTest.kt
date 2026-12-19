@@ -155,12 +155,14 @@ class AppUpdaterTest {
         assertEquals(InstallStep.Installing, updater.state.value.install)
         updater.install()
         assertEquals(2, installer.installs.size)
-        updater.notNow()
-        assertFalse(updater.state.value.isOffered)
-        assertEquals(InstallStep.NotStarted, updater.state.value.install)
         assertTrue(folder.root.resolve("updates").list()!!.isEmpty())
         updater.onInstallEnded(InstallProblem.RefusedByAndroid("no"))
         assertEquals(InstallStep.Failed(InstallProblem.RefusedByAndroid("no")), updater.state.value.install)
+        updater.install()
+        updater.notNow()
+        assertFalse(updater.state.value.isOffered)
+        updater.onInstallEnded(InstallProblem.RefusedByAndroid("late"))
+        assertEquals(InstallStep.NotStarted, updater.state.value.install)
     }
 
     @Test

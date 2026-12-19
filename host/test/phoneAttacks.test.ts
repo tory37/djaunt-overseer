@@ -30,6 +30,24 @@ beforeEach(async () => {
 
 afterEach(() => rig.stop());
 
+describe("a phone that is removed while its file can't be written", () => {
+  it("is cut off at once, and the removal is saved later", async () => {
+    const phone = await rig.pair();
+    const other = await rig.pair("Other");
+    const live = await phone.live();
+    const blocker = path.join(rig.directory, "phones.json.tmp");
+    fs.mkdirSync(blocker);
+    await expect(rig.ask({ type: "revokePhone", phoneId: phone.phoneId })).rejects.toThrow(/cut off/);
+    await waitUntil(() => live.closeCode !== undefined, "the phone to be cut off");
+    expect((await phone.get("/v1/sessions")).status).toBe(401);
+    expect((await other.get("/v1/sessions")).status).toBe(200);
+    fs.rmdirSync(blocker);
+    const savedPhones = (): string => fs.readFileSync(path.join(rig.directory, "phones.json"), "utf8");
+    await waitUntil(() => !savedPhones().includes(phone.phoneId), "the removal to be saved");
+    expect(savedPhones()).toContain(other.phoneId);
+  });
+});
+
 describe("tokens", () => {
   it("are needed on every route and on the live socket", async () => {
     await rig.pair();
