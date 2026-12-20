@@ -39,7 +39,7 @@ import {
   cliNameOfRow,
   isSessionRunningHere,
   matchTerminalsToSessions,
-  noteEndedTerminals,
+  checkTabsAndHost,
   nextCliAdoptionRetryMs,
   sessionIdOfTerminal,
   useCliAdoptionStore,
@@ -453,7 +453,7 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   const indexRefreshTimer = setInterval(() => void sessionIndex.refresh(), INDEX_REFRESH_INTERVAL_MS);
   const showEndedTerminals = async (): Promise<void> => {
-    if (await noteEndedTerminals()) {
+    if (await checkTabsAndHost()) {
       refreshTree();
       statusDecorations.refresh();
     }

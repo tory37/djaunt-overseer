@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHostDir, HOST_DIR_ENV_VAR, HostEndpoint, newHostEndpoint, writeHostEndpoint } from "../../host/src/hostEndpoint";
 import { HostedSession, HostMessage } from "../../host/src/protocol";
 import { newNonce, signInProof } from "../../host/src/signIn";
-import { readHostedSessions } from "../../src/hostedSessions";
-import { isSessionRunningHere, killSession, matchTerminalsToSessions, noteEndedTerminals, sessionIdOfTerminal } from "../../src/terminals";
+import { onDidChangeHostedSessions, readHostedSessions, refreshHostedSessions } from "../../src/hostedSessions";
+import { checkTabsAndHost, isSessionRunningHere, killSession, matchTerminalsToSessions, noteEndedTerminals, sessionIdOfTerminal } from "../../src/terminals";
 import * as fakeVscode from "../fakes/vscode";
 
 interface HostTestRequest {
@@ -92,6 +92,26 @@ describe("readHostedSessions", () => {
     writeHostEndpoint(directory, endpoint);
     await serveFakeHost(answerAsHost);
     expect(await readHostedSessions(directory)).toEqual([HOSTED]);
+  });
+});
+
+describe("checkTabsAndHost", () => {
+  // The host answers while a session it was asked to end is still finishing, and nothing else may change for hours after.
+  it("stops counting a session that ended in the host after the last answer", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    createHostDir(directory);
+    writeHostEndpoint(directory, endpoint);
+    let sessions = [HOSTED];
+    await serveFakeHost((request) => (request.type === "list" ? { type: "reply", requestId: request.requestId, sessions } : answerAsHost(request)));
+    expect(await refreshHostedSessions()).toBe(true);
+    expect(isSessionRunningHere("a")).toBe(true);
+    const changes = vi.fn();
+    const listener = onDidChangeHostedSessions(changes);
+    sessions = [];
+    await checkTabsAndHost();
+    listener.dispose();
+    expect(isSessionRunningHere("a")).toBe(false);
+    expect(changes).toHaveBeenCalledOnce();
   });
 });
 
