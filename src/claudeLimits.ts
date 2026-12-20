@@ -17,7 +17,9 @@ import {
 const LIMITS_DIR_NAME = "limits";
 const SESSION_LIMITS_FILE_PATTERN = /^[0-9a-zA-Z-]+\.json$/;
 // A script that Claude cut short leaves one behind.
-const UNFINISHED_FILE_PATTERN = /^[0-9a-zA-Z-]+\.json\.\d+$/;
+const UNFINISHED_FILE_PATTERN = /^[0-9a-zA-Z-]+(\.context)?\.json\.\d+$/;
+const CONTEXT_FILE_PATTERN = /^[0-9a-zA-Z-]+\.context\.json$/;
+const KEPT_FILE_PATTERNS = [SESSION_LIMITS_FILE_PATTERN, UNFINISHED_FILE_PATTERN, CONTEXT_FILE_PATTERN];
 const MAX_FILE_BYTES = 4 * 1024;
 const WINDOW_MINUTES_BY_FIELD = { five_hour: SHORT_WINDOW_MINUTES, seven_day: WEEKLY_WINDOW_MINUTES };
 
@@ -48,8 +50,8 @@ export interface ContextUse {
 
 // Undefined right after a compaction, until Claude's next answer.
 export async function readClaudeContext(claudeHome: string, sessionId: string): Promise<ContextUse | undefined> {
-  const fileText = await fs.promises.readFile(path.join(claudeLimitsDir(claudeHome), `${sessionId}.json`), "utf8").catch(() => "");
-  const context = jsonObjectOf(parseJsonObject(fileText)?.context);
+  const fileText = await fs.promises.readFile(path.join(claudeLimitsDir(claudeHome), `${sessionId}.context.json`), "utf8").catch(() => "");
+  const context = parseJsonObject(fileText);
   const usedPercent = percentOf(context?.used_percentage);
   return usedPercent === undefined || typeof context?.tokens !== "number" ? undefined : { usedPercent, tokens: context.tokens };
 }
@@ -70,7 +72,7 @@ export async function readClaudeLimits(claudeHome: string, nowMs: number): Promi
   const limitsDir = claudeLimitsDir(claudeHome);
   const fileNames = await fs.promises.readdir(limitsDir).catch(() => [] as string[]);
   const windows: MeasuredWindow[] = [];
-  for (const fileName of fileNames.filter((name) => SESSION_LIMITS_FILE_PATTERN.test(name) || UNFINISHED_FILE_PATTERN.test(name))) {
+  for (const fileName of fileNames.filter((name) => KEPT_FILE_PATTERNS.some((pattern) => pattern.test(name)))) {
     const filePath = path.join(limitsDir, fileName);
     const stats = await fs.promises.stat(filePath).catch(() => undefined);
     if (stats === undefined || stats.size > MAX_FILE_BYTES) {

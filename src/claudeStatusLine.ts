@@ -15,18 +15,38 @@ export interface StatusLineWithLimits {
 }
 
 // Keeps the session's limits and context use, and nothing else of its input, then runs the user's own status line on that input.
-// Claude runs a status line again without a new answer from the API, with the old numbers, so a file is replaced only once the
-// session's API time has moved on. On Windows, Claude can run a status line in PowerShell, and the user's own must run in the same shell.
+// Claude runs a status line again without a new answer from the API, with the old numbers, so the limits are replaced only
+// once the session's API time has moved on. On Windows, Claude can run a status line in PowerShell, and the user's own must run in the same shell.
 export const LIMITS_SCRIPT = `#!/bin/sh
 # Written by the Overseer VS Code extension. Keeps Claude's usage limits and context use for Overseer.
-umask 077
 input=$(cat)
 
+# A compaction empties the context without a new answer, so this doesn't wait for one.
+keep_context() {
+  context=\${compact#*'"context_window":{'}
+  [ "$context" = "$compact" ] && return
+  used=\${context#*'"used_percentage":'}
+  used=\${used%%[!0-9.]*}
+  tokens=\${context#*'"total_input_tokens":'}
+  tokens=\${tokens%%[!0-9]*}
+  if [ -z "$used" ] || [ -z "$tokens" ]; then
+    rm -f "$1"
+    return
+  fi
+  latest="{\\"used_percentage\\":$used,\\"tokens\\":$tokens}"
+  previous=
+  [ -f "$1" ] && IFS= read -r previous < "$1"
+  [ "$previous" = "$latest" ] || { printf '%s\\n' "$latest" > "$1.$$" && mv -f "$1.$$" "$1"; }
+}
+
 keep_numbers() {
+  umask 077
   compact=$(printf '%s' "$input" | tr -d ' \\t\\r\\n')
   session=\${compact#*'"session_id":"'}
   session=\${session%%'"'*}
   case $session in '' | *[!0-9a-zA-Z-]*) return ;; esac
+  [ -d "$1" ] || mkdir -p "$1" || return
+  keep_context "$1/$session.context.json"
   api_ms=\${compact#*'"total_api_duration_ms":'}
   api_ms=\${api_ms%%[!0-9.]*}
   case $api_ms in '' | *[!0-9.]*) return ;; esac
@@ -42,21 +62,12 @@ keep_numbers() {
       found="$found,\\"$name\\":{$window}"
     done
   fi
-  context=\${compact#*'"context_window":{'}
-  if [ "$context" != "$compact" ]; then
-    used=\${context#*'"used_percentage":'}
-    used=\${used%%[!0-9.]*}
-    tokens=\${context#*'"total_input_tokens":'}
-    tokens=\${tokens%%[!0-9]*}
-    [ -n "$used" ] && [ -n "$tokens" ] && found="$found,\\"context\\":{\\"used_percentage\\":$used,\\"tokens\\":$tokens}"
-  fi
   [ -n "$found" ] || return
 
   limits_file=$1/$session.json
   previous=
   [ -f "$limits_file" ] && IFS= read -r previous < "$limits_file"
   case $previous in "{\\"api_ms\\":$api_ms,"*) return ;; esac
-  [ -d "$1" ] || mkdir -p "$1" || return
   printf '{"api_ms":%s,"measured_at":%s%s}\\n' "$api_ms" "$(date +%s)" "$found" > "$limits_file.$$" && mv -f "$limits_file.$$" "$limits_file"
 }
 (keep_numbers "$1") >/dev/null 2>&1
@@ -67,7 +78,7 @@ own_command=$(cat "$2") || exit 0
 if [ -n "$3" ]; then
   for name in pwsh powershell; do
     if [ -f "$3/$name.exe" ]; then
-      printf '%s\\n' "$input" | MSYS2_ARG_CONV_EXCL='*' "$3/$name.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$own_command"
+      printf '%s\\n' "$input" | MSYS2_ARG_CONV_EXCL='*' "$3/$name.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "\\$env:MSYS2_ARG_CONV_EXCL = \\$null; $own_command"
       exit
     fi
   done

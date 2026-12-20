@@ -73,6 +73,10 @@ function wrapped(userCommand: string): string {
 const silent = (): string => statusLineKeepingLimits(undefined, paths)?.statusLine.command as string;
 const claudeHome = (): string => workDir;
 
+function savedFiles(): string[] {
+  return fs.existsSync(paths.limitsDir) ? fs.readdirSync(paths.limitsDir) : [];
+}
+
 function keptFile(sessionId = SESSION_ID): string {
   return path.join(paths.limitsDir, `${sessionId}.json`);
 }
@@ -87,6 +91,7 @@ describe("a user's own status line", () => {
     ["has a comment and more lines", "echo one # a comment\necho two"],
     ["can't be parsed", "echo 'unclosed"],
     ["prints nothing", "true"],
+    ["makes files", "umask"],
   ])("looks the same when it %s", async (_name, userCommand) => {
     const input = JSON.stringify(claudeInput());
     const plain = await runLine(userCommand, `${input}\n`);
@@ -105,6 +110,7 @@ describe("a user's own status line", () => {
   it.runIf(process.platform === "win32").each([
     ["starts a program that reads its input", `sh -c "tr -d '{' | head -c 40"`],
     ["is PowerShell's own language", '$line = [Console]::In.ReadToEnd() | ConvertFrom-Json; "it\'s $($line.model.display_name) $PSHOME"'],
+    ["passes a path to a Windows program", `sh -c "cmd //c echo /c/Windows"`],
     ["fails", "exit 3"],
   ])("looks the same in PowerShell when it %s", async (_name, userCommand) => {
     const input = JSON.stringify(claudeInput({ session_name: "plain" }));
@@ -166,14 +172,14 @@ describe("the limits script", () => {
     ["no session id", { session_id: undefined }],
   ])("writes nothing for %s", async (_name, changes) => {
     await runLine(silent(), JSON.stringify(claudeInput(changes)));
-    expect(fs.existsSync(path.join(workDir, "overseer"))).toBe(false);
+    expect(savedFiles()).toEqual([]);
   });
 
   it("writes nothing for input that isn't JSON", async () => {
     for (const input of ["", "not json", '{"rate_limits"']) {
       expect((await runLine(silent(), input)).exitCode).toBe(0);
     }
-    expect(fs.existsSync(path.join(workDir, "overseer"))).toBe(false);
+    expect(savedFiles()).toEqual([]);
   });
 });
 
@@ -202,13 +208,16 @@ describe("the context use", () => {
     await keep({ context_window });
     expect(await readClaudeContext(claudeHome(), SESSION_ID)).toEqual({ usedPercent: 18, tokens: 70002 });
     expect(parseClaudeLimits(fs.readFileSync(keptFile(), "utf8"))).toHaveLength(2);
-    await keep({ context_window: { ...context_window, used_percentage: 20 }, rate_limits: undefined, cost: { total_api_duration_ms: 2301 } });
+    await keep({ context_window: { ...context_window, used_percentage: 20 }, rate_limits: undefined });
     expect(await readClaudeContext(claudeHome(), SESSION_ID)).toEqual({ usedPercent: 20, tokens: 70002 });
   });
 
-  it("is unknown after a compaction, never the limits' number", async () => {
+  it.each([
+    ["with limits", {}],
+    ["without limits", { rate_limits: undefined }],
+  ])("is unknown after a compaction %s, also before a new answer", async (_name, changes) => {
     await keep({ context_window });
-    await keep({ context_window: { total_input_tokens: 0, current_usage: null, used_percentage: null }, cost: { total_api_duration_ms: 2302 } });
+    await keep({ context_window: { total_input_tokens: 0, current_usage: null, used_percentage: null }, ...changes });
     expect(await readClaudeContext(claudeHome(), SESSION_ID)).toBeUndefined();
     expect(parseClaudeLimits(fs.readFileSync(keptFile(), "utf8"))).toHaveLength(2);
   });

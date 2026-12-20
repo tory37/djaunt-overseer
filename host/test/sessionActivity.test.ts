@@ -103,7 +103,7 @@ describe("the phone's session list", () => {
     const sees = (isWanted: (session: PhoneSession) => boolean): Promise<unknown> =>
       socket.sees("sessions", ({ sessions }: { sessions: PhoneSession[] }) => sessions.some((session) => session.sessionId === sessionId && isWanted(session)));
     await sees(({ context, isCompacting }) => context === undefined && isCompacting === undefined);
-    rig.writeClaudeLimits(sessionId, { api_ms: 1, measured_at: 1, context: { used_percentage: 18, tokens: 70002 } });
+    rig.writeClaudeContext(sessionId, { used_percentage: 18, tokens: 70002 });
     await sees(({ context }) => context?.usedPercent === 18 && context.tokens === 70002);
 
     const { markerDir } = compactHookPaths(homes().claude);

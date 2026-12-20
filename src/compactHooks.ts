@@ -57,7 +57,10 @@ export function refreshHookScript({ scriptFile, markerDir }: CompactHookPaths): 
   if (!fs.existsSync(scriptFile) || fs.readFileSync(scriptFile, "utf8") === hookScript(markerDir)) {
     return false;
   }
-  fs.writeFileSync(scriptFile, hookScript(markerDir), { mode: 0o755 });
+  // A hook that starts meanwhile must not read half a script.
+  const unfinishedFile = `${scriptFile}.${process.pid}`;
+  fs.writeFileSync(unfinishedFile, hookScript(markerDir), { mode: 0o755 });
+  fs.renameSync(unfinishedFile, scriptFile);
   return true;
 }
 
