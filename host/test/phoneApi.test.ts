@@ -69,7 +69,7 @@ describe("the session list", () => {
       ],
     });
     const { body } = await phone.get("/v1/sessions");
-    const shared = { isHosted: false };
+    const shared = { isHosted: false, groupId: null };
     expect(body.sessions).toEqual([
       { ...shared, sessionId: elsewhere, title: "First", group: "Work", status: null, ai: "claude", folder: null, state: "working" },
       { ...shared, sessionId: asleep, title: "Second", group: "Work", status: "Blocked", ai: "claude", folder: rig.project, state: "suspended" },

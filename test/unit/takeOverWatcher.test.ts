@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TakeOverNotice } from "../../host/src/protocol";
+import { GroupEdit, TakeOverNotice } from "../../host/src/protocol";
 import { CANCEL_TAKE_OVER_COMMAND, TakeOverWatcher } from "../../src/takeOverWatcher";
 import { fake, window } from "../fakes/vscode";
 
 const host = vi.hoisted(() => ({
   notices: [] as unknown[] | undefined,
   removedSessionIds: [] as string[],
+  groupEdits: [] as unknown[],
   steps: [] as string[],
   clientPids: [] as number[],
   asked: [] as unknown[],
@@ -15,7 +16,7 @@ const host = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/hostedSessions", () => ({
-  readPhoneChanges: async () => host.notices && { takeOvers: host.notices, removedSessionIds: host.removedSessionIds },
+  readPhoneChanges: async () => host.notices && { takeOvers: host.notices, removedSessionIds: host.removedSessionIds, groupEdits: host.groupEdits },
   hostedSession: () => ({ clientPids: host.clientPids }),
   askHost: async (request: { type: string }) => {
     host.asked.push(request);
@@ -43,6 +44,8 @@ async function start(terminalPids: number[]): Promise<void> {
     if (host.isRemovingBroken) {
       throw new Error("broken");
     }
+  }, async (edits) => {
+    host.steps.push(`edit ${edits.map(({ kind }) => kind).join(" ")}`);
   });
   await watcher.check();
 }
@@ -54,7 +57,7 @@ async function checkWith(...notices: TakeOverNotice[]): Promise<void> {
 
 beforeEach(() => {
   fake.reset();
-  Object.assign(host, { notices: [], removedSessionIds: [], steps: [], clientPids: [], asked: [], replaced: [], isMobileOn: true, isRemovingBroken: false });
+  Object.assign(host, { notices: [], removedSessionIds: [], groupEdits: [], steps: [], clientPids: [], asked: [], replaced: [], isMobileOn: true, isRemovingBroken: false });
 });
 
 afterEach(() => watcher.dispose());
@@ -73,6 +76,17 @@ describe("a session removed on the phone", () => {
     Object.assign(host, { removedSessionIds: ["one"], isRemovingBroken: true });
     await watcher.check();
     expect(host.asked).toEqual([]);
+  });
+});
+
+describe("a group edited on the phone", () => {
+  it("changes in the sidebar before the host forgets the edit", async () => {
+    await start([]);
+    const edits: GroupEdit[] = [{ editId: "1", kind: "create", groupId: "g", name: "Work" }, { editId: "2", kind: "delete", groupId: "h" }];
+    host.groupEdits = edits;
+    await watcher.check();
+    expect(host.steps).toEqual(["edit create delete", "forgetGroupEdits"]);
+    expect(host.asked).toEqual([{ type: "forgetGroupEdits", editIds: ["1", "2"] }]);
   });
 });
 

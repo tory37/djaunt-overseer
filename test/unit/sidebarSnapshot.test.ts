@@ -25,9 +25,9 @@ describe("sidebarSnapshot", () => {
     });
     expect(snapshot).toEqual({
       groups: [
-        { title: "Work", sessionIds: ["busy", "ready"] },
-        { title: "Home", sessionIds: ["idle", "asleep"] },
-        { title: "Empty", sessionIds: [] },
+        { title: "Work", sessionIds: ["busy", "ready"], groupId: "Work" },
+        { title: "Home", sessionIds: ["idle", "asleep"], groupId: "Home" },
+        { title: "Empty", sessionIds: [], groupId: "Empty" },
       ],
       sessions: [
         { sessionId: "busy", title: "Title busy", state: "working", cli: "codex" },

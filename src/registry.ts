@@ -24,9 +24,14 @@ export interface UserGroup {
 
 export const UNGROUPED_REF = "ungrouped";
 export type GroupRef = string;
+const USER_GROUP_PREFIX = "user:";
 
 export function userGroupRef(groupId: string): GroupRef {
-  return `user:${groupId}`;
+  return `${USER_GROUP_PREFIX}${groupId}`;
+}
+
+export function userGroupIdOf(groupRef: GroupRef): string | undefined {
+  return groupRef.startsWith(USER_GROUP_PREFIX) ? groupRef.slice(USER_GROUP_PREFIX.length) : undefined;
 }
 
 const PINNED_KEY = "overseer.pinnedSessionIds";

@@ -1,5 +1,6 @@
 import { SidebarSnapshot } from "../host/src/protocol";
 import { pinnedSessionTitle, SessionGroup } from "./grouping";
+import { userGroupIdOf } from "./registry";
 
 export interface SnapshotSources {
   isRunning: (sessionId: string) => boolean;
@@ -20,7 +21,11 @@ export function sidebarSnapshot(groups: SessionGroup[], sources: SnapshotSources
     return sources.isReady(sessionId) ? "ready" : "idle";
   };
   return {
-    groups: groups.map(({ label, sessions }) => ({ title: label, sessionIds: sessions.map(({ sessionId }) => sessionId) })),
+    groups: groups.map(({ ref, label, sessions }) => ({
+      title: label,
+      sessionIds: sessions.map(({ sessionId }) => sessionId),
+      groupId: userGroupIdOf(ref) ?? null,
+    })),
     sessions: groups
       .flatMap(({ sessions }) => sessions)
       .map((pinned) => {

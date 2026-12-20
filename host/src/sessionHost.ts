@@ -20,6 +20,7 @@ import {
   parseClientMessage,
   PROTOCOL_VERSION,
   SessionLaunch,
+  GroupEdit,
   SidebarSnapshot,
   TakeOverNotice,
 } from "./protocol";
@@ -49,6 +50,8 @@ export interface PhoneAccess {
   cancelTakeOver(sessionId: string): void;
   removedSessionIds(): string[];
   forgetRemoved(sessionIds: string[]): void;
+  groupEdits(): GroupEdit[];
+  forgetGroupEdits(editIds: string[]): void;
 }
 
 export type HostEndReason = "shutdown" | "drained" | "replaced";
@@ -207,6 +210,7 @@ export class SessionHost {
           sessions: this.hostedSessions(),
           takeOvers: this.phones?.takeOvers() ?? [],
           removedSessionIds: this.phones?.removedSessionIds() ?? [],
+          groupEdits: this.phones?.groupEdits() ?? [],
         });
         return;
       case "status":
@@ -262,6 +266,9 @@ export class SessionHost {
         break;
       case "forgetRemoved":
         this.phones?.forgetRemoved(message.sessionIds);
+        break;
+      case "forgetGroupEdits":
+        this.phones?.forgetGroupEdits(message.editIds);
         break;
       case "replaceWhenIdle":
         this.isReplacedWhenIdle = true;

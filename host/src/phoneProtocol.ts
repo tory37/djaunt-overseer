@@ -25,6 +25,8 @@ export type PhoneErrorCode =
   | "folderMissing"
   | "folderNotMade"
   | "folderNotOffered"
+  | "groupGone"
+  | "groupsUnknown"
   | "internal"
   | "notAtPrompt"
   | "notFound"
@@ -55,6 +57,8 @@ const STATUS_BY_ERROR_CODE: Record<PhoneErrorCode, number> = {
   folderMissing: 409,
   folderNotMade: 409,
   folderNotOffered: 400,
+  groupGone: 409,
+  groupsUnknown: 409,
   internal: 500,
   notAtPrompt: 409,
   notFound: 404,
@@ -91,6 +95,8 @@ export interface PhoneSession {
   launchId?: string;
   title: string;
   group: string | null;
+  // null in Ungrouped, and while the groups aren't known.
+  groupId: string | null;
   status: string | null;
   ai: PhoneAi;
   folder: string | null;
@@ -101,6 +107,18 @@ export interface PhoneSession {
   // Missing while the AI hasn't said it.
   context?: ContextUse;
   takeOver?: PhoneTakeOver;
+}
+
+// In the sidebar's order, with the empty ones. Ungrouped has the id null, and is there only while it holds a session.
+export interface PhoneGroup {
+  groupId: string | null;
+  title: string;
+}
+
+// groups is missing while the host doesn't know them, and then they can't be edited.
+export interface SessionList {
+  sessions: PhoneSession[];
+  groups?: PhoneGroup[];
 }
 
 // failed stays until someone dismisses it, tries again or hosts the session another way.
@@ -166,7 +184,7 @@ export type LiveRequest =
   | ({ type: "resize" } & TerminalSize);
 
 export type LiveEvent =
-  | { type: "sessions"; sessions: PhoneSession[] }
+  | ({ type: "sessions" } & SessionList)
   | { type: "asks"; asks: PhoneAsk[] }
   | { type: "askClosed"; askId: string; sessionId: string; outcome: AskOutcome }
   | { type: "messages"; sessionId: string; messages: ChatMessage[]; after: string }

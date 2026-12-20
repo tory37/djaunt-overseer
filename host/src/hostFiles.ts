@@ -8,6 +8,7 @@ export const BUILD_FILE_NAME = "build.json";
 const LOG_FILE_NAME = "host.log";
 const SNAPSHOT_FILE_NAME = "sidebar.json";
 const REMOVED_SESSIONS_FILE_NAME = "removed-sessions.json";
+const GROUP_EDITS_FILE_NAME = "group-edits.json";
 const PHONES_FILE_NAME = "phones.json";
 const CLAUDE_SETTINGS_FILE_NAME = "claude-settings.json";
 const CLAUDE_SETTINGS_WITH_LIMITS_FILE_NAME = "claude-settings-limits.json";
@@ -46,6 +47,10 @@ export function snapshotPath(directory: string): string {
 
 export function removedSessionsPath(directory: string): string {
   return path.join(directory, REMOVED_SESSIONS_FILE_NAME);
+}
+
+export function groupEditsPath(directory: string): string {
+  return path.join(directory, GROUP_EDITS_FILE_NAME);
 }
 
 export function phonesPath(directory: string): string {

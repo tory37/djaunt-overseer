@@ -9,7 +9,7 @@ import { defaultCodexHome } from "../../src/codexSessions";
 import { defaultClaudeHome } from "../../src/paths";
 import { UsageReport } from "../../src/usageLimits";
 import { isSameUsage, UsageReader } from "../../src/usageReader";
-import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, removedSessionsPath, snapshotPath, uploadsFolderPath, writePrivateJson } from "./hostFiles";
+import { appFolderPath, groupEditsPath, phonesPath, PublishedSnapshot, readSnapshot, removedSessionsPath, snapshotPath, uploadsFolderPath, writePrivateJson } from "./hostFiles";
 import { FirebaseSender, PushSender } from "./firebaseSender";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
@@ -25,7 +25,8 @@ import { PhoneSessions } from "./phoneSessions";
 import { PhoneUploads } from "./phoneUploads";
 import { CompactionWatch, ContextReader } from "./sessionActivity";
 import { SessionRemovals } from "./sessionRemovals";
-import { AskContent, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
+import { SidebarGroups } from "./sidebarGroups";
+import { AskContent, GroupEdit, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
 import { PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
 import { TakeOvers } from "./takeOvers";
@@ -124,6 +125,7 @@ export class PhoneService implements PhoneAccess {
   private readonly usageReader: UsageReader;
   private readonly moves: TakeOvers;
   private readonly removals: SessionRemovals;
+  private readonly groups: SidebarGroups;
   private readonly uploads: PhoneUploads;
   private readonly notices: PhoneNotices;
   private readonly signIn: ClaudeSignIn;
@@ -180,6 +182,12 @@ export class PhoneService implements PhoneAccess {
     const transcripts = new TranscriptFiles(homes);
     this.contexts = new ContextReader(homes, transcripts);
     this.compactions = new CompactionWatch(homes.claude);
+    this.groups = new SidebarGroups({
+      file: groupEditsPath(directory),
+      snapshot: () => this.snapshot,
+      currentIdOf: (sessionId) => this.currentIdOf(sessionId),
+      log: options.log,
+    });
     this.sessions = new PhoneSessions({
       host,
       asks: this.asks,
@@ -193,6 +201,7 @@ export class PhoneService implements PhoneAccess {
       agyCommand: options.agyCommand,
       takeOverOf: (sessionId, isHosted) => this.moves.shownOnPhone(sessionId, isHosted),
       isRemoved: (sessionId) => this.removals.isRemoved(sessionId),
+      groups: this.groups,
     });
     this.moves = new TakeOvers({
       host,
@@ -347,6 +356,31 @@ export class PhoneService implements PhoneAccess {
     this.pushSessions();
   }
 
+  groupEdits(): GroupEdit[] {
+    return this.groups.pendingEdits();
+  }
+
+  forgetGroupEdits(editIds: string[]): void {
+    this.groups.forget(editIds, (groups) => {
+      if (this.snapshot !== undefined) {
+        this.saveSnapshot({ ...this.snapshot, groups });
+      }
+    });
+    this.pushSessions();
+  }
+
+  private currentIdOf(sessionId: string): string | undefined {
+    const hosted = this.options.host.hostedSessions();
+    if (hosted.some((session) => this.watch.currentIdOf(session) === sessionId)) {
+      return sessionId;
+    }
+    const holder = hosted.find((session) => session.sessionId === sessionId || session.launchId === sessionId);
+    if (holder !== undefined) {
+      return this.watch.currentIdOf(holder);
+    }
+    return isCliLaunchId(sessionId) ? undefined : sessionId;
+  }
+
   private refresh(): void {
     void this.applyServer()
       .then(() => this.link?.check())
@@ -385,6 +419,8 @@ export class PhoneService implements PhoneAccess {
       asks: this.asks,
       takeOvers: this.moves,
       removals: this.removals,
+      groups: this.groups,
+      onGroupsChanged: () => this.pushSessions(),
       uploads: this.uploads,
       notices: this.notices,
       signIn: this.signIn,
@@ -427,6 +463,7 @@ export class PhoneService implements PhoneAccess {
     const markedIds = this.compactions.markedIds(Date.now());
     await this.watch.check();
     this.forgetReopened();
+    this.groups.followSessions();
     this.compactions.update(markedIds, (sessionId) => this.watch.statusOf(sessionId), Date.now());
     const hosted = this.options.host.hostedSessions();
     await this.contexts.check(hosted.map((session) => ({ sessionId: this.watch.currentIdOf(session), ai: isPhoneAi(session.cli) ? session.cli : "claude" })));
@@ -470,11 +507,11 @@ export class PhoneService implements PhoneAccess {
     if (this.server === undefined) {
       return;
     }
-    const sessions = this.sessions.list();
-    const pushed = JSON.stringify(sessions);
+    const list = this.sessions.listWithGroups();
+    const pushed = JSON.stringify(list);
     if (pushed !== this.lastPushed) {
       this.lastPushed = pushed;
-      this.server.push({ type: "sessions", sessions });
+      this.server.push({ type: "sessions", ...list });
     }
   }
 

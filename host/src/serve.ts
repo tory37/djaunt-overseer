@@ -3,7 +3,7 @@ import { defaultClaudeHome } from "../../src/paths";
 import { startHostHidden } from "./hiddenStart";
 import { HostConnection } from "./hostConnection";
 import { createHostDir, HostEndpoint, newHostEndpoint, readHostEndpoint, removeHostEndpoint, writeHostEndpoint } from "./hostEndpoint";
-import { hostLogPath, readHostBuild, removeClaudeSettings, removedSessionsPath, snapshotPath, startScriptPath } from "./hostFiles";
+import { groupEditsPath, hostLogPath, readHostBuild, removeClaudeSettings, removedSessionsPath, snapshotPath, startScriptPath } from "./hostFiles";
 import { lockHostDir } from "./hostLock";
 import { openHostLog } from "./hostLog";
 import { claudeSettingsFor } from "./limitsStatusLine";
@@ -46,6 +46,7 @@ export async function serve(directory: string, hostScript: string, buildDir: str
     if (reason === "drained") {
       fs.rmSync(snapshotPath(directory), { force: true });
       fs.rmSync(removedSessionsPath(directory), { force: true });
+      fs.rmSync(groupEditsPath(directory), { force: true });
     }
     removeClaudeSettings(directory);
     unlockHostDir();
