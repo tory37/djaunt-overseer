@@ -100,7 +100,7 @@ class AttachmentUiTest {
         compose.onNodeWithContentDescription("${unknown.name}, Uploading", substring = true)
             .assert(!hasContentDescription("%", substring = true))
         compose.onNode(live).assertDoesNotExist()
-        compose.runOnIdle { chat.state.value = SampleData.chatWithFailedUploads }
+        compose.runOnIdle { chat.state.value = chat.state.value.copy(attachments = SampleData.chatWithFailedUploads.attachments) }
         compose.onNode(live).assert(hasContentDescription("3 uploads failed"))
     }
 

@@ -1,14 +1,28 @@
 package com.djaunt.overseer.mobile.ui
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,12 +32,15 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.sample.SampleChat
 import com.djaunt.overseer.mobile.sample.SampleData
 import com.djaunt.overseer.mobile.screens.ChatItem
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
+import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -40,6 +57,104 @@ import org.robolectric.annotation.GraphicsMode
 class ChatUiTest {
     @get:Rule
     val compose = createComposeRule()
+
+    private val context62 = "Context 62 percent full, 248 thousand tokens"
+    private val context93 = "Context 93 percent full, 372 thousand tokens"
+    private val activity = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+    private var windowHeight by mutableStateOf(915.dp)
+
+    @Test
+    fun activityAnnouncesOneStateAndHidesUnknownOrCompactingContext() {
+        val chat = showComposer(SampleData.chat)
+        compose.onNode(activity).assert(hasContentDescription("Claude is working"))
+        compose.onNodeWithContentDescription("Context ", substring = true).assertDoesNotExist()
+        val field = compose.onNode(hasSetTextAction())
+        val workingBounds = field.getUnclippedBoundsInRoot()
+        compose.onNodeWithText("Stop").assertIsDisplayed()
+
+        chat.showSession(SampleData.chatNearlyFull)
+        compose.onNodeWithContentDescription(context93).assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithText("93%", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        chat.showSession(SampleData.chatCompacting)
+        compose.onNode(activity).assert(hasContentDescription("Claude is compacting the chat"))
+        compose.onNodeWithText("Compacting the chat…", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Context ", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Stop").assertIsDisplayed()
+
+        chat.showSession(SampleData.chatAtRest)
+        compose.onNode(activity).assertDoesNotExist()
+        compose.onNodeWithText("Compacting the chat…", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription(context62).assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithText("Send").assertIsDisplayed()
+        assertEquals(workingBounds, field.getUnclippedBoundsInRoot())
+    }
+
+    @Test
+    fun readOnlySessionAnnouncesTheWorkingAgent() {
+        val session = SampleData.chat.session!!.copy(isHosted = false, ai = Ai.Gpt)
+        showComposer(SampleData.chat.copy(session = session))
+        compose.onNode(activity).assert(hasContentDescription("GPT is working"))
+        compose.onNodeWithText("Take over").assertIsDisplayed()
+        compose.onNodeWithText("Stop").assertDoesNotExist()
+    }
+
+    @Test
+    fun sessionListCallsOutCompaction() {
+        compose.setContent {
+            PhoneTheme(OverseerTheme.Comic) { Metadata(SampleData.chatCompacting.session!!) }
+        }
+        compose.onNodeWithText("Compacting").assertIsDisplayed()
+        compose.onNodeWithText("Working").assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun doubleTextFitsBetweenToolsAndBothActions() {
+        val chat = showComposer(SampleData.chatWithContext, fontScale = 2f)
+        val field = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        val bolt = compose.onNodeWithContentDescription("Quick commands").getUnclippedBoundsInRoot()
+        for (label in listOf("Stop", "Send")) {
+            if (label == "Send") chat.showSession(SampleData.chatAtRest)
+            val meter = compose.onNodeWithContentDescription(context62).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val action = compose.onNodeWithText(label).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(field.bottom <= meter.top && bolt.right <= meter.left)
+            assertTrue(meter.right <= action.left && action.right <= 360.dp)
+            assertTrue(meter.bottom <= action.bottom && action.bottom <= 800.dp)
+        }
+    }
+
+    @Test @Config(qualifiers = "w800dp-h600dp-land-mdpi")
+    fun compactPromptKeepsTheFieldAndShowsOnlyThePercentage() {
+        showComposer(SampleData.chatWithContext)
+        val field = compose.onNode(hasSetTextAction())
+        val originalId = field.fetchSemanticsNode().id
+        val meter = compose.onNodeWithContentDescription(context62)
+        assertTrue(field.getUnclippedBoundsInRoot().bottom <= meter.getUnclippedBoundsInRoot().top)
+        compose.runOnIdle { windowHeight = 240.dp }
+        assertEquals(originalId, field.fetchSemanticsNode().id)
+        field.assertWidthIsAtLeast(350.dp)
+        compose.onNodeWithText("62%", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Context", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        val percent = meter.getUnclippedBoundsInRoot()
+        val stop = compose.onNodeWithText("Stop").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(field.getUnclippedBoundsInRoot().right <= percent.left)
+        assertTrue(percent.right <= stop.left && stop.right <= 800.dp)
+    }
+
+    private fun showComposer(sample: ChatState, fontScale: Float = 1f): SampleChat {
+        val chat = SampleChat(sample.copy(items = emptyList(), hasOlder = false))
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                PhoneTheme(OverseerTheme.Parchment) {
+                    Box(Modifier.height(windowHeight)) { ChatBody(chat, "", {}, false, {}, {}, {}, {}, {}) }
+                }
+            }
+        }
+        return chat
+    }
+
+    private fun SampleChat.showSession(sample: ChatState) {
+        compose.runOnIdle { state.value = state.value.copy(session = sample.session) }
+    }
 
     @Test
     fun markdownDrawsBlocksEmphasisAndInlineCode() {
