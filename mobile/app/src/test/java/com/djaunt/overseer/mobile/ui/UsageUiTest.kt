@@ -47,7 +47,7 @@ class UsageUiTest {
         usage.state.value = state
         nav.go(page)
         val models = Models(
-            pcs, SampleSessionList(), SamplePairing(), SampleAppLock(),
+            pcs, SampleSessionList(), SampleGroups(), SamplePairing(), SampleAppLock(),
             SampleUpdates(SampleData.update.copy(isOffered = false, available = null)), SampleNotifications(),
             { SampleChat() }, { SampleTerminal() }, { SampleNewSession() }, usage = { model },
         )

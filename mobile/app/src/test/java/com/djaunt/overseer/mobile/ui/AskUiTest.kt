@@ -12,6 +12,7 @@ import com.djaunt.overseer.mobile.connection.AskCard
 import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.sample.SampleChat
 import com.djaunt.overseer.mobile.sample.SampleData
+import com.djaunt.overseer.mobile.sample.SampleGroups
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.theme.OverseerTheme
@@ -30,6 +31,7 @@ import org.robolectric.annotation.GraphicsMode
 class AskUiTest {
     @get:Rule val compose = createComposeRule()
     private val permission = SampleData.permissionAsk
+    private val groups = SampleGroups()
     private val chat = SampleChat()
     private val allowed = mutableListOf<String>()
     private val denied = mutableListOf<Pair<String, String>>()
@@ -50,7 +52,7 @@ class AskUiTest {
         restoration.setContent {
             PhoneTheme(OverseerTheme.Comic) {
                 val entry = requireNotNull(navigation.model("asks") { AskEntry() })
-                ChatBody(model, "", {}, false, {}, { openedTerminal = true }, {}, {}, {}, askDrafts = entry.drafts)
+                ChatBody(model, "", {}, false, {}, { openedTerminal = true }, {}, {}, {}, askDrafts = entry.drafts, groups = groups)
             }
         }
         return restoration

@@ -72,8 +72,25 @@ export interface PairingOffer {
   expiresAtMs: number;
 }
 
+// Ungrouped's id is null. An older Overseer sent no ids.
+export interface SnapshotGroup {
+  title: string;
+  sessionIds: string[];
+  groupId?: string | null;
+}
+
+export type GroupChange =
+  | { kind: "create"; groupId: string; name: string }
+  | { kind: "rename"; groupId: string; name: string }
+  | { kind: "delete"; groupId: string }
+  // program: what ran the session in the host then. The edit goes along each time that program's session gets another id.
+  | { kind: "move"; sessionId: string; groupId: string | null; program?: string }
+  | { kind: "order"; groupIds: (string | null)[] };
+
+export type GroupEdit = GroupChange & { editId: string };
+
 export interface SidebarSnapshot {
-  groups: { title: string; sessionIds: string[] }[];
+  groups: SnapshotGroup[];
   sessions: SnapshotSession[];
   recentFolders?: string[];
   mainFolders?: string[];
@@ -140,6 +157,8 @@ export type HostRequest =
   | { type: "withdrawPairing" }
   | { type: "revokePhone"; phoneId: string }
   | { type: "cancelTakeOver"; sessionId: string }
+  | { type: "forgetRemoved"; sessionIds: string[] }
+  | { type: "forgetGroupEdits"; editIds: string[] }
   | { type: "askPhone"; askKey: string; content: AskContent }
   | { type: "frontTab"; tabPid: number | null }
   | ({ type: "attach"; sessionId: string } & TerminalSize);
@@ -159,6 +178,10 @@ export type HostMessage =
       requestId: number;
       sessions?: HostedSession[];
       takeOvers?: TakeOverNotice[];
+      // Removed on a phone. The sidebar removes them too, and then sends forgetRemoved.
+      removedSessionIds?: string[];
+      // Made on a phone. The sidebar makes them too, in this order, and then sends forgetGroupEdits.
+      groupEdits?: GroupEdit[];
       status?: HostStatus;
       pairing?: PairingOffer;
       decision?: AskDecision;
@@ -239,6 +262,30 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+function isGroupId(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+export function isGroupEdit(value: unknown): value is GroupEdit {
+  const edit = (value ?? {}) as Record<string, unknown>;
+  if (typeof edit.editId !== "string") {
+    return false;
+  }
+  switch (edit.kind) {
+    case "create":
+    case "rename":
+      return typeof edit.groupId === "string" && typeof edit.name === "string";
+    case "delete":
+      return typeof edit.groupId === "string";
+    case "move":
+      return isSessionId(edit.sessionId) && isGroupId(edit.groupId) && (edit.program === undefined || typeof edit.program === "string");
+    case "order":
+      return Array.isArray(edit.groupIds) && edit.groupIds.every(isGroupId);
+    default:
+      return false;
+  }
+}
+
 function isSavedPrompt(value: unknown): boolean {
   const { name, prompt } = (value ?? {}) as Partial<SavedPrompt>;
   return typeof name === "string" && typeof prompt === "string";
@@ -248,7 +295,9 @@ export function isSnapshot(value: unknown): value is SidebarSnapshot {
   const { groups, sessions, recentFolders, mainFolders, sessionCommands } = (value ?? {}) as Partial<SidebarSnapshot>;
   return (
     Array.isArray(groups) &&
-    groups.every((group) => typeof group?.title === "string" && isStringArray(group.sessionIds)) &&
+    groups.every(
+      (group) => typeof group?.title === "string" && isStringArray(group.sessionIds) && (group.groupId === undefined || isGroupId(group.groupId)),
+    ) &&
     Array.isArray(sessions) &&
     sessions.every(
       (session) =>
@@ -267,7 +316,7 @@ export function isSnapshot(value: unknown): value is SidebarSnapshot {
 
 export function onlySnapshotFields({ groups, sessions, recentFolders, mainFolders, sessionCommands }: SidebarSnapshot): SidebarSnapshot {
   return {
-    groups: groups.map(({ title, sessionIds }) => ({ title, sessionIds })),
+    groups: groups.map(({ title, sessionIds, groupId }) => ({ title, sessionIds, ...(groupId === undefined ? {} : { groupId }) })),
     sessions: sessions.map(({ sessionId, title, state, status, cli, folder }) => ({
       sessionId,
       title,
@@ -354,6 +403,10 @@ function isClientMessage(message: Record<string, unknown>): boolean {
     case "end":
     case "cancelTakeOver":
       return Number.isInteger(message.requestId) && isSessionId(message.sessionId);
+    case "forgetRemoved":
+      return Number.isInteger(message.requestId) && isStringArray(message.sessionIds) && message.sessionIds.every(isSessionId);
+    case "forgetGroupEdits":
+      return Number.isInteger(message.requestId) && isStringArray(message.editIds);
     case "rename":
       return Number.isInteger(message.requestId) && isSessionId(message.sessionId) && isSessionId(message.newSessionId);
     case "type":

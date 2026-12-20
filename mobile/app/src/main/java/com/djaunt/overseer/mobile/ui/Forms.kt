@@ -148,14 +148,15 @@ fun PairPhone(
     }
 }
 
-private enum class Picker { Folder, Place, Ai, Commands }
+private enum class Picker { Folder, Place, Group, NewGroup, Ai, Commands }
 
 @Composable
 fun CreateSession(
     model: NewSessionScreenModel, pc: String, open: (String) -> Unit, back: () -> Unit,
-    pair: () -> Unit, update: () -> Unit,
+    pair: () -> Unit, update: () -> Unit, groups: GroupsScreenModel,
 ) {
     val form by model.state.collectAsStateWithLifecycle()
+    val groupState by groups.state.collectAsStateWithLifecycle()
     var picker by rememberSaveable { mutableStateOf<Picker?>(null) }
     val close = { picker = null }
     val start = form.start
@@ -190,6 +191,12 @@ fun CreateSession(
                         }
                         Text("Created when the session starts.", color = palette.muted, style = type.label)
                     }
+                    if (groupState.canEdit || form.groups.isNotEmpty()) {
+                        Text("Group", style = type.control)
+                        val chosen = form.groups.find { it.groupId == form.groupId }
+                            ?: groupState.groups.find { it.groupId == form.groupId }
+                        Choice(if (form.groupId == null) "Ungrouped" else chosen?.title ?: "Loading group…") { picker = Picker.Group }
+                    }
                     Text("AI", style = type.control)
                     Choice(form.ai?.displayName ?: "Choose AI") { picker = Picker.Ai }
                     Text("Session name", style = type.control)
@@ -210,10 +217,20 @@ fun CreateSession(
             }
         }
         Dock {
-            Action(if (start == StartStatus.Starting) "Starting…" else "Start session", Modifier.weight(1f), true, form.canStart, "play", model::start)
+            Action(if (start == StartStatus.Starting) "Starting…" else "Start session", Modifier.weight(1f), true, form.canStart, "play", onClick = model::start)
         }
     }
     when (picker) {
+        Picker.Group -> Sheet("Group", close) {
+            GroupChoices(form.groups, form.groupId, groupState.canEdit, create = {
+                groups.dismissEdit()
+                picker = Picker.NewGroup
+            }) {
+                model.chooseGroup(it)
+                close()
+            }
+        }
+        Picker.NewGroup -> GroupNameForm(groups, onCreated = model::chooseGroup, close = close)
         Picker.Place -> Sheet("Create in", close) {
             form.places.forEach { Option(it, "folder", checked = it == form.newFolder?.place) { model.makeFolderIn(it); close() } }
         }

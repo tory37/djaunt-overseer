@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,8 +28,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -38,6 +43,8 @@ import com.djaunt.overseer.mobile.api.ContextUse
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.ChatStatus
+import com.djaunt.overseer.mobile.screens.GroupsScreenModel
+import com.djaunt.overseer.mobile.screens.SessionAction
 import com.djaunt.overseer.mobile.screens.SessionRow
 import kotlinx.coroutines.CoroutineScope
 
@@ -56,13 +63,22 @@ internal fun ChatBody(
     askDrafts: AskDrafts = remember(model) { AskDrafts() },
     pickerScope: CoroutineScope = rememberCoroutineScope(),
     signIn: () -> Unit = {},
+    groups: GroupsScreenModel,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
+    if (state.isRemoved) {
+        LaunchedEffect(model) {
+            closeMenu()
+            back()
+        }
+        return
+    }
     val session = state.session
+    val isEnding = state.pendingAction == SessionAction.Remove
     var commands by rememberSaveable { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
     val hasCards = state.asks.isNotEmpty()
-    val canCompose = !hasCards && session?.canPrompt == true && !session.isSuspended &&
+    val canCompose = !isEnding && !hasCards && session?.canPrompt == true && !session.isSuspended &&
         (state.status == ChatStatus.Showing || state.status == ChatStatus.Empty)
     LaunchedEffect(canCompose) {
         if (!canCompose) {
@@ -71,7 +87,8 @@ internal fun ChatBody(
         }
     }
     AttachmentPicker(model, pickerScope, picking && canCompose) { picking = false }
-    val display = if (hasCards && state.status != ChatStatus.SessionGone) ChatStatus.Showing else state.status
+    // The live chat can disappear before the PC replies to the removal request.
+    val display = if (isEnding || (hasCards && state.status != ChatStatus.SessionGone)) ChatStatus.Showing else state.status
     when (val status = display) {
         ChatStatus.SessionGone -> Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -96,7 +113,10 @@ internal fun ChatBody(
                     }
                 }
                 Conversation(state, model, terminal, pcName, askDrafts, signIn)
-                if (session != null && !hasCards) {
+                if (isEnding) {
+                    Text("Ending the session…", Modifier.fillMaxWidth().background(palette.surface)
+                        .padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = palette.muted)
+                } else if (session != null && !hasCards) {
                     Composer(model, state, session, draft, edit, compact, available, { picking = true }) {
                         model.loadCommands()
                         commands = true
@@ -105,13 +125,25 @@ internal fun ChatBody(
             }
         }
     }
-    if (menu) {
+    val removable = state.removableSession
+    var isConfirming by remember(removable?.id) { mutableStateOf(false) }
+    var isMoving by rememberSaveable(session?.id) { mutableStateOf(false) }
+    if (isMoving && session != null && state.status != ChatStatus.SessionGone) {
+        MoveToGroup(groups, session) { isMoving = false }
+    } else if (isConfirming && removable != null) {
+        ConfirmRemoval(removable, { isConfirming = false }) {
+            if (isConfirming && model.state.value.removableSession?.id == removable.id) {
+                isConfirming = false
+                model.removeSession()
+            }
+        }
+    } else if (menu) {
         Sheet("Session actions", closeMenu) {
             when {
+                state.pendingAction != null -> Text("Waiting for the PC…")
                 state.status == ChatStatus.SessionGone -> Text("Session gone.")
                 session == null -> Text("Session unavailable.")
-                session.isReadOnly -> Text("Running outside the host. Take it over to manage it here.")
-                state.pendingAction != null -> Text("Waiting for the PC…")
+                session.isReadOnly -> Text("Running outside the host. Take it over to send prompts.")
                 else -> {
                     if (session.canResume) CommandRow("play", "Resume") {
                         closeMenu()
@@ -127,6 +159,21 @@ internal fun ChatBody(
                     }
                 }
             }
+            val groupState by groups.state.collectAsStateWithLifecycle()
+            if (groupState.canEdit && session != null && state.status != ChatStatus.SessionGone && state.pendingAction == null) {
+                CommandRow("folder", "Move to group") {
+                    closeMenu()
+                    groups.dismissEdit()
+                    isMoving = true
+                }
+            }
+            if (removable != null) {
+                HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
+                CommandRow("trash", "Kill and Remove", isDestructive = true) {
+                    closeMenu()
+                    isConfirming = true
+                }
+            }
         }
     }
     if (commands && canCompose) {
@@ -134,6 +181,26 @@ internal fun ChatBody(
     }
     state.actionFailure?.let {
         Sheet("Action failed", model::dismissActionFailure) { Text(it.messageForUser()) }
+    }
+}
+
+private val ChatState.removableSession: SessionRow?
+    get() = session?.takeIf { it.canRemove && pendingAction == null && status != ChatStatus.SessionGone && !isRemoved }
+
+@Composable
+private fun ConfirmRemoval(session: SessionRow, close: () -> Unit, confirm: () -> Unit) {
+    Sheet("Kill and Remove", close) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(session.title, style = type.row)
+            Text(if (session.isSuspended) {
+                "This takes the session off the list here and in VS Code. The chat stays saved on the PC."
+            } else {
+                "This ends the session now, even in the middle of a turn, and takes it off the list here and in VS Code. " +
+                    "The chat stays saved on the PC."
+            })
+            Action("Kill and Remove", Modifier.fillMaxWidth(), isDestructive = true, onClick = confirm)
+            Action("Keep session", Modifier.fillMaxWidth(), onClick = close)
+        }
     }
 }
 
@@ -160,7 +227,7 @@ private fun Composer(
             )
             session.canPrompt && !session.isSuspended -> {
                 if (state.attachments.isNotEmpty()) {
-                    AttachedFiles(state.attachments, model, available, session.canStop)
+                    AttachedFiles(state.attachments, model, available)
                 }
                 val hint = if (compact && largeText) "Message…" else "Message ${session.ai.displayName}…"
                 val lines = when {
@@ -177,13 +244,17 @@ private fun Composer(
                         Tool("bolt", "Quick commands", commands)
                     },
                     button = {
-                        val button = Modifier.widthIn(min = 92.dp)
-                        if (session.canStop) {
-                            Action("Stop", button, enabled = state.pendingAction == null, icon = "stop", onClick = model::stop)
+                        val button = Modifier.width(promptButtonWidth())
+                        if (session.canStop && draft.isBlank() && state.attachments.isEmpty()) {
+                            val canStop = tapsReady() && state.pendingAction == null
+                            Action("Stop", button, enabled = canStop, icon = "stop", onClick = model::stop)
                         } else {
                             Action("Send", button, primary = true, enabled = state.canSend(draft) && state.pendingAction == null, icon = "send") {
-                                model.sendPrompt(draft)
-                                edit("")
+                                val current = model.state.value
+                                if (current.pendingAction == null && current.canSend(draft)) {
+                                    model.sendPrompt(draft)
+                                    edit("")
+                                }
                             }
                         }
                     },
@@ -191,6 +262,15 @@ private fun Composer(
             }
         }
     }
+}
+
+@Composable
+private fun promptButtonWidth(): Dp {
+    val measurer = rememberTextMeasurer()
+    val style = type.control.copy(fontWeight = FontWeight.Bold)
+    val labelWidth = maxOf(measurer.measure("Send", style).size.width, measurer.measure("Stop", style).size.width)
+    val iconAndPadding = 20.dp + 8.dp + 16.dp
+    return maxOf(92.dp, with(LocalDensity.current) { labelWidth.toDp() } + iconAndPadding)
 }
 
 // The keyboard can make a wide screen short enough for the compact form. The field is the same node in both forms, because a

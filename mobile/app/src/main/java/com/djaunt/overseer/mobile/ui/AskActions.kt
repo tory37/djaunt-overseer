@@ -16,6 +16,7 @@ import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.connection.accepts
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
+import com.djaunt.overseer.mobile.screens.SessionAction
 import kotlinx.coroutines.delay
 
 private const val TAP_GUARD_MS = 500L
@@ -60,7 +61,7 @@ internal fun ColumnScope.Conversation(
     val pending = state.openAsks
     val current = pending.find { it.ask.askId == drafts.selected } ?: pending.firstOrNull()
     val closed = state.asks.filter { it.status is AskStatus.Closed }
-    val card = current ?: closed.lastOrNull()
+    val card = if (state.pendingAction == SessionAction.Remove) null else current ?: closed.lastOrNull()
     val draft = card?.let { drafts.entries.getOrPut(it.ask) { AskDraft(it.ask) } }
     val offline = state.connectionFailure != null
     val canOpen = !offline && state.session?.canOpenTerminal == true
@@ -114,7 +115,7 @@ internal fun ColumnScope.Conversation(
 }
 
 @Composable
-private fun tapsReady(): Boolean {
+internal fun tapsReady(): Boolean {
     var ready by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         withFrameNanos { }

@@ -1,9 +1,10 @@
 import * as fs from "fs";
 import { resolveLoginShell } from "../../src/loginShell";
-import { CarriedOptions, carriedOptionsOf, claudeArgumentsOf, doWordsSurviveShell, quotedWords, resumeWords } from "./carriedOptions";
+import { CarriedOptions, carriedOptionsOf, doWordsSurviveShell, quotedWords, resumeWords } from "./carriedOptions";
 import { ClaudeLiveFile, readClaudeLiveFiles } from "./claudeLiveFiles";
-import { EndOutcome, OutsidePrograms, ProgramIdentity, ProgramRefusal } from "./outsidePrograms";
-import { BackgroundWork, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, TakeOverActivity, TakeOverCheck } from "./phoneProtocol";
+import { OutsideClaude, REFUSAL_MESSAGES } from "./outsideClaude";
+import { OutsidePrograms, ProgramIdentity } from "./outsidePrograms";
+import { BackgroundWork, PhoneError, PhoneSession, PhoneTakeOver, TakeOverActivity, TakeOverCheck } from "./phoneProtocol";
 import { PhoneSessions, ResumePlan } from "./phoneSessions";
 import { TakeOverNotice } from "./protocol";
 import { SessionHost } from "./sessionHost";
@@ -14,21 +15,8 @@ const START_CHECK_MS = 200;
 const IDLE_STATUS = "idle";
 const BUSY_STATUS = "busy";
 const BACKGROUND_SHELL_STATUS = "shell";
-const INTERACTIVE_KIND = "interactive";
-const TERMINAL_ENTRYPOINT = "cli";
-
-const UNPROVABLE_AIS: Record<Exclude<PhoneAi, "claude">, string> = {
-  codex: "GPT sessions on the computer share one background program, so Overseer can't tell which program to end. Reply on the computer.",
-  agy: "Antigravity doesn't record which program runs a session, so Overseer can't tell which one to end. Reply on the computer.",
-};
-const REFUSAL_MESSAGES: Record<ProgramRefusal, string> = {
-  gone: "The session's program ended just now. Try again in a moment.",
-  denied: "Windows doesn't let Overseer end that program. It may run as administrator.",
-  otherProcess: "Another program now has that session's process id, so nothing was ended.",
-  otherChat: "That terminal shows another session now, so nothing was ended.",
-  notIdle: "Claude started working again.",
-  stillRunning: "The session's program didn't end, so nothing else was started. End it on the computer.",
-};
+const NOTICE =
+  "[Overseer] Your phone took this session over, so it ended here. Open it again from the Overseer sidebar in VS Code, not in this terminal.";
 const SUSPENDED_HINT = "The session is suspended. Resume it here or on the computer.";
 
 export type TakeOverTime = "now" | "idle";
@@ -88,15 +76,18 @@ function activityOf(status: string | undefined, work: BackgroundWork | null): Ta
 // Moves a session from a program outside the host into the host: ends that program, then resumes the same chat here.
 export class TakeOvers {
   private readonly takeOvers = new Map<string, TakeOver>();
-  private readonly begins = new Map<string, Promise<void>>();
+  private readonly turns = new Map<string, Promise<void>>();
+  private readonly outside: OutsideClaude;
 
-  constructor(private readonly options: TakeOversOptions) {}
+  constructor(private readonly options: TakeOversOptions) {
+    this.outside = new OutsideClaude(options.programs, options.claudeHome, "cantTakeOver");
+  }
 
   async check(sessionId: string): Promise<TakeOverCheck> {
     const session = this.outsideSession(sessionId);
     try {
       const { identity, plan } = await this.prove(session);
-      const liveFile = await this.liveFileOf(session.sessionId);
+      const liveFile = await this.outside.liveFileOf(session.sessionId);
       const work = await this.backgroundWorkOf(new TranscriptFactsReader(plan.transcriptFile), liveFile);
       const activity = activityOf(liveFile.pid === identity.pid ? liveFile.status : BUSY_STATUS, work);
       return { canTakeOver: true, reason: null, activity, backgroundWork: work };
@@ -111,17 +102,23 @@ export class TakeOvers {
   // Answers once the program is proven and the take over runs or waits. What comes of it is in the session list.
   async begin(sessionId: string, time: TakeOverTime, permit: AbortSignal): Promise<void> {
     const id = this.options.sessions.find(sessionId).sessionId;
-    while (this.begins.has(id)) {
-      await this.begins.get(id);
+    await this.inTurn(id, async () => {
+      permit.throwIfAborted();
+      await this.beginOnce(id, time, permit);
+    });
+  }
+
+  // While work runs, no take over of this session begins.
+  async inTurn(sessionId: string, work: () => Promise<void>): Promise<void> {
+    while (this.turns.has(sessionId)) {
+      await this.turns.get(sessionId);
     }
-    permit.throwIfAborted();
-    const begin = this.beginOnce(id, time, permit);
-    const settled = begin.then(() => undefined, () => undefined);
-    this.begins.set(id, settled);
+    const turn = work();
+    this.turns.set(sessionId, turn.then(() => undefined, () => undefined));
     try {
-      await begin;
+      await turn;
     } finally {
-      this.begins.delete(id);
+      this.turns.delete(sessionId);
     }
   }
 
@@ -195,47 +192,17 @@ export class TakeOvers {
   }
 
   private async prove(session: PhoneSession): Promise<Proof> {
-    if (session.ai !== "claude") {
-      throw refusal(UNPROVABLE_AIS[session.ai]);
-    }
     const loginShell = resolveLoginShell(process.platform, process.env, fs.existsSync);
     if (process.platform !== "win32" || loginShell === undefined) {
       throw refusal("Taking over needs Windows with Git Bash on the computer.");
     }
-    const liveFile = await this.liveFileOf(session.sessionId);
-    if (liveFile.kind !== INTERACTIVE_KIND || liveFile.entrypoint !== TERMINAL_ENTRYPOINT) {
-      throw refusal("This session doesn't run in a terminal, so Overseer can't take it over.");
-    }
-    if (liveFile.processStart === undefined) {
-      throw refusal("This version of Claude Code doesn't record its process, so Overseer can't prove which program to end.");
-    }
-    const identity = { pid: liveFile.pid, processStart: liveFile.processStart, sessionId: session.sessionId, liveFile: liveFile.file };
+    const { identity, launchPids, claudeArguments } = await this.outside.prove(session);
     const plan = await this.options.sessions.planResume(session);
-    const outcome = await this.options.programs.inspect(identity);
-    if (outcome.kind === "refused") {
-      throw refusal(REFUSAL_MESSAGES[outcome.reason]);
-    }
-    const { programPath, commandLine, launchPids } = outcome.facts;
-    const claudeArguments = claudeArgumentsOf(programPath, commandLine);
-    if (claudeArguments === undefined) {
-      throw refusal("The program with that process id isn't Claude, so nothing was ended.");
-    }
     const options = carriedOptionsOf(claudeArguments);
     if (options === undefined || !(await doWordsSurviveShell(loginShell, options.words))) {
       throw refusal("Claude was started with an option that Overseer can't pass on safely. Take it over on the computer.");
     }
     return { identity, launchPids, plan, options };
-  }
-
-  private async liveFileOf(sessionId: string): Promise<ClaudeLiveFile> {
-    const liveFiles = (await readClaudeLiveFiles(this.options.claudeHome)).filter((liveFile) => liveFile.sessionId === sessionId);
-    if (liveFiles.length === 0) {
-      throw refusal("Overseer can't find the program that runs this session.");
-    }
-    if (liveFiles.length > 1) {
-      throw refusal("This session is open in two programs on the computer. Close one of them first.");
-    }
-    return liveFiles[0];
   }
 
   // Null when the transcript can't tell.
@@ -274,7 +241,7 @@ export class TakeOvers {
       const mustBeIdle = takeOver.time === "idle";
       this.show(takeOver, { stage: "running" });
       const release = this.options.host.reserveSession(takeOver.session.sessionId);
-      const outcome = await this.end(proof.identity, mustBeIdle).catch((error: unknown) => {
+      const outcome = await this.outside.end(proof.identity, { mustBeIdle, notice: NOTICE }).catch((error: unknown) => {
         release();
         throw error;
       });
@@ -289,17 +256,6 @@ export class TakeOvers {
       this.show(takeOver, { stage: "waiting", endsAtMs: takeOver.endsAtMs });
     }
     return undefined;
-  }
-  // A check that broke off says nothing about the program, so only a program that is really gone counts as ended.
-  private async end(identity: ProgramIdentity, mustBeIdle: boolean): Promise<EndOutcome> {
-    const { programs } = this.options;
-    try {
-      return await programs.end(identity, { mustBeIdle });
-    } catch {
-      const outcome = await programs.inspect(identity);
-      const isGone = outcome.kind === "refused" && (outcome.reason === "gone" || outcome.reason === "otherProcess");
-      return isGone ? { kind: "ended", isForced: true } : { kind: "refused", reason: "stillRunning" };
-    }
   }
 
   private async waitUntilDue(takeOver: TakeOver): Promise<boolean> {
@@ -318,7 +274,7 @@ export class TakeOvers {
   }
 
   private async isQuiet({ session, proof, facts }: TakeOver): Promise<boolean> {
-    const liveFile = await this.liveFileOf(session.sessionId);
+    const liveFile = await this.outside.liveFileOf(session.sessionId);
     if (liveFile.pid !== proof.identity.pid || liveFile.processStart !== proof.identity.processStart) {
       throw refusal("The session was opened again on the computer, so the wait ended. Nothing was changed.");
     }

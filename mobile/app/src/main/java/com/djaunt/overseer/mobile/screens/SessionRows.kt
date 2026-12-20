@@ -2,12 +2,13 @@ package com.djaunt.overseer.mobile.screens
 
 import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.ContextUse
+import com.djaunt.overseer.mobile.api.PhoneGroup
 import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.api.TakeOverStage
 
-/** [status] is the workflow badge the user set in the sidebar. [context] is null while the computer doesn't know it. With [needsAnswer], the chat has an ask the user can answer. */
+/** [status] is the workflow badge the user set in the sidebar. [context] is null while the computer doesn't know it. [groupId] is null in Ungrouped. With [needsAnswer], the chat has an ask the user can answer. */
 data class SessionRow(
     val id: String,
     val title: String,
@@ -20,6 +21,7 @@ data class SessionRow(
     val isCompacting: Boolean = false,
     val context: ContextUse? = null,
     val takeOver: PhoneTakeOver? = null,
+    val groupId: String? = null,
 ) {
     val isSuspended: Boolean
         get() = state == SessionState.Suspended
@@ -40,13 +42,18 @@ data class SessionRow(
         get() = !isHosted && isSuspended && !isBeingTakenOver
     val canOpenTerminal: Boolean
         get() = isHosted
+
+    /** Outside the host, the computer can prove only which program runs a Claude session. */
+    val canRemove: Boolean
+        get() = !isBeingTakenOver && (isHosted || isSuspended || ai == Ai.Claude)
 }
 
 sealed interface SessionGroupKind {
     /** Waiting for an answer, or finished and not looked at yet. These rows leave their own group until they are read. */
     data object NeedsYou : SessionGroupKind
 
-    data class Sidebar(val title: String) : SessionGroupKind
+    /** Without a [groupId] it can't be edited: it is Ungrouped, or the computer doesn't know its groups. */
+    data class Sidebar(val title: String, val groupId: String? = null) : SessionGroupKind
 
     /** Started from a phone while VS Code was closed, so the sidebar hasn't placed them yet. */
     data object NotInSidebar : SessionGroupKind
@@ -68,23 +75,27 @@ fun sessionRowOf(session: PhoneSession) = SessionRow(
     isCompacting = session.isCompacting,
     context = session.context,
     takeOver = session.takeOver,
+    groupId = session.groupId,
 )
 
-/** Keeps the sidebar's order, inside each group and between them. */
+/** Keeps the sidebar's order, inside each group and between them. The user's own [groups] show also when they are empty. */
 fun sessionGroupsOf(
     sessions: List<PhoneSession>,
     collapsed: Set<SessionGroupKind>,
     needsTerminal: Set<String> = emptySet(),
+    groups: List<PhoneGroup> = emptyList(),
 ): List<SessionGroup> {
     val (waiting, others) = sessions.partition { it.needsAnswer || it.state == SessionState.Ready || it.sessionId in needsTerminal }
     val needsYou = waiting.map { SessionGroupKind.NeedsYou to it }
     val placed = others.map { session ->
-        val kind = session.group?.let { SessionGroupKind.Sidebar(it) } ?: SessionGroupKind.NotInSidebar
+        val kind = session.group?.let { SessionGroupKind.Sidebar(it, session.groupId) } ?: SessionGroupKind.NotInSidebar
         kind to session
     }
-    return (needsYou + placed)
-        .groupBy({ (kind) -> kind }, { (_, session) -> sessionRowOf(session) })
-        .map { (kind, rows) -> SessionGroup(kind, rows, kind in collapsed) }
+    val rowsByKind = (needsYou + placed).groupBy({ (kind) -> kind }, { (_, session) -> sessionRowOf(session) })
+    val sidebar = groups.map { SessionGroupKind.Sidebar(it.title, it.groupId) }.filter { it.groupId != null || it in rowsByKind }
+    val needsYouFirst = listOf(SessionGroupKind.NeedsYou).filter { it in rowsByKind }
+    return (needsYouFirst + sidebar + rowsByKind.keys).distinct()
+        .map { kind -> SessionGroup(kind, rowsByKind[kind].orEmpty(), kind in collapsed) }
 }
 
 /** Every word must be in the title, the AI's name, the folder, the group or the status. */

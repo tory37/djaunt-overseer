@@ -16,7 +16,9 @@ import { PhoneSessions } from "./phoneSessions";
 import { MAX_UPLOAD_BYTES, PhoneUploads } from "./phoneUploads";
 import { isSessionId } from "./protocol";
 import { RequestLedger } from "./requestLedger";
+import { SidebarGroups } from "./sidebarGroups";
 import { TailnetIdentity } from "./tailnetLink";
+import { SessionRemovals } from "./sessionRemovals";
 import { TakeOvers } from "./takeOvers";
 import { TokenBucket } from "./tokenBucket";
 
@@ -29,7 +31,8 @@ const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
 const APK_STALL_LIMIT_MS = 60_000;
 const UPLOAD_CONTENT_TYPE = "application/octet-stream";
 const UPLOAD_STALL_LIMIT_MS = 60_000;
-const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume|take-over|take-over\/cancel)$/;
+const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume|remove|move|take-over|take-over\/cancel)$/;
+const GROUP_PATH = /^\/v1\/groups\/([^/]+)\/(rename|delete)$/;
 const ASK_PATH = /^\/v1\/sessions\/([^/]+)\/asks\/([\w-]+)\/answer$/;
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_BODY_BYTES = 512 * 1024;
@@ -61,8 +64,11 @@ export interface PhoneServerOptions {
   phones: PairedPhones;
   desk: PairingDesk;
   sessions: PhoneSessions;
+  groups: SidebarGroups;
+  onGroupsChanged: () => void;
   asks: PhoneAsks;
   takeOvers: TakeOvers;
+  removals: SessionRemovals;
   uploads: PhoneUploads;
   notices: PhoneNotices;
   signIn: ClaudeSignIn;
@@ -88,6 +94,14 @@ function requestIdOf(body: Body): string {
     throw new PhoneError("badRequest", "A requestId is needed, so a repeated request runs once");
   }
   return body.requestId;
+}
+
+function groupIdFrom(encodedId: string): string {
+  try {
+    return decodeURIComponent(encodedId);
+  } catch {
+    throw new PhoneError("badRequest", "The group id is not valid");
+  }
 }
 
 function asPhoneError(error: unknown): PhoneError {
@@ -294,7 +308,7 @@ export class PhoneServer {
       return undefined;
     }
     requireProtocol(headerOf(request, PROTOCOL_HEADER));
-    const { sessions, asks, takeOvers, refreshSessions, computerName } = this.options;
+    const { sessions, asks, groups, takeOvers, refreshSessions, computerName } = this.options;
     const [, askingSessionId, askId] = ASK_PATH.exec(pathname) ?? [];
     if (request.method === "POST" && askId !== undefined) {
       const sessionId = this.sessionIdFrom(askingSessionId);
@@ -305,13 +319,18 @@ export class PhoneServer {
         return {};
       });
     }
+    const [, encodedGroupId, groupAction] = GROUP_PATH.exec(pathname) ?? [];
+    if (request.method === "POST" && encodedGroupId !== undefined) {
+      const groupId = groupIdFrom(encodedGroupId);
+      return this.editGroups(request, phoneId, permit, (body) => (groupAction === "rename" ? groups.rename(groupId, body.name) : groups.delete(groupId)));
+    }
     const [, encodedId, action] = SESSION_PATH.exec(pathname) ?? [];
     switch (`${request.method} ${encodedId === undefined ? pathname : `/v1/sessions/:id/${action}`}`) {
       case "GET /v1/status":
         return { phoneId, computerName, protocol: PHONE_PROTOCOL_VERSION };
       case "GET /v1/sessions":
         await refreshSessions();
-        return { sessions: sessions.list() };
+        return sessions.listWithGroups();
       case "GET /v1/asks":
         return { asks: asks.list() };
       case "GET /v1/usage":
@@ -359,6 +378,16 @@ export class PhoneServer {
         return this.afterChange(sessions.suspend(this.sessionIdFrom(encodedId), permit).then(() => ({})));
       case "POST /v1/sessions/:id/resume":
         return this.afterChange(sessions.resume(this.sessionIdFrom(encodedId), permit).then(() => ({})));
+      case "POST /v1/sessions/:id/remove":
+        return this.afterChange(this.options.removals.remove(this.sessionIdFrom(encodedId), permit).then(() => ({})));
+      case "POST /v1/sessions/:id/move": {
+        const sessionId = this.sessionIdFrom(encodedId);
+        return this.editGroups(request, phoneId, permit, (body) => sessions.moveToGroup(sessionId, body.groupId));
+      }
+      case "POST /v1/groups":
+        return this.editGroups(request, phoneId, permit, (body) => ({ groupId: groups.create(body.name) }));
+      case "POST /v1/groups/order":
+        return this.editGroups(request, phoneId, permit, (body) => groups.order(body.groupIds));
       case "GET /v1/sessions/:id/take-over":
         await refreshSessions();
         return takeOvers.check(this.sessionIdFrom(encodedId));
@@ -386,6 +415,21 @@ export class PhoneServer {
       default:
         throw new PhoneError("notFound", "There is no such request");
     }
+  }
+
+  private async editGroups(
+    request: http.IncomingMessage,
+    phoneId: string,
+    permit: AbortSignal,
+    edit: (body: Body) => object | void,
+  ): Promise<object> {
+    const body = await readBody(request);
+    return this.ledger.once(phoneId, requestIdOf(body), async () => {
+      permit.throwIfAborted();
+      const answer = edit(body) ?? {};
+      this.options.onGroupsChanged();
+      return answer;
+    });
   }
 
   private async sendApk(response: http.ServerResponse, permit: AbortSignal): Promise<void> {
@@ -497,7 +541,7 @@ export class PhoneServer {
         asks.phonesChanged();
       });
       socket.on("drain", () => connection.drained());
-      connection.send({ type: "sessions", sessions: sessions.list() });
+      connection.send({ type: "sessions", ...sessions.listWithGroups() });
       connection.send({ type: "asks", asks: asks.list() });
       const usage = knownUsage();
       if (usage !== undefined) {

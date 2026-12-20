@@ -33,7 +33,7 @@ import com.djaunt.overseer.mobile.update.CheckResult
 fun Option(
     label: String, icon: String? = null, note: String? = null, checked: Boolean? = null,
     swatch: OverseerTheme? = null, toggle: Boolean = false, announceNote: Boolean = false,
-    noteIsError: Boolean = false, onClick: () -> Unit,
+    noteIsError: Boolean = false, isEnabled: Boolean = true, onClick: () -> Unit,
 ) {
     val state = Modifier.semantics {
         if (checked != null) {
@@ -44,7 +44,7 @@ fun Option(
         if (noteIsError && note != null) error(note)
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).then(state)
-        .clickable(role = if (toggle) Role.Switch else Role.Button, onClick = onClick).padding(vertical = 8.dp),
+        .clickable(isEnabled, role = if (toggle) Role.Switch else Role.Button, onClick = onClick).padding(vertical = 8.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         if (icon != null) Glyph(icon, size = 22)
         if (swatch != null) Row(Modifier.size(40.dp, 18.dp).clip(corner).border(1.dp, palette.muted, corner)) {

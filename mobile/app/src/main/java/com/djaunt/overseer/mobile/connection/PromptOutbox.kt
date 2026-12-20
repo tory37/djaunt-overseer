@@ -34,7 +34,15 @@ sealed interface SendStatus {
     }
 }
 
-data class OutgoingPrompt(val id: String, val pcId: String, val sessionId: String, val text: String, val status: SendStatus)
+/** [isQueued]: it was sent in the middle of a turn, so the AI reads it later. It stays here until then. */
+data class OutgoingPrompt(
+    val id: String,
+    val pcId: String,
+    val sessionId: String,
+    val text: String,
+    val status: SendStatus,
+    val isQueued: Boolean = false,
+)
 
 /** [mayHaveArrived]: the computer got it, or an answer was lost and nobody knows. */
 private class Delivery(val request: RepeatableRequest, val createdAtMs: Long, var mayHaveArrived: Boolean)
@@ -47,6 +55,7 @@ class PromptOutbox(
     private val scope: CoroutineScope,
     private val file: OutboxFile,
     private val apiOf: (pcId: String) -> HostApi?,
+    private val isWorking: (pcId: String, sessionId: String) -> Boolean = { _, _ -> false },
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private val cutOff = file.read()
@@ -102,14 +111,29 @@ class PromptOutbox(
     private fun deliver(prompt: OutgoingPrompt) {
         val turn = turnBySession.getOrPut("${prompt.pcId} ${prompt.sessionId}") { Mutex() }
         scope.launch {
-            val status = turn.withLock { statusAfterSending(prompt) }
+            val status = turn.withLock {
+                if (isWorking(prompt.pcId, prompt.sessionId)) markQueued(prompt.id)
+                statusAfterSending(prompt)
+            }
             setStatus(prompt.id, status)
             if (status == SendStatus.Sent) {
-                delay(SENT_SHOWN_MS)
+                do {
+                    delay(SENT_SHOWN_MS)
+                } while (staysQueued(prompt))
                 discard(prompt.id)
             }
         }
     }
+
+    /** The chat would show a prompt by now if the AI had read it. A command may never appear there, so it only waits if it was queued. */
+    private fun staysQueued(prompt: OutgoingPrompt): Boolean {
+        val current = _prompts.value.find { it.id == prompt.id } ?: return false
+        val isWaiting = isWorking(prompt.pcId, prompt.sessionId) && (current.isQueued || !prompt.text.startsWith("/"))
+        if (isWaiting) markQueued(prompt.id)
+        return isWaiting
+    }
+
+    private fun markQueued(id: String) = change { prompts -> prompts.map { if (it.id == id) it.copy(isQueued = true) else it } }
 
     private suspend fun statusAfterSending(prompt: OutgoingPrompt): SendStatus {
         val api = apiOf(prompt.pcId) ?: return SendStatus.Failed(HostFailure.Revoked)

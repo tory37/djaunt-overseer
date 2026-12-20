@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ProvideTextStyle
@@ -25,6 +26,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -123,17 +125,24 @@ fun Action(
     primary: Boolean = false,
     enabled: Boolean = true,
     icon: String? = null,
+    isDestructive: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val filled = primary && enabled
-    val foreground = if (filled) palette.onAccent else if (enabled) palette.text else palette.muted
+    val filled = (primary || isDestructive) && enabled
+    val foreground = when {
+        !enabled -> palette.muted
+        isDestructive -> palette.surface
+        primary -> palette.onAccent
+        else -> palette.text
+    }
+    val fill = if (isDestructive) palette.bad else palette.accent
     val shade = palette.ink
     val shape = corner
     val depth = if (filled) LocalDesign.current.shadowOffsetDp.dp else 0.dp
     Row(
         modifier.heightIn(min = 48.dp).drawBehind {
             if (depth > 0.dp) drawRect(shade, Offset(depth.toPx(), depth.toPx()), size)
-        }.clip(shape).background(if (filled) palette.accent else palette.surface)
+        }.clip(shape).background(if (filled) fill else palette.surface)
             .border(1.dp, if (filled) shade else palette.line, shape)
             .clickable(enabled, role = Role.Button, onClick = onClick).padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -148,14 +157,19 @@ fun Action(
 fun Field(
     value: String, edit: (String) -> Unit, hint: String, modifier: Modifier = Modifier,
     lines: Int = 1, enabled: Boolean = true, singleLine: Boolean = lines == 1, secret: Boolean = false,
+    onDone: (() -> Unit)? = null,
 ) {
     val colors = palette
     BasicTextField(value, edit, modifier.fillMaxWidth().heightIn(min = 50.dp).background(colors.bg, corner)
         .border(1.dp, colors.line, corner).semantics { contentDescription = hint }.padding(12.dp),
         textStyle = type.body.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
         singleLine = singleLine, maxLines = lines, enabled = enabled,
-        keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
-            else KeyboardOptions.Default,
+        keyboardOptions = when {
+            secret -> KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+            onDone != null -> KeyboardOptions(imeAction = ImeAction.Done)
+            else -> KeyboardOptions.Default
+        },
+        keyboardActions = if (onDone == null) KeyboardActions.Default else KeyboardActions(onDone = { onDone() }),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
     ) { input ->
         Box(contentAlignment = if (lines > 1) Alignment.TopStart else Alignment.CenterStart) {

@@ -26,6 +26,8 @@ import com.djaunt.overseer.mobile.pairing.PairedPcStore
 import com.djaunt.overseer.mobile.pairing.TokenCipher
 import com.djaunt.overseer.mobile.screens.ChatViewModel
 import com.djaunt.overseer.mobile.screens.ClaudeSignInViewModel
+import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.screens.GroupsViewModel
 import com.djaunt.overseer.mobile.screens.NewSessionViewModel
 import com.djaunt.overseer.mobile.screens.PairingViewModel
 import com.djaunt.overseer.mobile.screens.PcListViewModel
@@ -60,7 +62,7 @@ class AppContainer(context: Context) {
 
     private val isUsable = combine(isInFront, appLock.state) { isInFront, lock -> isInFront && lock.gate == LockGate.Open }
     private val connection = HostConnection(store, ::apiOf, isUsable, tailscale.isOn, scope)
-    private val outbox = PromptOutbox(scope, OutboxFile(File(context.noBackupFilesDir, "outbox.json")), apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
+    private val outbox = PromptOutbox(scope, OutboxFile(File(context.noBackupFilesDir, "outbox.json")), apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) }, ::isWorking)
 
     private val askDesk = AskDesk(scope, connection, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
     private val fileTray = FileTray(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
@@ -108,7 +110,9 @@ class AppContainer(context: Context) {
         return apiOf(pc)?.let { ChatViewModel(pc.id, sessionId, it, connection, outbox, askDesk, fileTray) }
     }
 
-    fun newSession(): NewSessionViewModel? = selectedApi()?.let { NewSessionViewModel(it) }
+    fun newSession(): NewSessionViewModel? = selectedApi()?.let { NewSessionViewModel(it, groups = connection.groups) }
+
+    fun groups() = GroupsViewModel(connection, ::selectedApi)
 
     fun claudeSignIn(): ClaudeSignInViewModel? = selectedApi()?.let { ClaudeSignInViewModel(it) }
 
@@ -139,6 +143,9 @@ class AppContainer(context: Context) {
     fun onSessionSeen(sessionId: String) {
         store.state.value.selected?.let { noticeShade.clear(it.phoneId, sessionId) }
     }
+
+    private fun isWorking(pcId: String, sessionId: String) =
+        selectedPcId == pcId && connection.sessions.value?.any { it.hasId(sessionId) && it.state == SessionState.Working } == true
 
     private fun unpair(pcId: String) {
         val api = pcWithId(pcId)?.let(::apiOf)

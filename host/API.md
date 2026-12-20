@@ -29,7 +29,7 @@ A failed request answers `{"error": "<code>", "message": "<text to show>"}`.
 | 401 | `unauthorized`: never paired, or revoked. Forget the token and pair again. |
 | 403 | `pairingRefused`, `browserBlocked`, `wrongHost` |
 | 404 | `notFound` |
-| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `folderExists`, `folderNotMade`, `chatChanged`, `cantTakeOver`, `takeOverStarted`, `cantNotify`, `signInFailed` |
+| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `folderExists`, `folderNotMade`, `chatChanged`, `cantTakeOver`, `cantEnd`, `groupGone`, `groupsUnknown`, `takeOverStarted`, `cantNotify`, `signInFailed` |
 | 413 | `tooLarge` |
 | 426 | `updateNeeded`, with `update` (`"phone"` or `"computer"`: the side to update) and the host's `protocol` |
 | 429 | `tooManyRequests` |
@@ -54,7 +54,12 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | Request | Body | Answer |
 |---|---|---|
 | `GET /v1/status` | | `{phoneId, computerName, protocol}` |
-| `GET /v1/sessions` | | `{sessions}` |
+| `GET /v1/sessions` | | `{sessions, groups?}` |
+| `POST /v1/groups` | `{requestId, name}` | `{groupId}` |
+| `POST /v1/groups/:id/rename` | `{requestId, name}` | `{}` |
+| `POST /v1/groups/:id/delete` | `{requestId}` | `{}` |
+| `POST /v1/groups/order` | `{requestId, groupIds}` | `{}` |
+| `POST /v1/sessions/:id/move` | `{requestId, groupId}` | `{}` |
 | `GET /v1/asks` | | `{asks}` |
 | `POST /v1/sessions/:id/asks/:askId/answer` | `{requestId, decision, message?, answers?}` | `{}` |
 | `GET /v1/usage` | | `{usage}`, up to about 20 seconds later |
@@ -64,11 +69,12 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `POST /v1/sign-in` | | `{signInId, url}`, up to about 20 seconds later |
 | `POST /v1/sign-in/code` | `{requestId, signInId, code}` | `{}`, up to about 45 seconds later |
 | `GET /v1/start-options` | | `{folders, projects, places, ais, commands}` |
-| `POST /v1/sessions` | `{requestId, folder or newFolder, cli, name?, prompt?}` | `{sessionId}` |
+| `POST /v1/sessions` | `{requestId, folder or newFolder, cli, name?, prompt?, groupId?}` | `{sessionId}` |
 | `GET /v1/sessions/:id/messages?before=&limit=` | | `{messages, before, after}` |
 | `POST /v1/sessions/:id/prompt` | `{requestId, text}` | `{}` |
 | `POST /v1/sessions/:id/stop` | | `{}` |
 | `POST /v1/sessions/:id/suspend` | | `{}`, up to about 25 seconds later |
+| `POST /v1/sessions/:id/remove` | | `{}`, up to about 25 seconds later (see "Removing") |
 | `POST /v1/sessions/:id/resume` | | `{}` |
 | `GET /v1/sessions/:id/take-over` | | `{canTakeOver, reason, activity, backgroundWork}` |
 | `POST /v1/sessions/:id/take-over` | `{requestId, when}` | `{}` |
@@ -83,11 +89,11 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 In sidebar order. Sessions the sidebar doesn't have yet come last, with `group: null`.
 
 ```json
-{"sessionId": "...", "title": "Fix the build", "group": "Work", "status": "Blocked", "ai": "claude",
+{"sessionId": "...", "title": "Fix the build", "group": "Work", "groupId": "...", "status": "Blocked", "ai": "claude",
  "folder": "C:\\Code\\app", "state": "working", "isHosted": true}
 ```
 
-- `ai`: `claude`, `codex` or `agy`. `group`, `status` and `folder` can be `null`.
+- `ai`: `claude`, `codex` or `agy`. `group`, `groupId`, `status` and `folder` can be `null`.
 - `state`: `working`, `ready` (finished, not looked at yet), `idle`, `suspended`. Reading a chat marks it as looked at while VS Code is closed.
 - `isHosted: false`: read-only. Only the chat can be read. A suspended session can be resumed and a running one taken over (see "Taking over"); both make it hosted.
 - `takeOver`: missing, or how a take over of this session goes (see "Taking over").
@@ -118,6 +124,27 @@ Then send `when`:
 - `{"stage": "running"}`: the state can be `suspended` for a moment, so don't offer Resume. Cancelling gets `takeOverStarted`.
 - `{"stage": "failed", "message"}`: show the message. The session either still runs as before, or is `suspended` and can be resumed. `cancel` clears the message, and so does another try.
 - Missing with `isHosted: true`: done.
+
+### Groups
+
+`groups` lists the sidebar's groups in its order, as `{groupId, title}`, with the empty ones. Ungrouped has `groupId: null` and is there only while it holds a session. `groups` is missing until VS Code has told the host its groups, and then every edit fails with `groupsUnknown`.
+
+- A name is one line of up to 100 characters. A new group comes first.
+- A deleted group's sessions go to Ungrouped.
+- `order` takes the group ids in their new order, with `null` for Ungrouped. Groups it doesn't name follow.
+- `move` with `groupId: null` puts the session in Ungrouped. A moved session comes first in its group.
+- `groupGone`: no group has that id any more.
+
+The groups belong to VS Code. The host shows an edit at once and keeps it until VS Code has made it too, so it also works while VS Code is closed.
+
+### Removing
+
+Ends the session at once, also in the middle of a turn, and takes it off the list here and in the VS Code sidebar. Ask the user first. Its chat stays saved on the computer, where All Sessions can resume it.
+
+- A suspended session only leaves the list.
+- A Claude that runs outside the host is ended only when it is proven to run this session. Otherwise the answer is `cantEnd` with the text to show, and nothing was changed. It is always that for a running `codex` or `agy` outside the host.
+- A take over that waits is cancelled. One that runs gets `takeOverStarted`.
+- `notFound` after a lost answer means it was removed.
 
 ### Starting
 
@@ -284,7 +311,7 @@ From the host:
 
 | Message | Meaning |
 |---|---|
-| `sessions` with `sessions` | The whole list: on connect and after every change. |
+| `sessions` with `sessions`, `groups?` | The whole list: on connect and after every change. |
 | `asks` with `asks` | All pending asks of every session: on connect and after every change. |
 | `usage` with `usage` | All usage limits (see "Usage limits"): soon after connecting and after every change. |
 | `askClosed` with `askId`, `sessionId`, `outcome` | That ask ended: `allowed`, `denied`, `answered`, `movedToTerminal`, `expired` (both: the terminal may still ask it), or `withdrawn` (Claude no longer asks, or it was answered on the computer). |

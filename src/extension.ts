@@ -51,6 +51,8 @@ import { addRowsForHostedSessions } from "./hostedSessionRows";
 import { sidebarSnapshot } from "./sidebarSnapshot";
 import { SnapshotPublisher } from "./snapshotPublisher";
 import { FrontTabPublisher } from "./frontTabPublisher";
+import { GroupEdit } from "../host/src/protocol";
+import { applyGroupEdits } from "./phoneGroupEdits";
 import { TakeOverWatcher } from "./takeOverWatcher";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
@@ -433,6 +435,20 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
   const jiraPanelProvider = new JiraPanelProvider(context.extensionUri, jiraService);
+  const removeRows = async (sessionIds: string[]): Promise<void> => {
+    await liveMonitor.refresh();
+    for (const sessionId of sessionIds) {
+      await registry.unpin(sessionId);
+    }
+  };
+  const editGroups = async (edits: GroupEdit[]): Promise<void> => {
+    if (edits.some(({ kind }) => kind === "move")) {
+      // After /clear the row moves to the new session with its old group, so that must happen before the phone's move.
+      await liveMonitor.refresh();
+      await adoptRevivedTerminals();
+    }
+    await applyGroupEdits(registry, () => treeProvider.groups(), edits);
+  };
   const indexRefreshTimer = setInterval(() => void sessionIndex.refresh(), INDEX_REFRESH_INTERVAL_MS);
 
   context.subscriptions.push(
@@ -441,7 +457,7 @@ export function activate(context: vscode.ExtensionContext): void {
     mobileSwitch,
     snapshotPublisher,
     frontTabPublisher,
-    new TakeOverWatcher((message) => log.appendLine(`[mobile] ${message}`)),
+    new TakeOverWatcher((message) => log.appendLine(`[mobile] ${message}`), removeRows, editGroups),
     onDidChangeHostedSessions(showHostedSessions),
     onDidChangeHostedSessions(() => void frontTabPublisher.publish()),
     mobileSwitch.onDidChangeState(() => {

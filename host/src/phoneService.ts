@@ -4,11 +4,12 @@ import { AgyUsageAnswer, askAgyUsage } from "../../src/agyLimits";
 import { defaultAgyHome } from "../../src/agySessions";
 import { AGY_BINARY_NAME, CODEX_BINARY_NAME, cachedForMs, CLAUDE_BINARY_NAME } from "../../src/aiChoice";
 import { resolveAgyCommand, resolveCliBinary } from "../../src/cliBinaries";
+import { isCliLaunchId } from "../../src/cliProgram";
 import { defaultCodexHome } from "../../src/codexSessions";
 import { defaultClaudeHome } from "../../src/paths";
 import { UsageReport } from "../../src/usageLimits";
 import { isSameUsage, UsageReader } from "../../src/usageReader";
-import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, snapshotPath, uploadsFolderPath, writePrivateJson } from "./hostFiles";
+import { appFolderPath, groupEditsPath, phonesPath, PublishedSnapshot, readSnapshot, removedSessionsPath, snapshotPath, uploadsFolderPath, writePrivateJson } from "./hostFiles";
 import { FirebaseSender, PushSender } from "./firebaseSender";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
@@ -23,7 +24,9 @@ import { PhoneServer } from "./phoneServer";
 import { PhoneSessions } from "./phoneSessions";
 import { PhoneUploads } from "./phoneUploads";
 import { CompactionWatch, ContextReader } from "./sessionActivity";
-import { AskContent, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
+import { SessionRemovals } from "./sessionRemovals";
+import { SidebarGroups } from "./sidebarGroups";
+import { AskContent, GroupEdit, HostedSession, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
 import { PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
 import { TakeOvers } from "./takeOvers";
@@ -111,6 +114,11 @@ export function phoneServiceOptions(): Omit<PhoneServiceOptions, "directory" | "
   };
 }
 
+// Windows can give the pid of an ended program to a new one.
+function programNameOf({ pid, startedAtMs }: HostedSession): string {
+  return `${pid} ${startedAtMs}`;
+}
+
 export class PhoneService implements PhoneAccess {
   private readonly phones: PairedPhones;
   private readonly desk: PairingDesk;
@@ -121,6 +129,8 @@ export class PhoneService implements PhoneAccess {
   private readonly sessions: PhoneSessions;
   private readonly usageReader: UsageReader;
   private readonly moves: TakeOvers;
+  private readonly removals: SessionRemovals;
+  private readonly groups: SidebarGroups;
   private readonly uploads: PhoneUploads;
   private readonly notices: PhoneNotices;
   private readonly signIn: ClaudeSignIn;
@@ -177,6 +187,19 @@ export class PhoneService implements PhoneAccess {
     const transcripts = new TranscriptFiles(homes);
     this.contexts = new ContextReader(homes, transcripts);
     this.compactions = new CompactionWatch(homes.claude);
+    this.groups = new SidebarGroups({
+      file: groupEditsPath(directory),
+      snapshot: () => this.snapshot,
+      programOf: (sessionId) => {
+        const hosted = host.hostedSessions().find((candidate) => this.watch.currentIdOf(candidate) === sessionId);
+        return hosted && programNameOf(hosted);
+      },
+      currentIdOf: (program) => {
+        const hosted = host.hostedSessions().find((candidate) => programNameOf(candidate) === program);
+        return hosted && this.watch.currentIdOf(hosted);
+      },
+      log: options.log,
+    });
     this.sessions = new PhoneSessions({
       host,
       asks: this.asks,
@@ -189,6 +212,8 @@ export class PhoneService implements PhoneAccess {
       installedClis: options.installedClis,
       agyCommand: options.agyCommand,
       takeOverOf: (sessionId, isHosted) => this.moves.shownOnPhone(sessionId, isHosted),
+      isRemoved: (sessionId) => this.removals.isRemoved(sessionId),
+      groups: this.groups,
     });
     this.moves = new TakeOvers({
       host,
@@ -203,6 +228,16 @@ export class PhoneService implements PhoneAccess {
       waitLimitMs: options.takeOverWaitLimitMs,
       startLimitMs: options.takeOverStartLimitMs,
       doneShownMs: TAKE_OVER_DONE_SHOWN_MS,
+    });
+    this.removals = new SessionRemovals({
+      file: removedSessionsPath(directory),
+      host,
+      sessions: this.sessions,
+      takeOvers: this.moves,
+      programs: options.outsidePrograms,
+      claudeHome: homes.claude,
+      checkSessions: () => this.watch.check(),
+      log: options.log,
     });
   }
 
@@ -246,9 +281,13 @@ export class PhoneService implements PhoneAccess {
   }
 
   publish(snapshot: SidebarSnapshot, publisherPid: number): void {
-    this.snapshot = { ...snapshot, publisherPid };
-    writePrivateJson(snapshotPath(this.options.directory), this.snapshot);
+    this.saveSnapshot({ ...snapshot, publisherPid });
     this.pushSessions();
+  }
+
+  private saveSnapshot(snapshot: PublishedSnapshot): void {
+    this.snapshot = snapshot;
+    writePrivateJson(snapshotPath(this.options.directory), snapshot);
   }
 
   async offerPairing(): Promise<PairingOffer> {
@@ -303,6 +342,45 @@ export class PhoneService implements PhoneAccess {
     this.moves.cancelOnComputer(sessionId);
   }
 
+  removedSessionIds(): string[] {
+    this.forgetReopened();
+    return this.removals.pendingIds();
+  }
+
+  // After /clear the host still holds a session under its old id, which says nothing about the old chat.
+  private forgetReopened(): void {
+    const hosted = this.options.host.hostedSessions();
+    const hostedIds = hosted.flatMap((session) => [this.watch.currentIdOf(session), ...(isCliLaunchId(session.launchId) ? [session.launchId] : [])]);
+    this.removals.forgetReopened((sessionId) => hostedIds.includes(sessionId) || this.watch.statusOf(sessionId) !== undefined);
+  }
+
+  // The sidebar's next snapshot comes a moment later, and until then the old one would show the sessions again.
+  forgetRemoved(sessionIds: string[]): void {
+    if (this.snapshot !== undefined) {
+      const isKept = (sessionId: string): boolean => !sessionIds.includes(sessionId);
+      this.saveSnapshot({
+        ...this.snapshot,
+        groups: this.snapshot.groups.map((group) => ({ ...group, sessionIds: group.sessionIds.filter(isKept) })),
+        sessions: this.snapshot.sessions.filter(({ sessionId }) => isKept(sessionId)),
+      });
+    }
+    this.removals.forget(sessionIds);
+    this.pushSessions();
+  }
+
+  groupEdits(): GroupEdit[] {
+    return this.groups.pendingEdits();
+  }
+
+  forgetGroupEdits(editIds: string[]): void {
+    this.groups.forget(editIds, (groups) => {
+      if (this.snapshot !== undefined) {
+        this.saveSnapshot({ ...this.snapshot, groups });
+      }
+    });
+    this.pushSessions();
+  }
+
   private refresh(): void {
     void this.applyServer()
       .then(() => this.link?.check())
@@ -340,6 +418,9 @@ export class PhoneService implements PhoneAccess {
       sessions: this.sessions,
       asks: this.asks,
       takeOvers: this.moves,
+      removals: this.removals,
+      groups: this.groups,
+      onGroupsChanged: () => this.pushSessions(),
       uploads: this.uploads,
       notices: this.notices,
       signIn: this.signIn,
@@ -381,6 +462,8 @@ export class PhoneService implements PhoneAccess {
   private async checkActivity(): Promise<void> {
     const markedIds = this.compactions.markedIds(Date.now());
     await this.watch.check();
+    this.forgetReopened();
+    this.groups.followSessions();
     this.compactions.update(markedIds, (sessionId) => this.watch.statusOf(sessionId), Date.now());
     const hosted = this.options.host.hostedSessions();
     await this.contexts.check(hosted.map((session) => ({ sessionId: this.watch.currentIdOf(session), ai: isPhoneAi(session.cli) ? session.cli : "claude" })));
@@ -424,11 +507,11 @@ export class PhoneService implements PhoneAccess {
     if (this.server === undefined) {
       return;
     }
-    const sessions = this.sessions.list();
-    const pushed = JSON.stringify(sessions);
+    const list = this.sessions.listWithGroups();
+    const pushed = JSON.stringify(list);
     if (pushed !== this.lastPushed) {
       this.lastPushed = pushed;
-      this.server.push({ type: "sessions", sessions });
+      this.server.push({ type: "sessions", ...list });
     }
   }
 

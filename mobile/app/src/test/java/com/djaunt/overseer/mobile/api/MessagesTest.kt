@@ -42,6 +42,7 @@ class MessagesTest {
             "GET /v1/start-options" to serializer<StartOptions>(),
             "GET /v1/sessions/:id/messages" to serializer<ChatPage>(),
             "POST /v1/sessions" to serializer<StartAnswer>(),
+            "POST /v1/groups" to serializer<GroupAnswer>(),
             "POST /v1/sessions/:id/stop" to serializer<NoContent>(),
             "GET /v1/sessions/:id/take-over" to serializer<TakeOverCheck>(),
             "POST /v1/sessions/:id/take-over" to serializer<NoContent>(),

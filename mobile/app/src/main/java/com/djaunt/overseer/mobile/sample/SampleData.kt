@@ -10,6 +10,7 @@ import com.djaunt.overseer.mobile.api.ContextUse
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PhoneAsk
+import com.djaunt.overseer.mobile.api.PhoneGroup
 import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.ReleaseNote
@@ -44,6 +45,8 @@ import com.djaunt.overseer.mobile.screens.UsageCard
 import com.djaunt.overseer.mobile.screens.UsageRow
 import com.djaunt.overseer.mobile.screens.UsageState
 import com.djaunt.overseer.mobile.screens.UsageStatus
+import com.djaunt.overseer.mobile.screens.GroupsState
+import com.djaunt.overseer.mobile.screens.ownGroupsOf
 import com.djaunt.overseer.mobile.screens.sessionGroupsOf
 import com.djaunt.overseer.mobile.screens.sessionRowOf
 import com.djaunt.overseer.mobile.update.AvailableUpdate
@@ -54,6 +57,10 @@ private const val MINUTE_MS = 60_000L
 
 /** Ready-made states for previews and screenshots. Copy one and change a field for the state you need. */
 object SampleData {
+    /** As the computer sends them. Backlog is empty. */
+    val sidebarGroups = listOf(PhoneGroup("g1", "Checkout"), PhoneGroup("g2", "Backlog"), PhoneGroup(null, "Ungrouped"))
+    val groups = GroupsState(ownGroupsOf(sidebarGroups), canEdit = true)
+
     val sessions = listOf(
         session("1", "Fix the refund retry loop", "Ungrouped", "In Progress", Ai.Claude, "payments-api", SessionState.Working),
         session("2", "Add webhook signatures", "Checkout", "AI Review", Ai.Gpt, "webhooks", SessionState.Ready),
@@ -67,7 +74,7 @@ object SampleData {
     val sessionList = SessionListState(
         status = SessionListStatus.Showing,
         pcName = "Studio PC",
-        groups = sessionGroupsOf(sessions, collapsed = emptySet()),
+        groups = sessionGroupsOf(sessions, collapsed = emptySet(), groups = sidebarGroups),
         matches = sessions.map(::sessionRowOf),
         isAnyWorking = true,
     )
@@ -249,6 +256,7 @@ object SampleData {
         commands = commands,
         folder = "C:\\Code\\payments-api",
         ai = Ai.Claude,
+        groups = groups.groups,
     )
     val newFolder = newSession.copy(newFolder = FolderDraft("C:\\Code\\Games", "my-game"))
 
@@ -329,7 +337,9 @@ object SampleData {
         folder: String,
         state: SessionState,
         isHosted: Boolean = true,
-    ) = PhoneSession(id, null, title, group, status, ai, "C:\\Code\\$folder", state, isHosted)
+    ) = PhoneSession(
+        id, null, title, group, status, ai, "C:\\Code\\$folder", state, isHosted, groupId = sidebarGroups.find { it.title == group }?.groupId,
+    )
 
     private fun toolUse(key: String, name: String, summary: String, output: String?, status: ToolStatus) =
         ChatItem.ToolUse(key, SAMPLE_TIME_MS + 5_000, name, summary, "{\n  \"path\": \"src/refunds\"\n}", output, status, isTruncated = false)

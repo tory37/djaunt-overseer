@@ -275,6 +275,26 @@ class ChatTest {
     }
 
     @Test
+    fun aRemovedSessionIsGoneOnlyOnceTheComputerSaysSo() = withComputer { pc ->
+        val chat = openChat(pc, page("m1"))
+        pc.api.actionAnswers += listOf(refused(HostErrorCode.CantEnd), refused(HostErrorCode.NotFound), unanswered(), refused(HostErrorCode.NotFound))
+        for (code in listOf(HostErrorCode.CantEnd, HostErrorCode.NotFound)) {
+            chat.removeSession()
+            runCurrent()
+            assertEquals(code, (chat.state.value.actionFailure as HostFailure.Refused).code)
+            assertFalse(chat.state.value.isRemoved)
+        }
+        chat.removeSession()
+        runCurrent()
+        receive(pc, LiveEvent.Sessions(emptyList()))
+        assertFalse(chat.state.value.isRemoved)
+        chat.removeSession()
+        runCurrent()
+        assertTrue(chat.state.value.isRemoved)
+        assertNull(chat.state.value.actionFailure)
+    }
+
+    @Test
     fun aTakeOverKeepsItsRequestIdUntilTheHostAnswers() = withComputer { pc ->
         val chat = openChat(pc, page("m1"))
         pc.api.actionAnswers += listOf(unanswered(), Result.success(Unit), refused(HostErrorCode.TakeOverStarted), Result.success(Unit))

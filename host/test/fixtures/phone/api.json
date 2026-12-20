@@ -15,6 +15,7 @@
           "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f",
           "title": "Fix the build",
           "group": "Work",
+          "groupId": "2a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f",
           "status": "Blocked",
           "ai": "claude",
           "folder": "C:\\Code\\app",
@@ -25,6 +26,7 @@
           "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e63",
           "title": "Started in a terminal",
           "group": "Work",
+          "groupId": "2a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f",
           "status": null,
           "ai": "claude",
           "folder": "C:\\Code\\app",
@@ -37,6 +39,7 @@
           "launchId": "codex-launch-0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e60",
           "title": "GPT",
           "group": null,
+          "groupId": null,
           "status": null,
           "ai": "codex",
           "folder": "C:\\Code\\app",
@@ -47,6 +50,7 @@
           "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e61",
           "title": "Push it",
           "group": null,
+          "groupId": null,
           "status": null,
           "ai": "claude",
           "folder": "C:\\Code\\app",
@@ -54,8 +58,13 @@
           "isHosted": true,
           "needsAnswer": true
         }
+      ],
+      "groups": [
+        { "groupId": "2a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e60", "title": "Later" },
+        { "groupId": "2a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f", "title": "Work" }
       ]
     },
+    "POST /v1/groups": { "groupId": "2a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e61" },
     "GET /v1/asks": {
       "asks": [
         {
@@ -162,7 +171,7 @@
     { "type": "detach" }
   ],
   "liveEvents": [
-    { "type": "sessions", "sessions": [] },
+    { "type": "sessions", "sessions": [], "groups": [] },
     { "type": "asks", "asks": [] },
     {
       "type": "usage",

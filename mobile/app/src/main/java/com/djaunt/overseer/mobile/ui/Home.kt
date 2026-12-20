@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -52,9 +53,22 @@ fun Metadata(row: SessionRow, waiting: Boolean = false) {
 }
 
 @Composable
-private fun SessionEntry(row: SessionRow, pinned: Boolean, online: Boolean, waiting: Boolean, select: (String) -> Unit) {
+private fun SessionEntry(row: SessionRow, pinned: Boolean, online: Boolean, waiting: Boolean,
+    select: (String) -> Unit, move: ((SessionRow) -> Unit)?,
+) {
+    val interaction = if (move == null) {
+        Modifier.clickable(online, role = Role.Button) { select(row.id) }
+    } else {
+        Modifier.combinedClickable(role = Role.Button, onLongClick = { move(row) }, onClick = { select(row.id) })
+            .semantics {
+                customActions = listOf(CustomAccessibilityAction("Move to group") {
+                    move(row)
+                    true
+                })
+            }
+    }
     Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).background(if (!online) palette.bg else if (pinned) palette.raised else palette.surface)
-        .clickable(online, role = Role.Button) { select(row.id) }.padding(16.dp, 12.dp), Arrangement.spacedBy(12.dp)) {
+        .then(interaction).padding(16.dp, 12.dp), Arrangement.spacedBy(12.dp)) {
         if (waiting) Glyph("question", palette.accent, 22)
         else Glyph(row.visual.first, if (online) row.tint() else palette.muted, 22)
         Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
@@ -71,7 +85,7 @@ private fun SessionEntry(row: SessionRow, pinned: Boolean, online: Boolean, wait
 }
 
 @Composable
-private fun GroupHeader(group: SessionGroup, online: Boolean, toggle: () -> Unit) {
+private fun GroupHeader(group: SessionGroup, online: Boolean, actions: (() -> Unit)?, toggle: () -> Unit) {
     val label = when (val kind = group.kind) {
         SessionGroupKind.NeedsYou -> "Needs you"
         SessionGroupKind.NotInSidebar -> "Not in sidebar"
@@ -81,25 +95,28 @@ private fun GroupHeader(group: SessionGroup, online: Boolean, toggle: () -> Unit
     val accent = palette.accent
     val tint = if (pinned && online) accent else palette.muted
     val banner = comic && pinned && online
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .semantics { stateDescription = if (group.isCollapsed) "Collapsed" else "Expanded" }
-        .clickable(role = Role.Button, onClick = toggle).padding(16.dp, 4.dp),
-        Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Glyph(if (pinned) "pin" else "folder", tint, 18)
-        val shape = if (!banner) Modifier else Modifier.drawBehind {
-            drawPath(Path().apply {
-                lineTo(size.width, 0f)
-                lineTo(size.width - 10.dp.toPx(), size.height)
-                lineTo(0f, size.height)
-                close()
-            }, accent)
-        }.padding(start = 8.dp, end = 18.dp, top = 4.dp, bottom = 4.dp)
-        Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Text(label.uppercase(), Modifier.weight(1f, false).then(shape), if (banner) palette.onAccent else tint,
-                style = type.control, fontWeight = FontWeight.Bold, letterSpacing = 0.08.em)
-            Text(group.rows.size.toString(), Modifier.background(palette.raised, corner).padding(horizontal = 6.dp), tint, style = type.label)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = 48.dp)
+            .semantics { stateDescription = if (group.isCollapsed) "Collapsed" else "Expanded" }
+            .clickable(role = Role.Button, onClick = toggle).padding(16.dp, 4.dp),
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Glyph(if (pinned) "pin" else "folder", tint, 18)
+            val shape = if (!banner) Modifier else Modifier.drawBehind {
+                drawPath(Path().apply {
+                    lineTo(size.width, 0f)
+                    lineTo(size.width - 10.dp.toPx(), size.height)
+                    lineTo(0f, size.height)
+                    close()
+                }, accent)
+            }.padding(start = 8.dp, end = 18.dp, top = 4.dp, bottom = 4.dp)
+            Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Text(label.uppercase(), Modifier.weight(1f, false).then(shape), if (banner) palette.onAccent else tint,
+                    style = type.control, fontWeight = FontWeight.Bold, letterSpacing = 0.08.em)
+                Text(group.rows.size.toString(), Modifier.background(palette.raised, corner).padding(horizontal = 6.dp), tint, style = type.label)
+            }
+            Glyph(if (group.isCollapsed) "right" else "down", tint, 18)
         }
-        Glyph(if (group.isCollapsed) "right" else "down", tint, 18)
+        if (actions != null) Tool("more", "Actions for $label", actions)
     }
 }
 
@@ -107,12 +124,31 @@ private fun GroupHeader(group: SessionGroup, online: Boolean, toggle: () -> Unit
 fun Home(
     model: SessionListScreenModel, search: Boolean, pc: String,
     open: (String) -> Unit, switch: () -> Unit, pair: () -> Unit, update: () -> Unit,
-    settings: () -> Unit, create: () -> Unit, toggleSearch: () -> Unit,
-    usage: UsageScreenModel?, openUsage: () -> Unit,
+    settings: () -> Unit, create: (String?) -> Unit, toggleSearch: () -> Unit,
+    usage: UsageScreenModel?, openUsage: () -> Unit, groups: GroupsScreenModel,
 ) {
     val list by model.state.collectAsStateWithLifecycle()
     val status = list.status
     val online = status == SessionListStatus.Empty || status == SessionListStatus.Showing
+    val groupState by groups.state.collectAsStateWithLifecycle()
+    val canEdit = online && groupState.canEdit
+    var sheet by rememberSaveable { mutableStateOf<GroupSheet?>(null) }
+    val show: (GroupSheet) -> Unit = {
+        groups.dismissEdit()
+        sheet = it
+    }
+    val move: ((SessionRow) -> Unit)? = if (canEdit) { row -> show(GroupSheet.Move(row.id)) } else null
+    val close = { sheet = null }
+    when (val current = sheet) {
+        GroupSheet.New -> GroupNameForm(groups, close = close)
+        is GroupSheet.Move -> {
+            val session = list.groups.firstNotNullOfOrNull { section -> section.rows.find { it.id == current.sessionId } }
+            if (session != null) MoveToGroup(groups, session, close)
+            else LaunchedEffect(Unit) { close() }
+        }
+        is GroupSheet.Actions -> GroupActions(groups, current.groupId, list.groups, create, close)
+        null -> Unit
+    }
     val outage = (status as? SessionListStatus.Unavailable)?.failure
     val scrollBrand = LocalWindowShort.current || largeText
     val report = usage?.state?.collectAsStateWithLifecycle()
@@ -179,12 +215,27 @@ fun Home(
             if (outage == HostFailure.Revoked) return@LazyColumn
             if (search) {
                 if (list.matches.isEmpty() && online) item { Text("No matching sessions", Modifier.padding(16.dp)) }
-                items(list.matches, key = { it.id }) { SessionEntry(it, false, online, it.id in list.needsTerminal, open) }
+                items(list.matches, key = { it.id }) { SessionEntry(it, false, online, it.id in list.needsTerminal, open, move) }
             } else {
                 for (group in list.groups) {
-                    item { GroupHeader(group, online) { model.toggleGroup(group.kind) } }
-                    if (!group.isCollapsed) items(group.rows, key = { it.id }) {
-                        SessionEntry(it, group.kind == SessionGroupKind.NeedsYou, online, it.id in list.needsTerminal, open)
+                    val groupId = (group.kind as? SessionGroupKind.Sidebar)?.groupId
+                    item {
+                        val actions: (() -> Unit)? = if (canEdit && groupId != null) {
+                            { show(GroupSheet.Actions(groupId)) }
+                        } else null
+                        GroupHeader(group, online, actions) { model.toggleGroup(group.kind) }
+                    }
+                    if (group.isCollapsed) continue
+                    if (group.rows.isEmpty()) item {
+                        Text("No sessions", Modifier.padding(16.dp, 8.dp), palette.muted, style = type.label)
+                    }
+                    items(group.rows, key = { it.id }) {
+                        SessionEntry(it, group.kind == SessionGroupKind.NeedsYou, online, it.id in list.needsTerminal, open, move)
+                    }
+                }
+                if (canEdit) item {
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        CommandRow("plus", "New group") { show(GroupSheet.New) }
                     }
                 }
             }
@@ -198,7 +249,7 @@ fun Home(
             Box(Modifier.border(1.dp, palette.line, corner)) { Tool("settings", "Settings", settings) }
         } else if (!search) Dock {
             Box(Modifier.border(1.dp, palette.line, corner).padding(horizontal = 4.dp)) { Tool("search", "Search sessions", toggleSearch) }
-            Action("New session", Modifier.weight(1f).testTag("create-session"), true, online, if (largeText) null else "plus", create)
+            Action("New session", Modifier.weight(1f).testTag("create-session"), true, online, if (largeText) null else "plus", onClick = { create(null) })
             Box(Modifier.border(1.dp, palette.line, corner).padding(horizontal = 4.dp)) { Tool("settings", "Settings", settings) }
         }
     }

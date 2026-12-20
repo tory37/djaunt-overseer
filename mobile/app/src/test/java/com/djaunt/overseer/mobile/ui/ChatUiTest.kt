@@ -18,17 +18,25 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -37,11 +45,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.HostFailure
+import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.sample.SampleChat
 import com.djaunt.overseer.mobile.sample.SampleData
+import com.djaunt.overseer.mobile.sample.SampleGroups
 import com.djaunt.overseer.mobile.screens.ChatItem
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
+import com.djaunt.overseer.mobile.screens.SessionAction
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -59,10 +71,177 @@ class ChatUiTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private val groups = SampleGroups()
     private val context62 = "Context 62 percent full, 248 thousand tokens"
     private val context93 = "Context 93 percent full, 372 thousand tokens"
     private val activity = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
     private var windowHeight by mutableStateOf(915.dp)
+    private var isMenuOpen by mutableStateOf(false)
+    private val removeButton = hasText("Kill and Remove") and hasClickAction()
+
+    private fun showActions(sample: ChatState, back: () -> Unit = {}, remove: () -> Unit = {}): SampleChat {
+        val chat = SampleChat(sample.copy(items = emptyList(), hasOlder = false))
+        val model = object : ChatScreenModel by chat {
+            override fun removeSession() = remove()
+        }
+        isMenuOpen = true
+        compose.setContent {
+            PhoneTheme(OverseerTheme.Parchment) {
+                ChatBody(model, "Draft", {}, isMenuOpen, { isMenuOpen = false }, {}, {}, {}, back, groups = groups)
+            }
+        }
+        return chat
+    }
+
+    @Test
+    fun readOnlySessionKeepsItsNoticeAndOffersRemovalOnlyWhenAllowed() {
+        val chat = showActions(SampleData.chatReadOnly)
+        compose.onNodeWithText("Running outside the host.", substring = true).assertIsDisplayed()
+        compose.onNode(removeButton).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        chat.showSession(SampleData.chatReadOnly.copy(session = SampleData.chatReadOnly.session!!.copy(ai = Ai.Gpt)))
+        compose.onNode(removeButton).assertDoesNotExist()
+        compose.onNodeWithText("Running outside the host.", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun removalRequiresASeparateConfirmationAndKeepCancelsIt() {
+        var removals = 0
+        showActions(SampleData.chat) { removals++ }
+        compose.onNode(removeButton).performClick()
+        compose.onNodeWithText(SampleData.chat.session!!.title).assertIsDisplayed()
+        compose.onNodeWithText("This ends the session now", substring = true).assertIsDisplayed()
+        assertEquals(0, removals)
+        compose.onNodeWithText("Keep session").performClick()
+        compose.onNode(removeButton).assertDoesNotExist()
+        assertEquals(0, removals)
+
+        compose.runOnIdle { isMenuOpen = true }
+        compose.onNode(removeButton).performClick()
+        compose.onNode(removeButton).assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("Keep session").assertDoesNotExist()
+        assertEquals(1, removals)
+    }
+
+    @Test
+    fun removalConfirmationClosesWhenTheSessionOrPendingActionChanges() {
+        val chat = showActions(SampleData.chatSuspended)
+        compose.onNode(removeButton).performClick()
+        compose.onNodeWithText("This takes the session off the list", substring = true).assertIsDisplayed()
+        val suspended = chat.state.value
+        compose.runOnIdle { chat.state.value = suspended.copy(pendingAction = SessionAction.Resume) }
+        compose.onNodeWithText("Keep session").assertDoesNotExist()
+        compose.runOnIdle { chat.state.value = suspended }
+        compose.onNodeWithText("Keep session").assertDoesNotExist()
+
+        compose.runOnIdle { isMenuOpen = true }
+        compose.onNode(removeButton).performClick()
+        compose.onNodeWithText("Keep session").assertIsDisplayed()
+        compose.runOnIdle { chat.state.value = suspended.copy(session = suspended.session!!.copy(state = SessionState.Idle)) }
+        compose.onNodeWithText("Keep session").assertDoesNotExist()
+    }
+
+    @Test
+    fun endingBlocksPromptsAndHidesGoneUntilRemovalSucceeds() {
+        var exits = 0
+        val chat = showActions(SampleData.chatAtRest.copy(outgoing = SampleData.chatWithFailedPrompt.outgoing), back = { exits++ })
+        compose.onNode(removeButton).performClick()
+        compose.onNode(removeButton).performClick()
+        compose.runOnIdle { chat.state.value = chat.state.value.copy(pendingAction = SessionAction.Remove) }
+        compose.onNodeWithText("Ending the session…").assertIsDisplayed().assert(activity)
+        compose.onNode(hasText("Send") and isEnabled()).assertDoesNotExist()
+        compose.onNode(hasText("Retry") and isEnabled()).assertDoesNotExist()
+        compose.onNode(hasContentDescription("Quick commands") and isEnabled()).assertDoesNotExist()
+        compose.runOnIdle { chat.state.value = SampleData.chatGone.copy(pendingAction = SessionAction.Remove) }
+        compose.onNodeWithText("Session gone").assertDoesNotExist()
+        assertEquals(0, exits)
+        compose.runOnIdle { chat.state.value = SampleData.chatGone.copy(isRemoved = true) }
+        compose.onNodeWithText("Session gone").assertDoesNotExist()
+        assertEquals(1, exits)
+    }
+
+    @Test
+    fun failedRemovalKeepsTheDraftAndShowsTheError() {
+        val chat = showActions(SampleData.chatAtRest)
+        compose.onNode(removeButton).performClick()
+        compose.onNode(removeButton).performClick()
+        compose.runOnIdle { chat.state.value = chat.state.value.copy(pendingAction = SessionAction.Remove) }
+        compose.onNodeWithText("Ending the session…").assertIsDisplayed()
+        compose.runOnIdle { chat.state.value = chat.state.value.copy(pendingAction = null, actionFailure = HostFailure.Unreachable) }
+        compose.onNodeWithText("Action failed").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.onNodeWithText("Draft").assertIsDisplayed()
+        compose.onNodeWithText("Send").assert(isEnabled())
+    }
+
+    @Test
+    fun removalLeavesOnceEvenWhenGoneArrivesLater() {
+        var exits = 0
+        val chat = showActions(SampleData.chat, back = { exits++ })
+        compose.onNode(removeButton).performClick()
+        compose.onNode(removeButton).performClick()
+        compose.runOnIdle { chat.state.value = chat.state.value.copy(isRemoved = true) }
+        compose.runOnIdle { assertEquals(1, exits) }
+        compose.runOnIdle { chat.state.value = SampleData.chatGone.copy(isRemoved = true) }
+        compose.onNodeWithText("Session gone").assertDoesNotExist()
+        assertEquals(1, exits)
+    }
+
+    @Test
+    fun sessionGoneStillAppearsForAnUnrelatedRemoval() {
+        showComposer(SampleData.chatGone)
+        compose.onNodeWithText("Session gone").assertIsDisplayed()
+    }
+
+    @Test
+    fun sendingWhileWorkingGuardsStopAgainstASecondTap() {
+        val chat = SampleChat(SampleData.chat.copy(items = emptyList(), hasOlder = false))
+        val sent = mutableListOf<String>()
+        var stops = 0
+        var draft by mutableStateOf("")
+        val model = object : ChatScreenModel by chat {
+            override fun sendPrompt(text: String) { sent.add(text) }
+            override fun stop() { stops++ }
+        }
+        compose.setContent {
+            PhoneTheme(OverseerTheme.Parchment) {
+                ChatBody(model, draft, { draft = it }, false, {}, {}, {}, {}, {}, groups = groups)
+            }
+        }
+        val stop = compose.onNodeWithText("Stop")
+        val send = compose.onNodeWithText("Send")
+        compose.mainClock.advanceTimeBy(600)
+        stop.assert(isEnabled())
+        compose.onNode(hasSetTextAction()).performTextInput("Follow up")
+        stop.assertDoesNotExist()
+        chat.showSession(SampleData.chatAtRest)
+        compose.onNodeWithText("Follow up").assertIsDisplayed()
+        chat.showSession(SampleData.chat)
+        val bounds = send.assert(isEnabled()).getUnclippedBoundsInRoot()
+        send.performTouchInput { click() }
+        assertEquals(bounds, stop.assertIsNotEnabled().getUnclippedBoundsInRoot())
+        stop.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(listOf("Follow up"), sent)
+            assertEquals("", draft)
+            assertEquals(0, stops)
+        }
+        compose.mainClock.advanceTimeBy(600)
+        stop.assert(isEnabled()).performClick()
+        compose.runOnIdle { assertEquals(1, stops) }
+        chat.showSession(SampleData.chatAtRest)
+        stop.assertDoesNotExist()
+        send.assertIsNotEnabled()
+    }
+
+    @Test
+    fun sentFollowUpShowsQueuedOnlyWhenMarkedByTheOutbox() {
+        val prompt = SampleData.chatWithSendingPrompt.outgoing.single().copy(status = SendStatus.Sent)
+        val chat = showComposer(SampleData.chat.copy(outgoing = listOf(prompt.copy(isQueued = true))))
+        compose.onNodeWithText("Queued").assertIsDisplayed()
+        compose.runOnIdle { chat.state.value = chat.state.value.copy(outgoing = listOf(prompt)) }
+        compose.onNodeWithText("Queued").assertDoesNotExist()
+        compose.onNodeWithText("Sent").assertIsDisplayed()
+    }
 
     @Test
     fun activityAnnouncesOneStateAndHidesUnknownOrCompactingContext() {
@@ -152,7 +331,7 @@ class ChatUiTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 PhoneTheme(OverseerTheme.Parchment) {
-                    Box(Modifier.height(windowHeight)) { ChatBody(chat, "", {}, false, {}, {}, {}, {}, {}) }
+                    Box(Modifier.height(windowHeight)) { ChatBody(chat, "", {}, false, {}, {}, {}, {}, {}, groups = groups) }
                 }
             }
         }

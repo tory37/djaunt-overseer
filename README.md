@@ -134,6 +134,9 @@ How it works:
 - Sessions run in a background host instead of the VS Code tab. Closing a tab leaves the session running. **Suspend** ends it.
 - A scheduled task of your Windows account, **Overseer Mobile Host**, starts the host when you sign in and checks it every minute. After a crash the host comes back by itself. The sessions that ran in it have to be resumed.
 - The phone can take over a session that runs outside the host. Overseer ends it there and resumes it in the host.
+- **Kill and Remove** on the phone ends a session and takes its row out of the sidebar, also when VS Code is closed. The chat stays in All Sessions. GPT and Antigravity sessions that run outside the host can't be ended from the phone.
+- **Groups** can be made, renamed, reordered and deleted on the phone, and sessions moved between them or started in one. With VS Code closed, the sidebar catches up when it opens.
+- A message sent while the AI works waits in the chat as Queued until the AI reads it.
 - In a chat, the Overseer helmet chomps along the line above the input box while the AI works. Two helmets close in on each other during a compaction, which needs the hooks from **Compacting**.
 - The number beside **Send** says how full the chat's context is. Claude and GPT chats have one. Antigravity doesn't report it.
 - Only paired phones on your tailnet reach the host. Remove one in **Overseer Settings → Mobile**.

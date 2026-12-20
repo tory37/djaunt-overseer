@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { HostConnection } from "../host/src/hostConnection";
 import { hostDir, readHostEndpoint } from "../host/src/hostEndpoint";
-import { HostedSession, HostRequest, TakeOverNotice } from "../host/src/protocol";
+import { GroupEdit, HostedSession, HostRequest, TakeOverNotice } from "../host/src/protocol";
 import { isProcessAlive } from "./processTable";
 
 const HOST_ANSWER_TIMEOUT_MS = 1_000;
@@ -62,10 +62,16 @@ export async function refreshHostedSessions(): Promise<boolean> {
   return true;
 }
 
+export interface PhoneChanges {
+  takeOvers: TakeOverNotice[];
+  removedSessionIds: string[];
+  groupEdits: GroupEdit[];
+}
+
 // Undefined when no host answers.
-export async function readTakeOvers(directory = hostDir()): Promise<TakeOverNotice[] | undefined> {
+export async function readPhoneChanges(directory = hostDir()): Promise<PhoneChanges | undefined> {
   const reply = await withRunningHost(directory, HOST_ANSWER_TIMEOUT_MS, (connection) => connection.request({ type: "list" })).catch(() => undefined);
-  return reply && (reply.takeOvers ?? []);
+  return reply && { takeOvers: reply.takeOvers ?? [], removedSessionIds: reply.removedSessionIds ?? [], groupEdits: reply.groupEdits ?? [] };
 }
 
 export async function askHost(request: HostRequest, timeoutMs = HOST_ANSWER_TIMEOUT_MS): Promise<void> {

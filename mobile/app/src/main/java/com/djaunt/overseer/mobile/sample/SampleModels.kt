@@ -18,7 +18,11 @@ import com.djaunt.overseer.mobile.notices.NoticeTest
 import com.djaunt.overseer.mobile.notices.NotificationsScreenModel
 import com.djaunt.overseer.mobile.notices.NotificationsState
 import com.djaunt.overseer.mobile.screens.SignInState
+import com.djaunt.overseer.mobile.api.PhoneGroup
 import com.djaunt.overseer.mobile.screens.FolderDraft
+import com.djaunt.overseer.mobile.screens.GroupEditStatus
+import com.djaunt.overseer.mobile.screens.GroupsScreenModel
+import com.djaunt.overseer.mobile.screens.GroupsState
 import com.djaunt.overseer.mobile.screens.ClaudeSignInScreenModel
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
@@ -80,6 +84,34 @@ class SampleSessionList(initial: SessionListState = SampleData.sessionList) : Se
     override fun search(query: String) = state.update { it.copy(query = query) }
 }
 
+class SampleGroups(initial: GroupsState = SampleData.groups) : GroupsScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun create(name: String, sessionId: String?) =
+        state.update { it.copy(groups = listOf(PhoneGroup("new", name.trim())) + it.groups, edit = GroupEditStatus.Done("new")) }
+
+    override fun rename(groupId: String, name: String) =
+        change { groups -> groups.map { if (it.groupId == groupId) it.copy(title = name.trim()) else it } }
+
+    override fun delete(groupId: String) = change { groups -> groups.filter { it.groupId != groupId } }
+
+    override fun moveUp(groupId: String) = swap(groupId, -1)
+
+    override fun moveDown(groupId: String) = swap(groupId, 1)
+
+    override fun moveSession(sessionId: String, groupId: String?) = change { it }
+
+    override fun dismissEdit() = state.update { it.copy(edit = GroupEditStatus.None) }
+
+    private fun swap(groupId: String, steps: Int) = change { groups ->
+        val from = groups.indexOfFirst { it.groupId == groupId }
+        groups.toMutableList().apply { add(from + steps, removeAt(from)) }
+    }
+
+    private fun change(edit: (List<PhoneGroup>) -> List<PhoneGroup>) =
+        state.update { it.copy(groups = edit(it.groups), edit = GroupEditStatus.Done()) }
+}
+
 class SampleChat(initial: ChatState = SampleData.chat) : ChatScreenModel {
     override val state = MutableStateFlow(initial)
 
@@ -115,6 +147,8 @@ class SampleChat(initial: ChatState = SampleData.chat) : ChatScreenModel {
     override fun stop() = Unit
 
     override fun suspendSession() = Unit
+
+    override fun removeSession() = Unit
 
     override fun resume() = Unit
 
@@ -152,6 +186,8 @@ class SampleNewSession(initial: NewSessionState = SampleData.newSession) : NewSe
     override fun setName(name: String) = state.update { it.copy(name = name) }
 
     override fun setPrompt(prompt: String) = state.update { it.copy(prompt = prompt) }
+
+    override fun chooseGroup(groupId: String?) = state.update { it.copy(groupId = groupId) }
 
     override fun start() = Unit
 }

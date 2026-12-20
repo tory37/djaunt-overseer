@@ -6,7 +6,10 @@ import com.djaunt.overseer.mobile.api.AppRelease
 import com.djaunt.overseer.mobile.api.CancelTakeOverRequest
 import com.djaunt.overseer.mobile.api.ChatMessage
 import com.djaunt.overseer.mobile.api.ChatPage
+import com.djaunt.overseer.mobile.api.GroupNameRequest
+import com.djaunt.overseer.mobile.api.GroupOrderRequest
 import com.djaunt.overseer.mobile.api.HostApi
+import com.djaunt.overseer.mobile.api.MoveRequest
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
@@ -72,6 +75,7 @@ class FakeHostApi : HostApi {
     val signInAnswers = ArrayDeque<Result<Unit>>()
     val actions = mutableListOf<String>()
     val actionAnswers = ArrayDeque<Result<Unit>>()
+    val groupRequests = mutableListOf<Any>()
     val takeOvers = mutableListOf<TakeOverRequest>()
     val takeOverChecks = ArrayDeque<Result<TakeOverCheck>>()
     var options: Result<StartOptions> = Result.success(StartOptions(listOf("C:\\Code\\app"), listOf(Ai.Claude, Ai.Gpt), emptyList()))
@@ -126,6 +130,27 @@ class FakeHostApi : HostApi {
     override suspend fun suspendSession(sessionId: String) = act("suspend")
 
     override suspend fun resume(sessionId: String) = act("resume")
+
+    override suspend fun removeSession(sessionId: String) = act("remove")
+
+    override suspend fun createGroup(request: GroupNameRequest): String {
+        groupRequests += request
+        act("createGroup")
+        return "group"
+    }
+
+    override suspend fun renameGroup(groupId: String, request: GroupNameRequest) = editGroup("renameGroup", request)
+
+    override suspend fun deleteGroup(groupId: String, requestId: String) = editGroup("deleteGroup", groupId)
+
+    override suspend fun orderGroups(request: GroupOrderRequest) = editGroup("orderGroups", request)
+
+    override suspend fun moveSession(sessionId: String, request: MoveRequest) = editGroup("moveSession", request)
+
+    private fun editGroup(action: String, request: Any) {
+        groupRequests += request
+        act(action)
+    }
 
     override suspend fun usage(): UsageReport {
         usageChecks += 1

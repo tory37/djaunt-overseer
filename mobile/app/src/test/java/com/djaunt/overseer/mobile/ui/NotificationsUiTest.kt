@@ -59,7 +59,7 @@ class NotificationsUiTest {
         notifications.state.value = initial
         val nav = PhoneNavigation().apply { go(Page.Settings) }
         val models = Models(
-            SamplePcList(), SampleSessionList(), SamplePairing(), SampleAppLock(),
+            SamplePcList(), SampleSessionList(), SampleGroups(), SamplePairing(), SampleAppLock(),
             SampleUpdates(SampleData.update.copy(isOffered = false, available = null)), model,
             { SampleChat() }, { SampleTerminal() }, { SampleNewSession() }, { SampleUsage() },
         )

@@ -20,6 +20,7 @@ import {
   parseClientMessage,
   PROTOCOL_VERSION,
   SessionLaunch,
+  GroupEdit,
   SidebarSnapshot,
   TakeOverNotice,
 } from "./protocol";
@@ -47,6 +48,10 @@ export interface PhoneAccess {
   releaseAsks(session: HostSession, outcome: AskOutcome): void;
   takeOvers(): TakeOverNotice[];
   cancelTakeOver(sessionId: string): void;
+  removedSessionIds(): string[];
+  forgetRemoved(sessionIds: string[]): void;
+  groupEdits(): GroupEdit[];
+  forgetGroupEdits(editIds: string[]): void;
 }
 
 export type HostEndReason = "shutdown" | "drained" | "replaced";
@@ -199,7 +204,14 @@ export class SessionHost {
   private async handle(client: SocketClient, message: SignedInMessage): Promise<void> {
     switch (message.type) {
       case "list":
-        client.send({ type: "reply", requestId: message.requestId, sessions: this.hostedSessions(), takeOvers: this.phones?.takeOvers() ?? [] });
+        client.send({
+          type: "reply",
+          requestId: message.requestId,
+          sessions: this.hostedSessions(),
+          takeOvers: this.phones?.takeOvers() ?? [],
+          removedSessionIds: this.phones?.removedSessionIds() ?? [],
+          groupEdits: this.phones?.groupEdits() ?? [],
+        });
         return;
       case "status":
         client.send({ type: "reply", requestId: message.requestId, status: this.status() });
@@ -251,6 +263,12 @@ export class SessionHost {
         break;
       case "cancelTakeOver":
         this.phones?.cancelTakeOver(message.sessionId);
+        break;
+      case "forgetRemoved":
+        this.phones?.forgetRemoved(message.sessionIds);
+        break;
+      case "forgetGroupEdits":
+        this.phones?.forgetGroupEdits(message.editIds);
         break;
       case "replaceWhenIdle":
         this.isReplacedWhenIdle = true;

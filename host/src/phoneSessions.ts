@@ -22,13 +22,14 @@ import { PublishedSnapshot } from "./hostFiles";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
 import { PhoneAsks } from "./phoneAsks";
-import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, StartOptions } from "./phoneProtocol";
+import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, SessionList, StartOptions } from "./phoneProtocol";
 import { safeFileName } from "./phoneUploads";
 import { CompactionWatch, ContextReader } from "./sessionActivity";
 import { findProjectFolders, isLocalFolder, ProjectFolders } from "./projectFolders";
 import { typePrompt, withoutKeyPresses } from "./promptTyping";
-import { HostedSession, isSessionId, SnapshotSession } from "./protocol";
+import { HostedSession, isSessionId, SnapshotGroup, SnapshotSession } from "./protocol";
 import { SessionHost } from "./sessionHost";
+import { SidebarGroups } from "./sidebarGroups";
 import { TranscriptFiles } from "./transcriptFiles";
 
 const ESCAPE = "\x1b";
@@ -54,6 +55,8 @@ export interface PhoneSessionsOptions {
   installedClis: () => Promise<PhoneAi[]>;
   agyCommand: () => Promise<string | undefined>;
   takeOverOf: (sessionId: string, isHosted: boolean) => PhoneTakeOver | undefined;
+  isRemoved: (sessionId: string) => boolean;
+  groups: SidebarGroups;
 }
 
 export interface ResumePlan {
@@ -102,20 +105,32 @@ export class PhoneSessions {
     const hostedById = new Map(this.options.host.hostedSessions().map((hosted) => [this.options.watch.currentIdOf(hosted), hosted]));
     const savedById = new Map(snapshot?.sessions.map((saved) => [saved.sessionId, saved]));
     const listed = new Map<string, PhoneSession>();
-    for (const { title, sessionIds } of snapshot?.groups ?? []) {
-      for (const sessionId of sessionIds) {
+    for (const group of this.options.groups.list()) {
+      for (const sessionId of group.sessionIds) {
         const saved = savedById.get(sessionId);
-        if (saved !== undefined && isSessionId(sessionId) && !listed.has(sessionId)) {
-          listed.set(sessionId, this.describe(sessionId, saved, title, hostedById.get(sessionId)));
+        const isHidden = this.options.isRemoved(sessionId) && !hostedById.has(sessionId);
+        const isKnown = saved !== undefined || hostedById.has(sessionId);
+        if (isKnown && isSessionId(sessionId) && !isHidden && !listed.has(sessionId)) {
+          listed.set(sessionId, this.describe(sessionId, saved, group, hostedById.get(sessionId)));
         }
       }
     }
     for (const [sessionId, hosted] of hostedById) {
       if (!listed.has(sessionId)) {
-        listed.set(sessionId, this.describe(sessionId, undefined, null, hosted));
+        listed.set(sessionId, this.describe(sessionId, undefined, undefined, hosted));
       }
     }
     return [...listed.values()];
+  }
+
+  listWithGroups(): SessionList {
+    const groups = this.options.groups.describe();
+    return { sessions: this.list(), ...(groups === undefined ? {} : { groups }) };
+  }
+
+  moveToGroup(sessionId: string, value: unknown): void {
+    const { groups } = this.options;
+    groups.move(this.find(sessionId).sessionId, groups.requestedGroup(value));
   }
 
   find(sessionId: string): PhoneSession {
@@ -170,6 +185,14 @@ export class PhoneSessions {
     if (isAskedToExit) {
       await Promise.race([hostSession.ended, new Promise((resolve) => setTimeout(resolve, EXIT_WAIT_MS).unref())]);
     }
+    await this.endNow(hostSession);
+  }
+
+  async end(sessionId: string): Promise<void> {
+    await this.endNow(this.hostSessionOf(sessionId));
+  }
+
+  private async endNow(hostSession: HostSession): Promise<void> {
     if (!hostSession.isStopping) {
       hostSession.end();
     }
@@ -205,6 +228,16 @@ export class PhoneSessions {
   }
 
   async start(request: Record<string, unknown>, permit: AbortSignal): Promise<string> {
+    const { groups } = this.options;
+    const groupId = request.groupId === undefined || request.groupId === null ? null : groups.requestedGroup(request.groupId);
+    const sessionId = await this.startUngrouped(request, permit);
+    if (groupId !== null) {
+      groups.move(sessionId, groupId);
+    }
+    return sessionId;
+  }
+
+  private async startUngrouped(request: Record<string, unknown>, permit: AbortSignal): Promise<string> {
     const { folder, newFolder, cli, prompt } = request;
     const name = nameFrom(request.name);
     const firstPrompt = prompt === undefined || prompt === null || prompt === "" ? undefined : promptFrom(prompt, MAX_FIRST_PROMPT_CHARS);
@@ -232,7 +265,7 @@ export class PhoneSessions {
     return sessionId;
   }
 
-  private describe(sessionId: string, saved: SnapshotSession | undefined, group: string | null, hosted: HostedSession | undefined): PhoneSession {
+  private describe(sessionId: string, saved: SnapshotSession | undefined, group: SnapshotGroup | undefined, hosted: HostedSession | undefined): PhoneSession {
     const ai = hosted?.cli ?? saved?.cli;
     const phoneAi = isPhoneAi(ai) ? ai : "claude";
     const isLaunchIdKept = hosted !== undefined && isCliLaunchId(hosted.launchId);
@@ -242,7 +275,8 @@ export class PhoneSessions {
       sessionId,
       ...(isLaunchIdKept ? { launchId: hosted.launchId } : {}),
       title: saved?.title ?? hosted?.name ?? NEW_SESSION_TITLES[phoneAi],
-      group,
+      group: group?.title ?? null,
+      groupId: group?.groupId ?? null,
       status: saved?.status ?? null,
       ai: phoneAi,
       folder: hosted?.cwd ?? saved?.folder ?? null,

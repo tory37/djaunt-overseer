@@ -90,7 +90,10 @@ describe("the sample API messages", () => {
     const outside = await rig.startOutside();
     outside.type("stay busy\r");
     await rig.publish({
-      groups: [{ title: "Work", sessionIds: [SAVED_SESSION_ID, outside.sessionId] }],
+      groups: [
+        { groupId: randomUUID(), title: "Later", sessionIds: [] },
+        { groupId: randomUUID(), title: "Work", sessionIds: [SAVED_SESSION_ID, outside.sessionId] },
+      ],
       sessions: [
         { sessionId: SAVED_SESSION_ID, title: "Fix the build", state: "suspended", status: "Blocked", cli: "claude", folder },
         { sessionId: outside.sessionId, title: "Started in a terminal", state: "working", cli: "claude", folder },
@@ -134,6 +137,7 @@ describe("the sample API messages", () => {
       "POST /v1/sign-in/code": await phone.post("/v1/sign-in/code", { requestId: randomUUID(), signInId: signIn.body.signInId, code: SIGN_IN_CODE }),
       "POST /v1/pair": paired,
       "POST /v1/sessions": started,
+      "POST /v1/groups": await phone.post("/v1/groups", { requestId: randomUUID(), name: "Errands" }),
       "GET /v1/status": await phone.get("/v1/status"),
       "GET /v1/sessions": sessions,
       "GET /v1/asks": asks,

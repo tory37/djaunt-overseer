@@ -30,6 +30,20 @@ interface HostApi {
 
     suspend fun resume(sessionId: String)
 
+    /** Ends it, also outside the host, and takes it off the list on the phone and in VS Code. The chat stays saved on the computer. */
+    suspend fun removeSession(sessionId: String)
+
+    /** Answers with the new group's id. */
+    suspend fun createGroup(request: GroupNameRequest): String
+
+    suspend fun renameGroup(groupId: String, request: GroupNameRequest)
+
+    suspend fun deleteGroup(groupId: String, requestId: String)
+
+    suspend fun orderGroups(request: GroupOrderRequest)
+
+    suspend fun moveSession(sessionId: String, request: MoveRequest)
+
     /** The computer reads its usage limits again, which can take some seconds. */
     suspend fun usage(): UsageReport
 

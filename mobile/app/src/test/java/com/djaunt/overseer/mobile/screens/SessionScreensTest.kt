@@ -119,7 +119,7 @@ class SessionScreensTest {
         assertTrue(outside.isReadOnly)
         assertFalse(outside.canPrompt || outside.canResume || outside.canOpenTerminal)
         val suspended = sessionRowOf(phoneSession("b", state = SessionState.Suspended, isHosted = false))
-        assertTrue(suspended.canResume)
+        assertTrue(suspended.canResume && suspended.canRemove)
         assertFalse(suspended.isReadOnly || suspended.canPrompt)
         assertTrue(sessionRowOf(phoneSession("c", state = SessionState.Working)).canStop)
     }

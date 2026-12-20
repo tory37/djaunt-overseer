@@ -1,11 +1,12 @@
 import * as vscode from "vscode";
-import { TakeOverNotice } from "../host/src/protocol";
-import { askHost, hostedSession, readTakeOvers } from "./hostedSessions";
+import { GroupEdit, TakeOverNotice } from "../host/src/protocol";
+import { askHost, hostedSession, PhoneChanges, readPhoneChanges } from "./hostedSessions";
 import { isMobileOn } from "./hostLaunch";
 import { replaceTakenOverTab } from "./terminals";
 
 export const CANCEL_TAKE_OVER_COMMAND = "overseer.cancelTakeOver";
 const CHECK_INTERVAL_MS = 3_000;
+const NO_CHANGES: PhoneChanges = { takeOvers: [], removedSessionIds: [], groupEdits: [] };
 // The window that had the old tab goes first.
 const CHECKS_BEFORE_ANOTHER_WINDOW_OPENS = 2;
 
@@ -13,7 +14,7 @@ function keyOf({ sessionId, stage }: TakeOverNotice): string {
   return `${stage} ${sessionId}`;
 }
 
-// Shows what a phone does to sessions of this computer: a wait in the status bar, and a hosted tab in place of the old one.
+// Shows what a phone does to sessions of this computer: a wait in the status bar, a hosted tab in place of the old one, no row for a removed one, and the groups as the phone made them.
 export class TakeOverWatcher implements vscode.Disposable {
   private readonly statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
   private readonly listeners: vscode.Disposable[];
@@ -25,7 +26,11 @@ export class TakeOverWatcher implements vscode.Disposable {
   private waiting: TakeOverNotice[] = [];
   private isChecking = false;
 
-  constructor(private readonly log: (message: string) => void) {
+  constructor(
+    private readonly log: (message: string) => void,
+    private readonly removeRows: (sessionIds: string[]) => Promise<void>,
+    private readonly editGroups: (edits: GroupEdit[]) => Promise<void>,
+  ) {
     this.statusBarItem.name = "Overseer Mobile take over";
     this.statusBarItem.command = CANCEL_TAKE_OVER_COMMAND;
     vscode.window.terminals.forEach((terminal) => void this.rememberPid(terminal));
@@ -42,13 +47,14 @@ export class TakeOverWatcher implements vscode.Disposable {
     }
     this.isChecking = true;
     try {
-      const notices = isMobileOn() ? await readTakeOvers() : [];
-      if (notices !== undefined) {
-        this.showProgress(notices);
-        await this.handleFinished(notices.filter(({ stage }) => stage === "done" || stage === "failed"));
+      const changes = isMobileOn() ? await readPhoneChanges() : NO_CHANGES;
+      if (changes !== undefined) {
+        await this.tryTo("edit the groups", () => this.makeGroupEdits(changes.groupEdits));
+        await this.tryTo("remove the sessions", () => this.removeSessions(changes.removedSessionIds));
+        await this.tryTo("show the take overs", () => this.showTakeOvers(changes.takeOvers));
       }
     } catch (error) {
-      this.log(`Showing a take over failed: ${String(error)}`);
+      this.log(`Reading a phone's changes failed: ${String(error)}`);
     } finally {
       this.isChecking = false;
     }
@@ -58,6 +64,35 @@ export class TakeOverWatcher implements vscode.Disposable {
     clearInterval(this.timer);
     this.listeners.forEach((listener) => listener.dispose());
     this.statusBarItem.dispose();
+  }
+
+  // One kind of change that keeps failing must not hold up the others.
+  private async tryTo(what: string, step: () => Promise<void>): Promise<void> {
+    try {
+      await step();
+    } catch (error) {
+      this.log(`Couldn't ${what} as a phone asked: ${String(error)}`);
+    }
+  }
+
+  private async showTakeOvers(notices: TakeOverNotice[]): Promise<void> {
+    this.showProgress(notices);
+    await this.handleFinished(notices.filter(({ stage }) => stage === "done" || stage === "failed"));
+  }
+
+  // The host forgets them only once the rows are gone, so a window that closes in between leaves them to the next one.
+  private async removeSessions(sessionIds: string[]): Promise<void> {
+    if (sessionIds.length > 0) {
+      await this.removeRows(sessionIds);
+      await askHost({ type: "forgetRemoved", sessionIds });
+    }
+  }
+
+  private async makeGroupEdits(edits: GroupEdit[]): Promise<void> {
+    if (edits.length > 0) {
+      await this.editGroups(edits);
+      await askHost({ type: "forgetGroupEdits", editIds: edits.map(({ editId }) => editId) });
+    }
   }
 
   private async rememberPid(terminal: vscode.Terminal): Promise<void> {
