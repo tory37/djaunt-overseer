@@ -41,6 +41,7 @@ A debug build never has notifications, because its package name isn't in the Fir
 - `PhoneNavigation` uses Android's back dispatcher and an entry-scoped view model store. Opening the terminal keeps the chat. Leaving the session clears its live subscription. Drafts live in memory per PC and session until sent, unpaired or the process exits.
 - `ui/Home.kt`, `Forms.kt` and `Preferences.kt` draw the session list, pairing, session creation, settings and update screens. `Controls.kt` maps the design tokens to Compose. The bundled fonts come from the repository's WOFF2 files, converted to TTF. Licenses are in `app/src/main/assets/licenses`.
 - `ChatHistory.kt` uses stable message keys and a bounded cache of CommonMark trees. `Markdown.kt` draws text, tables and code in Compose. Remote images are never fetched.
+- `Chomper.kt` animates the flat helmet on the chat divider while the AI works. Two helmets squeeze the line during compaction. Reduced motion keeps them still.
 - `TerminalPage.kt` serves only the bundled terminal assets. Web messages carry terminal data. The assets include xterm.js 6.0.0, addon-fit 0.11.0 and addon-unicode11 0.9.0 with their licenses. Keep the xterm and Unicode versions in sync with the host.
 - `Artwork.kt` places a single transparent helmet over the active slot. Gradle's `copyHelmet` task stages the repository model as `helmet.glb`. The two ES 3.0 passes live in `app/src/main/assets/helmet`. The fallback and adaptive icon use the flat artwork.
 

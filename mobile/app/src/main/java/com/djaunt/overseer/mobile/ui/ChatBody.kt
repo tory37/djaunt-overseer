@@ -5,12 +5,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,9 +28,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.djaunt.overseer.mobile.api.ContextUse
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.ChatStatus
@@ -143,7 +150,7 @@ private fun Composer(
     commands: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(palette.surface)) {
-        RuleLine()
+        Chomper(session, isOnline = state.connectionFailure == null)
         TakeOverProblem(session)
         when {
             session.isReadOnly -> TakeOverFooter(model, state, session)
@@ -163,6 +170,7 @@ private fun Composer(
                 }
                 PromptRow(
                     compact,
+                    context = session.context.takeUnless { session.isCompacting },
                     field = { Field(draft, edit, hint, lines = lines, singleLine = false) },
                     tools = {
                         Tool("plus", "Attach files", attach)
@@ -190,6 +198,7 @@ private fun Composer(
 @Composable
 private fun PromptRow(
     compact: Boolean,
+    context: ContextUse?,
     field: @Composable () -> Unit,
     tools: @Composable RowScope.() -> Unit,
     button: @Composable () -> Unit,
@@ -198,18 +207,23 @@ private fun PromptRow(
         content = {
             Box { field() }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), content = tools)
+            Box { if (context != null) ContextMeter(context, compact) }
             Box { button() }
         },
         modifier = Modifier.fillMaxWidth().padding(16.dp, 4.dp),
-    ) { (fieldPart, toolsPart, buttonPart), constraints ->
+    ) { (fieldPart, toolsPart, meterPart, buttonPart), constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val gap = 4.dp.roundToPx()
         val width = constraints.maxWidth
         val toolRow = toolsPart.measure(loose)
         val action = buttonPart.measure(loose)
-        val fieldWidth = if (compact) (width - toolRow.width - action.width - 2 * gap).coerceAtLeast(0) else width
+        val freeWidth = (width - toolRow.width - action.width - 2 * gap).coerceAtLeast(0)
+        val reserved = if (compact) 200.dp.roundToPx() + gap else 0
+        val meter = meterPart.measure(loose.copy(maxWidth = (freeWidth - reserved).coerceAtLeast(0)))
+        val meterSpace = if (meter.width > 0) meter.width + gap else 0
+        val fieldWidth = if (compact) freeWidth - meterSpace else width
         val prompt = fieldPart.measure(loose.copy(minWidth = fieldWidth, maxWidth = fieldWidth))
-        val rowHeight = maxOf(toolRow.height, action.height, if (compact) prompt.height else 0)
+        val rowHeight = maxOf(toolRow.height, action.height, meter.height, if (compact) prompt.height else 0)
         val rowTop = if (compact) 0 else 4.dp.roundToPx() + prompt.height + 4.dp.roundToPx()
         fun centered(height: Int) = rowTop + (rowHeight - height) / 2
         layout(width, rowTop + rowHeight) {
@@ -219,7 +233,44 @@ private fun PromptRow(
                 prompt.placeRelative(0, 4.dp.roundToPx())
             }
             toolRow.placeRelative(0, centered(toolRow.height))
+            val meterX = if (compact) width - action.width - gap - meter.width
+                else toolRow.width + gap + (freeWidth - meter.width) / 2
+            meter.placeRelative(meterX, centered(meter.height))
             action.placeRelative(width - action.width, centered(action.height))
+        }
+    }
+}
+
+@Composable
+private fun ContextMeter(context: ContextUse, compact: Boolean) {
+    val percent = context.usedPercent.toInt().coerceIn(0, 100)
+    val color = when {
+        context.usedPercent >= 92 -> palette.bad
+        context.usedPercent >= 80 -> palette.warn
+        else -> palette.muted
+    }
+    val style = type.label
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints {
+        fun fits(text: String) = measurer.measure(text, style).size.width <= constraints.maxWidth
+        val label = when {
+            !compact && fits("Context $percent%") -> "Context $percent%"
+            fits("$percent%") -> "$percent%"
+            else -> return@BoxWithConstraints
+        }
+        val tokens = if (context.tokens >= 1000) "${context.tokens / 1000} thousand" else context.tokens.toString()
+        Column(
+            Modifier.width(IntrinsicSize.Max).clearAndSetSemantics {
+                contentDescription = "Context $percent percent full, $tokens tokens"
+            },
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(label, color = color, style = style, maxLines = 1)
+            if (!compact) {
+                Box(Modifier.fillMaxWidth().height(4.dp).background(palette.line)) {
+                    Box(Modifier.fillMaxWidth(percent / 100f).height(4.dp).background(color))
+                }
+            }
         }
     }
 }

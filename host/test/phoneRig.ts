@@ -290,6 +290,10 @@ export class PhoneRig {
     fs.writeFileSync(path.join(directory, `${sessionId}.json`), `${JSON.stringify(limits)}\n`);
   }
 
+  writeClaudeContext(sessionId: string, context: object): void {
+    this.writeClaudeLimits(`${sessionId}.context`, context);
+  }
+
   writeCodexLimits(measuredAtMs: number, rateLimits: object): void {
     const directory = path.join(this.home, ".codex", "sessions", ...rolloutDayDirs(Date.now(), 1)[0].split("/"));
     fs.mkdirSync(directory, { recursive: true });

@@ -37,6 +37,8 @@ export function compactHookPaths(claudeHome: string): CompactHookPaths {
 export function hookScript(markerDir: string): string {
   return `#!/bin/sh
 # Written by the Overseer VS Code extension. Marks a Claude Code session as compacting.
+# An emoji in the summary would stop sed in another locale.
+LC_ALL=C; export LC_ALL
 marker_dir=${shellQuote(markerDir)}
 session_id=$(tr -d '\\n' | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p')
 case "$session_id" in ''|*/*|.*) exit 0 ;; esac
@@ -48,6 +50,18 @@ else
 fi
 exit 0
 `;
+}
+
+// The installed script is a copy, so a newer Overseer must replace it.
+export function refreshHookScript({ scriptFile, markerDir }: CompactHookPaths): boolean {
+  if (!fs.existsSync(scriptFile) || fs.readFileSync(scriptFile, "utf8") === hookScript(markerDir)) {
+    return false;
+  }
+  // A hook that starts meanwhile must not read half a script.
+  const unfinishedFile = `${scriptFile}.${process.pid}`;
+  fs.writeFileSync(unfinishedFile, hookScript(markerDir), { mode: 0o755 });
+  fs.renameSync(unfinishedFile, scriptFile);
+  return true;
 }
 
 export function hookCommand(scriptFile: string, phase: "start" | "end"): string {

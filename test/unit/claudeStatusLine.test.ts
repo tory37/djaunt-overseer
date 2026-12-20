@@ -8,14 +8,11 @@ import {
   LIMITS_SCRIPT_NAME,
   LimitsScriptPaths,
   statusLineKeepingLimits,
-  withLimitsStatusLine,
-  withoutLimitsStatusLine,
 } from "../../src/claudeStatusLine";
-import { ClaudeSettings } from "../../src/claudeHooks";
-import { parseClaudeLimits } from "../../src/claudeLimits";
+import { parseClaudeLimits, readClaudeContext } from "../../src/claudeLimits";
 import { resolveLoginShell } from "../../src/loginShell";
 
-// Claude runs a status line through Git Bash on Windows, and sh elsewhere.
+// On Windows, Claude runs a status line through PowerShell or Git Bash.
 const SHELL = (process.platform === "win32" ? resolveLoginShell(process.platform, process.env, fs.existsSync) : "/bin/sh") as string;
 const SESSION_ID = "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f";
 const RESET_SECONDS = 1_797_600_000;
@@ -25,7 +22,7 @@ let paths: LimitsScriptPaths;
 
 beforeEach(() => {
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "overseer it's a line "));
-  paths = { scriptFile: path.join(workDir, LIMITS_SCRIPT_NAME), limitsDir: path.join(workDir, "overseer", "limits") };
+  paths = { scriptFile: path.join(workDir, LIMITS_SCRIPT_NAME), limitsDir: path.join(workDir, "overseer", "limits"), ownCommandFile: path.join(workDir, "own line.txt") };
   fs.writeFileSync(paths.scriptFile, LIMITS_SCRIPT);
 });
 
@@ -53,8 +50,11 @@ interface LineResult {
   errors: string;
 }
 
-function runLine(command: string, input: string): Promise<LineResult> {
-  const shell = spawn(SHELL, ["-c", command], { env: { ...process.env, COLUMNS: "77" }, windowsHide: true });
+type Shell = [program: string, ...options: string[]];
+const POWERSHELL: Shell = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"];
+
+function runLine(command: string, input: string, [program, ...options]: Shell = [SHELL, "-c"]): Promise<LineResult> {
+  const shell = spawn(program, [...options, command], { env: { ...process.env, COLUMNS: "77" }, windowsHide: true });
   let output = "";
   let errors = "";
   shell.stdout.setEncoding("utf8").on("data", (chunk) => (output += chunk));
@@ -65,7 +65,16 @@ function runLine(command: string, input: string): Promise<LineResult> {
 }
 
 function wrapped(userCommand: string): string {
-  return statusLineKeepingLimits({ type: "command", command: userCommand }, paths)?.command as string;
+  const kept = statusLineKeepingLimits({ type: "command", command: userCommand }, paths);
+  fs.writeFileSync(paths.ownCommandFile, kept?.ownCommand as string);
+  return kept?.statusLine.command as string;
+}
+
+const silent = (): string => statusLineKeepingLimits(undefined, paths)?.statusLine.command as string;
+const claudeHome = (): string => workDir;
+
+function savedFiles(): string[] {
+  return fs.existsSync(paths.limitsDir) ? fs.readdirSync(paths.limitsDir) : [];
 }
 
 function keptFile(sessionId = SESSION_ID): string {
@@ -82,6 +91,7 @@ describe("a user's own status line", () => {
     ["has a comment and more lines", "echo one # a comment\necho two"],
     ["can't be parsed", "echo 'unclosed"],
     ["prints nothing", "true"],
+    ["makes files", "umask"],
   ])("looks the same when it %s", async (_name, userCommand) => {
     const input = JSON.stringify(claudeInput());
     const plain = await runLine(userCommand, `${input}\n`);
@@ -91,18 +101,33 @@ describe("a user's own status line", () => {
     expect(fs.existsSync(keptFile())).toBe(true);
   });
 
-  it("looks the same when the script is gone, or the limits can't be written", async () => {
+  it("looks the same when the limits can't be written", async () => {
     const input = `${JSON.stringify(claudeInput())}\n`;
     fs.writeFileSync(path.join(workDir, "overseer"), "a file where the folder should be");
     expect(await runLine(wrapped("cat"), input)).toEqual({ exitCode: 0, output: input, errors: "" });
-    fs.rmSync(paths.scriptFile);
-    expect(await runLine(wrapped("cat"), input)).toEqual({ exitCode: 0, output: input, errors: "" });
   });
+
+  it.runIf(process.platform === "win32").each([
+    ["starts a program that reads its input", `sh -c "tr -d '{' | head -c 40"`],
+    ["is PowerShell's own language", '$line = [Console]::In.ReadToEnd() | ConvertFrom-Json; "it\'s $($line.model.display_name) $PSHOME"'],
+    ["passes a path to a Windows program", `sh -c "cmd //c echo /c/Windows"`],
+    ["fails", "exit 3"],
+  ])("looks the same in PowerShell when it %s", async (_name, userCommand) => {
+    const input = JSON.stringify(claudeInput({ session_name: "plain" }));
+    const plain = await runLine(userCommand, `${input}\n`, POWERSHELL);
+    const kept = await runLine(wrapped(userCommand), `${input}\n`, POWERSHELL);
+    // PowerShell itself turns every failure of a program into 1.
+    expect({ ...kept, exitCode: kept.exitCode === 0 }).toEqual({ ...plain, exitCode: plain.exitCode === 0 });
+    expect(fs.existsSync(keptFile())).toBe(true);
+  }, 20_000);
+
+  it.runIf(process.platform === "win32")("keeps the limits in PowerShell for a user without one, and prints nothing", async () => {
+    expect(await runLine(silent(), JSON.stringify(claudeInput()), POWERSHELL)).toEqual({ exitCode: 0, output: "", errors: "" });
+    expect(fs.existsSync(keptFile())).toBe(true);
+  }, 20_000);
 });
 
 describe("the limits script", () => {
-  const silent = (): string => statusLineKeepingLimits(undefined, paths)?.command as string;
-
   it("prints nothing for a user without a status line, and keeps the limits alone", async () => {
     const beforeSeconds = Math.floor(Date.now() / 1000);
     expect(await runLine(silent(), JSON.stringify(claudeInput()))).toEqual({ exitCode: 0, output: "", errors: "" });
@@ -147,46 +172,53 @@ describe("the limits script", () => {
     ["no session id", { session_id: undefined }],
   ])("writes nothing for %s", async (_name, changes) => {
     await runLine(silent(), JSON.stringify(claudeInput(changes)));
-    expect(fs.existsSync(path.join(workDir, "overseer"))).toBe(false);
+    expect(savedFiles()).toEqual([]);
   });
 
   it("writes nothing for input that isn't JSON", async () => {
     for (const input of ["", "not json", '{"rate_limits"']) {
       expect((await runLine(silent(), input)).exitCode).toBe(0);
     }
-    expect(fs.existsSync(path.join(workDir, "overseer"))).toBe(false);
+    expect(savedFiles()).toEqual([]);
   });
 });
 
-describe("the opt-in change to the user's settings", () => {
-  const hooks = { PostToolUse: [] };
-
-  it("changes the command alone, and can be undone exactly", () => {
-    const settings = { hooks, statusLine: { type: "command", command: "node 'it''s' \"$HOME\"/line.js", padding: 2, refreshInterval: 5 } };
-    const changed = withLimitsStatusLine(settings, paths) as typeof settings;
-    expect(changed).toMatchObject({ hooks, statusLine: { type: "command", padding: 2, refreshInterval: 5 } });
-    expect(changed.statusLine.command).toContain(LIMITS_SCRIPT_NAME);
-    expect(withoutLimitsStatusLine(changed, paths)).toEqual(settings);
+describe("a status line that is left alone", () => {
+  it.each([
+    ["Overseer's own", { type: "command", command: `sh "/x/${LIMITS_SCRIPT_NAME}" "/y"` }],
+    ["null", null],
+    ["text", "cat"],
+    ["empty", {}],
+    ["of another type", { type: "other", command: "cat" }],
+    ["blank", { type: "command", command: " " }],
+  ])("is one that is %s", (_name, statusLine) => {
+    expect(statusLineKeepingLimits(statusLine, paths)).toBeUndefined();
   });
 
-  it("adds a silent line where there is none, and can be undone exactly", () => {
-    const changed = withLimitsStatusLine({ hooks }, paths);
-    expect(changed).toMatchObject({ hooks, statusLine: { type: "command" } });
-    expect(withoutLimitsStatusLine(changed as ClaudeSettings, paths)).toEqual({ hooks });
+  it("is any, when a path can't be quoted for both shells", () => {
+    expect(() => statusLineKeepingLimits(undefined, { ...paths, limitsDir: "/home/$HOME/x" })).toThrow();
+  });
+});
+
+describe("the context use", () => {
+  const context_window = { total_input_tokens: 70002, context_window_size: 1_000_000, current_usage: { input_tokens: 2 }, used_percentage: 18 };
+  const keep = (changes: Record<string, unknown>): Promise<LineResult> => runLine(silent(), JSON.stringify(claudeInput(changes)));
+
+  it("is kept beside the limits, and without them", async () => {
+    await keep({ context_window });
+    expect(await readClaudeContext(claudeHome(), SESSION_ID)).toEqual({ usedPercent: 18, tokens: 70002 });
+    expect(parseClaudeLimits(fs.readFileSync(keptFile(), "utf8"))).toHaveLength(2);
+    await keep({ context_window: { ...context_window, used_percentage: 20 }, rate_limits: undefined });
+    expect(await readClaudeContext(claudeHome(), SESSION_ID)).toEqual({ usedPercent: 20, tokens: 70002 });
   });
 
-  it("is never made twice, nor to a line it doesn't understand", () => {
-    const changed = withLimitsStatusLine({ statusLine: { type: "command", command: "cat" } }, paths);
-    expect(withLimitsStatusLine(changed as ClaudeSettings, paths)).toBeUndefined();
-    for (const statusLine of [null, "cat", [], {}, { type: "other", command: "cat" }, { type: "command", command: " " }]) {
-      expect(withLimitsStatusLine({ statusLine }, paths)).toBeUndefined();
-    }
-  });
-
-  it("leaves a line alone that isn't Overseer's, or that the user has changed since", () => {
-    const edited = { statusLine: { type: "command", command: `${wrapped("cat")} | tee log` } };
-    for (const settings of [{}, { statusLine: { type: "command", command: "cat" } }, edited]) {
-      expect(withoutLimitsStatusLine(settings, paths)).toEqual(settings);
-    }
+  it.each([
+    ["with limits", {}],
+    ["without limits", { rate_limits: undefined }],
+  ])("is unknown after a compaction %s, also before a new answer", async (_name, changes) => {
+    await keep({ context_window });
+    await keep({ context_window: { total_input_tokens: 0, current_usage: null, used_percentage: null }, ...changes });
+    expect(await readClaudeContext(claudeHome(), SESSION_ID)).toBeUndefined();
+    expect(parseClaudeLimits(fs.readFileSync(keptFile(), "utf8"))).toHaveLength(2);
   });
 });

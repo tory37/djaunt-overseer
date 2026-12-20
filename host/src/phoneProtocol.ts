@@ -1,3 +1,4 @@
+import { ContextUse } from "../../src/claudeLimits";
 import { UsageReport } from "../../src/usageLimits";
 import { AskContent, PairingOffer, parseObject, SavedPrompt, SessionState, TerminalSize } from "./protocol";
 
@@ -94,6 +95,9 @@ export interface PhoneSession {
   state: SessionState;
   isHosted: boolean;
   needsAnswer?: true;
+  isCompacting?: true;
+  // Missing while the AI hasn't said it.
+  context?: ContextUse;
   takeOver?: PhoneTakeOver;
 }
 

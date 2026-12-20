@@ -6,6 +6,7 @@ import {
   compactingSessionIds,
   hasCompactHooks,
   hookScript,
+  refreshHookScript,
   withCompactHooks,
   withoutCompactHooks,
 } from "./compactHooks";
@@ -68,6 +69,13 @@ export function registerCompactHookCommands(
   log: vscode.OutputChannel,
 ): vscode.Disposable[] {
   const paths = compactHookPaths(claudeHome);
+  try {
+    if (refreshHookScript(paths)) {
+      log.appendLine(`Updated ${paths.scriptFile}`);
+    }
+  } catch (error) {
+    log.appendLine(`Can't update ${paths.scriptFile}: ${String(error)}`);
+  }
   void promptOnceToInstall(context, {
     settingsFile: paths.settingsFile,
     promptDismissedKey: PROMPT_DISMISSED_KEY,

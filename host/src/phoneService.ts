@@ -18,10 +18,11 @@ import { OutsidePrograms, windowsPrograms } from "./outsidePrograms";
 import { ASK_HOLD_LIMIT_MS } from "./permissionHook";
 import { HeldAsk, PhoneAsks } from "./phoneAsks";
 import { PhoneNotices } from "./phoneNotices";
-import { AskOutcome, PhoneAi } from "./phoneProtocol";
+import { AskOutcome, isPhoneAi, PhoneAi } from "./phoneProtocol";
 import { PhoneServer } from "./phoneServer";
 import { PhoneSessions } from "./phoneSessions";
 import { PhoneUploads } from "./phoneUploads";
+import { CompactionWatch, ContextReader } from "./sessionActivity";
 import { AskContent, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
 import { PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
@@ -114,6 +115,8 @@ export class PhoneService implements PhoneAccess {
   private readonly phones: PairedPhones;
   private readonly desk: PairingDesk;
   private readonly watch: LiveSessionWatch;
+  private readonly contexts: ContextReader;
+  private readonly compactions: CompactionWatch;
   private readonly asks: PhoneAsks;
   private readonly sessions: PhoneSessions;
   private readonly usageReader: UsageReader;
@@ -171,11 +174,16 @@ export class PhoneService implements PhoneAccess {
       hold: (session, content) => this.asks.hold(session, content),
       log: options.log,
     });
+    const transcripts = new TranscriptFiles(homes);
+    this.contexts = new ContextReader(homes, transcripts);
+    this.compactions = new CompactionWatch(homes.claude);
     this.sessions = new PhoneSessions({
       host,
       asks: this.asks,
       watch: this.watch,
-      transcripts: new TranscriptFiles(homes),
+      contexts: this.contexts,
+      compactions: this.compactions,
+      transcripts,
       snapshot: () => this.snapshot,
       launchEnvironment: options.launchEnvironment,
       installedClis: options.installedClis,
@@ -337,7 +345,7 @@ export class PhoneService implements PhoneAccess {
       signIn: this.signIn,
       identity: () => this.link?.identity,
       refreshSessions: async () => {
-        await this.watch.check();
+        await this.checkActivity();
         this.pushSessions();
       },
       refreshUsage: () => this.refreshUsage({ isAskedFor: true }),
@@ -364,10 +372,18 @@ export class PhoneService implements PhoneAccess {
       return;
     }
     this.skippedChecks = 0;
-    await this.watch.check();
+    await this.checkActivity();
     await this.trustQuestions.check().catch((error: Error) => this.options.log(`the trust check failed: ${error.name}`));
     this.pushSessions();
     this.notifyFinished();
+  }
+
+  private async checkActivity(): Promise<void> {
+    const markedIds = this.compactions.markedIds(Date.now());
+    await this.watch.check();
+    this.compactions.update(markedIds, (sessionId) => this.watch.statusOf(sessionId), Date.now());
+    const hosted = this.options.host.hostedSessions();
+    await this.contexts.check(hosted.map((session) => ({ sessionId: this.watch.currentIdOf(session), ai: isPhoneAi(session.cli) ? session.cli : "claude" })));
   }
 
   // Someone who looks at a session, on a phone or at the computer, doesn't need to hear about it.
