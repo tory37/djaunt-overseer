@@ -8,7 +8,7 @@ import { createHostDir, HOST_DIR_ENV_VAR, HostEndpoint, newHostEndpoint, writeHo
 import { HostedSession, HostMessage } from "../../host/src/protocol";
 import { newNonce, signInProof } from "../../host/src/signIn";
 import { readHostedSessions } from "../../src/hostedSessions";
-import { isSessionRunningHere, matchTerminalsToSessions, sessionIdOfTerminal } from "../../src/terminals";
+import { isSessionRunningHere, killSession, matchTerminalsToSessions, noteEndedTerminals, sessionIdOfTerminal } from "../../src/terminals";
 import * as fakeVscode from "../fakes/vscode";
 
 interface HostTestRequest {
@@ -111,9 +111,21 @@ describe("matchTerminalsToSessions", () => {
     const ended = spawnSync(process.execPath, ["-e", ""]);
     fakeVscode.window.terminals = [{ processId: Promise.resolve(ended.pid), creationOptions: { env: { OVERSEER_SESSION_ID: "a" } } }];
     expect(isSessionRunningHere("a")).toBe(true);
-    expect((await matchTerminalsToSessions(new Map(), {})).releasedAny).toBe(true);
+    expect(await noteEndedTerminals()).toBe(true);
     expect(isSessionRunningHere("a")).toBe(false);
-    expect((await matchTerminalsToSessions(new Map(), {})).releasedAny).toBe(false);
+    expect(await noteEndedTerminals()).toBe(false);
+  });
+
+  it("closes a session's ended tab when the session is killed, and no other tab", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    const ended = spawnSync(process.execPath, ["-e", ""]);
+    const tabOf = (sessionId: string, pid: number) => ({ processId: Promise.resolve(pid), creationOptions: { env: { OVERSEER_SESSION_ID: sessionId } }, dispose: vi.fn() });
+    const [endedTab, runningTab] = [tabOf("a", ended.pid), tabOf("b", process.pid)];
+    fakeVscode.window.terminals = [endedTab, runningTab];
+    await noteEndedTerminals();
+    expect(await killSession("a", "Work", async () => true)).toBe(true);
+    expect(endedTab.dispose).toHaveBeenCalledOnce();
+    expect(runningTab.dispose).not.toHaveBeenCalled();
   });
 
   it("gives a revived Codex tab its session back, and never switches a tab that still has its env", async () => {

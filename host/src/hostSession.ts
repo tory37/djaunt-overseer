@@ -127,7 +127,7 @@ export class HostSession {
   }
 
   describeEnd(): string {
-    const cause = this.endAskedBy === undefined ? "without being asked" : `because ${this.endAskedBy} asked`;
+    const cause = this.endAskedBy === undefined ? "by itself, by /exit or with the host" : `because ${this.endAskedBy} asked`;
     return `session ${this.sessionId} ended ${cause}, exit code ${this.exitCode}`;
   }
 

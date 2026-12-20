@@ -141,6 +141,7 @@ describe("sessions", () => {
     const [{ pid }] = await control.listSessions();
     await control.request({ type: "end", sessionId: "one" });
     await waitUntil(() => client.exitCode !== undefined, "exit");
+    expect(client.exitCode).toBe(0);
     await waitUntil(() => !isAlive(pid), "the process to stop");
   });
 

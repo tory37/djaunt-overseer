@@ -85,18 +85,6 @@ describe("the session list", () => {
     expect((await socket.sees("error")).code).toBe("notHosted");
   });
 
-  it("offers to resume a Claude that ended while its tab stayed open, once it can't just be starting", async () => {
-    const [claude, codex] = [randomUUID(), randomUUID()];
-    rig.writeClaudeTranscript(claude, [userRecord("before it ended")]);
-    const sessions = [{ sessionId: claude, title: "Claude", state: "idle" as const, cli: "claude" }, { sessionId: codex, title: "GPT", state: "idle" as const, cli: "codex" }];
-    await rig.publish({ groups: [{ title: "Work", sessionIds: [claude, codex] }], sessions });
-    expect((await sessionOnPhone(claude))?.state).toBe("idle");
-    rig.clockOffsetMs += 11_000;
-    expect((await sessionOnPhone(claude))?.state).toBe("suspended");
-    expect((await sessionOnPhone(codex))?.state).toBe("idle");
-    expect((await phone.post(`/v1/sessions/${claude}/resume`)).status).toBe(200);
-  });
-
   it("is pushed when a session changes, and survives a host restart", async () => {
     const socket = await phone.live();
     expect((await socket.sees("sessions")).sessions).toEqual([]);

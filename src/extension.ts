@@ -39,6 +39,7 @@ import {
   cliNameOfRow,
   isSessionRunningHere,
   matchTerminalsToSessions,
+  noteEndedTerminals,
   nextCliAdoptionRetryMs,
   sessionIdOfTerminal,
   useCliAdoptionStore,
@@ -86,6 +87,7 @@ import { registerWhereAreWeCommands } from "./whereAreWeCommands";
 import { registerWorkspaceCommands } from "./workspaceCommands";
 
 const INDEX_REFRESH_INTERVAL_MS = 60_000;
+const ENDED_TERMINAL_CHECK_INTERVAL_MS = 5_000;
 // A timer can fire a moment early, and pairing on time alone needs the window fully passed.
 const CLI_ADOPTION_RETRY_SLACK_MS = 1_000;
 
@@ -450,6 +452,13 @@ export function activate(context: vscode.ExtensionContext): void {
     await applyGroupEdits(registry, () => treeProvider.groups(), edits);
   };
   const indexRefreshTimer = setInterval(() => void sessionIndex.refresh(), INDEX_REFRESH_INTERVAL_MS);
+  const showEndedTerminals = async (): Promise<void> => {
+    if (await noteEndedTerminals()) {
+      refreshTree();
+      statusDecorations.refresh();
+    }
+  };
+  const endedTerminalTimer = setInterval(() => void showEndedTerminals(), ENDED_TERMINAL_CHECK_INTERVAL_MS);
 
   context.subscriptions.push(
     log,
@@ -483,6 +492,7 @@ export function activate(context: vscode.ExtensionContext): void {
     statusDecorations,
     vscode.window.registerFileDecorationProvider(statusDecorations),
     { dispose: () => clearInterval(indexRefreshTimer) },
+    { dispose: () => clearInterval(endedTerminalTimer) },
     { dispose: () => clearTimeout(cliAdoptionRetryTimer) },
     repoService,
     repoTreeProvider,
