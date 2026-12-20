@@ -116,6 +116,19 @@ describe("matchTerminalsToSessions", () => {
     expect(await noteEndedTerminals()).toBe(false);
   });
 
+  it("counts a tab again once its program was relaunched, and isn't held up by a tab that never started", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    const ended = spawnSync(process.execPath, ["-e", ""]);
+    const neverStarted = { processId: new Promise(() => undefined), creationOptions: {} };
+    const tab = { processId: Promise.resolve(ended.pid), creationOptions: { env: { OVERSEER_SESSION_ID: "a" } } };
+    fakeVscode.window.terminals = [neverStarted, tab];
+    expect(await noteEndedTerminals()).toBe(true);
+    expect(isSessionRunningHere("a")).toBe(false);
+    tab.processId = Promise.resolve(process.pid);
+    expect(await noteEndedTerminals()).toBe(true);
+    expect(isSessionRunningHere("a")).toBe(true);
+  });
+
   it("closes a session's ended tab when the session is killed, and no other tab", async () => {
     vi.stubEnv(HOST_DIR_ENV_VAR, directory);
     const ended = spawnSync(process.execPath, ["-e", ""]);

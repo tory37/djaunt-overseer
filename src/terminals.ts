@@ -39,6 +39,7 @@ const CLEAR_INPUT_LINE = "\x15";
 const SUBMIT_KEY = "\r";
 const SUBMIT_DELAY_MS = 200;
 const HOSTED_EXIT_POLL_MS = 200;
+const TERMINAL_PID_WAIT_MS = 1_000;
 const TERMINAL_ICON_COLOR_ID = "overseer.terminalIcon";
 
 // Terminals revived after a window reload can lose their env, so they are matched to sessions by pid instead.
@@ -226,17 +227,35 @@ export function findSessionTerminal(sessionId: string): vscode.Terminal | undefi
   return vscode.window.terminals.find((terminal) => !endedTerminals.has(terminal) && sessionIdOfTerminal(terminal) === sessionId);
 }
 
-// Returns whether a program ended in a tab that is still open, since the last call.
-export async function noteEndedTerminals(): Promise<boolean> {
-  let isAnyNew = false;
-  for (const terminal of vscode.window.terminals.filter((candidate) => !endedTerminals.has(candidate))) {
-    const terminalPid = await terminal.processId;
-    if (terminalPid !== undefined && !isProcessAlive(terminalPid)) {
-      endedTerminals.add(terminal);
-      isAnyNew = true;
-    }
+// A terminal that failed to launch never gives its pid.
+async function startedPidOf(terminal: vscode.Terminal): Promise<number | undefined> {
+  let timeoutHandle: NodeJS.Timeout | undefined;
+  const timeout = new Promise<undefined>((resolve) => (timeoutHandle = setTimeout(() => resolve(undefined), TERMINAL_PID_WAIT_MS)));
+  try {
+    return await Promise.race([terminal.processId, timeout]);
+  } finally {
+    clearTimeout(timeoutHandle);
   }
-  return isAnyNew;
+}
+
+// Returns whether any open tab's program ended, or was relaunched in its tab, since the last call.
+export async function noteEndedTerminals(): Promise<boolean> {
+  const changes = await Promise.all(
+    vscode.window.terminals.map(async (terminal) => {
+      const terminalPid = await startedPidOf(terminal);
+      const isEnded = terminalPid !== undefined && !isProcessAlive(terminalPid);
+      if (isEnded === endedTerminals.has(terminal)) {
+        return false;
+      }
+      if (isEnded) {
+        endedTerminals.add(terminal);
+      } else {
+        endedTerminals.delete(terminal);
+      }
+      return true;
+    }),
+  );
+  return changes.includes(true);
 }
 
 export function isSessionHosted(sessionId: string): boolean {

@@ -185,8 +185,8 @@ export class PhoneSessions {
     try {
       isAskedToExit = await this.typeInTurn(hostSession, EXIT_COMMAND, permit, EXIT_PROBE_WAIT_MS);
     } finally {
-      // A phone that is cut off first leaves the session running.
-      if (!isAskedToExit) {
+      // A phone that is cut off can leave the session running.
+      if (!isAskedToExit || permit.aborted) {
         hostSession.endAskedBy = undefined;
       }
     }
