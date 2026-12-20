@@ -268,8 +268,8 @@ Decorative only. They read nothing and do nothing.
 ## Install
 
 ```bash
-curl -LO https://github.com/tory37/djaunt-overseer/releases/latest/download/djaunt-overseer-0.0.84.vsix
-code --install-extension djaunt-overseer-0.0.84.vsix
+curl -LO https://github.com/tory37/djaunt-overseer/releases/latest/download/djaunt-overseer-0.0.85.vsix
+code --install-extension djaunt-overseer-0.0.85.vsix
 ```
 
 If `code` isn't on your PATH, use `"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"`.
@@ -327,7 +327,7 @@ npm install
 npm ci --prefix host
 npm test
 npm run package
-code --install-extension djaunt-overseer-0.0.84.vsix --force
+code --install-extension djaunt-overseer-0.0.85.vsix --force
 ```
 
 Not affiliated with Anthropic.
