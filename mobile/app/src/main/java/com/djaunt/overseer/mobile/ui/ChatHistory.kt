@@ -46,6 +46,7 @@ import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.screens.ChatItem
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
+import com.djaunt.overseer.mobile.screens.SessionAction
 import com.djaunt.overseer.mobile.screens.ToolStatus
 import java.text.DateFormat
 import java.util.Date
@@ -119,7 +120,7 @@ internal fun ChatHistory(
                 }
                 items(state.items, key = { it.key }, contentType = { it.javaClass }) {
                     Message(it, state.session?.ai?.displayName ?: "AI", documents)
-                    if (lastAnswer?.needsSignIn == true && it.key == lastAnswer.key) {
+                    if (lastAnswer?.needsSignIn == true && it.key == lastAnswer.key && state.pendingAction != SessionAction.Remove) {
                         Action("Sign in to Claude", Modifier.fillMaxWidth().padding(top = 12.dp), primary = true, onClick = signIn)
                     }
                 }
@@ -251,6 +252,7 @@ private fun Outgoing(prompt: OutgoingPrompt, model: ChatScreenModel, state: Chat
             is SendStatus.Failed -> {
                 val reason = (status.failure as? HostFailure.Refused)?.message
                 Text(reason ?: "Send failed", style = type.control, color = palette.bad)
+                if (state.pendingAction == SessionAction.Remove) return@Column
                 if (status.needsTerminal && state.session?.canOpenTerminal == true) {
                     Action("Open terminal", Modifier.fillMaxWidth(), primary = true, icon = "terminal", onClick = terminal)
                 }

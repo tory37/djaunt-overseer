@@ -29,6 +29,7 @@ internal val paths = mapOf(
     "more" to "M12 5v.5M12 12v.5M12 19v.5",
     "bolt" to "M14 2 4 14h7l-1 8 10-12h-7z",
     "stop" to "M5 5h14v14H5z",
+    "trash" to "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
     "play" to "M6 3v18l15-9z",
     "copy" to "M9 9h12v12H9zM5 15H3V3h12v2",
     "file" to "M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h6",

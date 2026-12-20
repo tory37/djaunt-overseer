@@ -198,7 +198,7 @@ fun Home(
             Box(Modifier.border(1.dp, palette.line, corner)) { Tool("settings", "Settings", settings) }
         } else if (!search) Dock {
             Box(Modifier.border(1.dp, palette.line, corner).padding(horizontal = 4.dp)) { Tool("search", "Search sessions", toggleSearch) }
-            Action("New session", Modifier.weight(1f).testTag("create-session"), true, online, if (largeText) null else "plus", create)
+            Action("New session", Modifier.weight(1f).testTag("create-session"), true, online, if (largeText) null else "plus", onClick = create)
             Box(Modifier.border(1.dp, palette.line, corner).padding(horizontal = 4.dp)) { Tool("settings", "Settings", settings) }
         }
     }
