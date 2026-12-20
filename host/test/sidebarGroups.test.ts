@@ -54,7 +54,7 @@ describe("the waiting edits of a new Codex session", () => {
     const launchId = `codex-launch-${randomUUID()}`;
     let currentId: string | undefined = launchId;
     const snapshot = { groups: GROUPS, sessions: [], publisherPid: 1 };
-    const groups = new SidebarGroups({ file, snapshot: () => snapshot, isRunningHere: () => true, currentIdOf: () => currentId, log: () => undefined });
+    const groups = new SidebarGroups({ file, snapshot: () => snapshot, programOf: () => "program", currentIdOf: () => currentId, log: () => undefined });
     groups.move(launchId, WORK);
     expect(groups.pendingEdits()).toEqual([]);
     expect(groups.list()[0].sessionIds).toContain(launchId);
@@ -67,20 +67,28 @@ describe("the waiting edits of a new Codex session", () => {
 });
 
 describe("a move around /clear", () => {
+  let currentId: string | undefined;
+
   function groupsWhere(isRunningHere: boolean): SidebarGroups {
     const file = path.join(fs.mkdtempSync(path.join(process.env.TEMP ?? "/tmp", "groups-")), "edits.json");
     const snapshot = { groups: GROUPS, sessions: [], publisherPid: 1 };
-    return new SidebarGroups({ file, snapshot: () => snapshot, isRunningHere: () => isRunningHere, currentIdOf: () => "after", log: () => undefined });
+    return new SidebarGroups({ file, snapshot: () => snapshot, programOf: () => (isRunningHere ? "program" : undefined), currentIdOf: () => currentId, log: () => undefined });
   }
 
-  it("goes along with the session that ran then", () => {
+  it("goes along with the program that ran then, each time, and stays with its last chat", () => {
     const groups = groupsWhere(true);
     groups.move("before", WORK);
-    expect(groups.pendingEdits()).toMatchObject([{ sessionId: "after" }]);
+    for (const id of ["after", "after that"]) {
+      currentId = id;
+      expect(groups.pendingEdits()).toMatchObject([{ sessionId: id }]);
+    }
+    currentId = undefined;
+    expect(groups.pendingEdits()).toMatchObject([{ sessionId: "after that" }]);
   });
 
   it("stays with the old chat when that one was moved", () => {
     const groups = groupsWhere(false);
+    currentId = "after";
     groups.move("before", WORK);
     expect(groups.pendingEdits()).toMatchObject([{ sessionId: "before" }]);
   });

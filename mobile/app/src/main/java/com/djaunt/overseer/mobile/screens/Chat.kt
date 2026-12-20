@@ -348,6 +348,7 @@ class ChatViewModel(
             page = api.messages(sessionId, page.before)
         }
         feed.update { if (it?.before == before) it.withOlder(page) else it }
+        confirmShown(page.messages, areNew = false)
     }
 
     private suspend fun watch(channel: LiveChannel): WatchEnd {

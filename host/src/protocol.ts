@@ -83,8 +83,8 @@ export type GroupChange =
   | { kind: "create"; groupId: string; name: string }
   | { kind: "rename"; groupId: string; name: string }
   | { kind: "delete"; groupId: string }
-  // isFollowed: the session ran in the host then, so the edit goes along when its id changes.
-  | { kind: "move"; sessionId: string; groupId: string | null; isFollowed?: true }
+  // program: what ran the session in the host then. The edit goes along each time that program's session gets another id.
+  | { kind: "move"; sessionId: string; groupId: string | null; program?: string }
   | { kind: "order"; groupIds: (string | null)[] };
 
 export type GroupEdit = GroupChange & { editId: string };
@@ -278,7 +278,7 @@ export function isGroupEdit(value: unknown): value is GroupEdit {
     case "delete":
       return typeof edit.groupId === "string";
     case "move":
-      return isSessionId(edit.sessionId) && isGroupId(edit.groupId);
+      return isSessionId(edit.sessionId) && isGroupId(edit.groupId) && (edit.program === undefined || typeof edit.program === "string");
     case "order":
       return Array.isArray(edit.groupIds) && edit.groupIds.every(isGroupId);
     default:

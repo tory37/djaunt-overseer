@@ -97,6 +97,19 @@ class GroupsTest {
     }
 
     @Test
+    fun aFormThatClosedLeavesNothingForTheNextOne() = withGroups { pc, groups ->
+        pc.api.actionAnswers += listOf(Result.success(Unit), refused(HostErrorCode.NotFound), Result.success(Unit))
+        groups.create("Errands", sessionId = "a")
+        runCurrent()
+        groups.dismissEdit()
+        groups.create("Errands")
+        groups.dismissEdit()
+        runCurrent()
+        assertEquals(GroupEditStatus.None, groups.state.value.edit)
+        assertEquals(2, pc.api.groupRequests.filterIsInstance<GroupNameRequest>().toSet().size)
+    }
+
+    @Test
     fun aGroupMovesPastTheNextOneAndUngroupedStays() = withGroups { pc, groups ->
         pc.api.actionAnswers += Result.success(Unit)
         groups.moveDown("work")

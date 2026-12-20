@@ -163,6 +163,7 @@ internal fun ChatBody(
             if (groupState.canEdit && session != null && state.status != ChatStatus.SessionGone && state.pendingAction == null) {
                 CommandRow("folder", "Move to group") {
                     closeMenu()
+                    groups.dismissEdit()
                     isMoving = true
                 }
             }

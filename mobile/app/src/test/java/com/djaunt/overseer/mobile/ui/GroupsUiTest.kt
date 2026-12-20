@@ -124,12 +124,14 @@ class GroupsUiTest {
         assertFinished("delete g1")
     }
 
-    @Test fun emptyGroupCollapsesAndDeletesWithoutAQuestion() {
+    @Test fun emptyGroupCollapsesAndAsksBeforeDeletingBecauseItCanHoldTerminals() {
         show()
         compose.onNodeWithText("No sessions").assertIsDisplayed()
         tap("BACKLOG")
         compose.onNodeWithText("No sessions").assertDoesNotExist()
         icon("Actions for Backlog").performClick()
+        tap("Delete group")
+        compose.onNodeWithText("Terminals that VS Code shows in it move to Ungrouped. Nothing is ended.").assertIsDisplayed()
         tap("Delete group")
         assertFinished("delete g2")
     }
@@ -189,6 +191,15 @@ class GroupsUiTest {
         icon("Group name").performTextInput("Inbox")
         tap("Create")
         assertFinished("move 2 g2", "create Inbox 2")
+    }
+
+    @Test fun anOldResultDoesNotCloseTheNextSheet() {
+        show()
+        compose.runOnIdle { sample.state.value = sample.state.value.copy(edit = GroupEditStatus.Done("old")) }
+        compose.onNodeWithText("Add webhook signatures").performTouchInput { longClick() }
+        button("Backlog").assertIsDisplayed()
+        icon("Close").performClick()
+        assertFinished()
     }
 
     @Test fun chatCanMoveReadOnlyAndSuspendedSessionsEvenWithManyGroups() {

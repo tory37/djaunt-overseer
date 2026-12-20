@@ -13,6 +13,7 @@ const host = vi.hoisted(() => ({
   replaced: [] as unknown[][],
   isMobileOn: true,
   isRemovingBroken: false,
+  isEditingBroken: false,
 }));
 
 vi.mock("../../src/hostedSessions", () => ({
@@ -46,6 +47,9 @@ async function start(terminalPids: number[]): Promise<void> {
     }
   }, async (edits) => {
     host.steps.push(`edit ${edits.map(({ kind }) => kind).join(" ")}`);
+    if (host.isEditingBroken) {
+      throw new Error("broken");
+    }
   });
   await watcher.check();
 }
@@ -57,7 +61,7 @@ async function checkWith(...notices: TakeOverNotice[]): Promise<void> {
 
 beforeEach(() => {
   fake.reset();
-  Object.assign(host, { notices: [], removedSessionIds: [], groupEdits: [], steps: [], clientPids: [], asked: [], replaced: [], isMobileOn: true, isRemovingBroken: false });
+  Object.assign(host, { notices: [], removedSessionIds: [], groupEdits: [], steps: [], clientPids: [], asked: [], replaced: [], isMobileOn: true, isRemovingBroken: false, isEditingBroken: false });
 });
 
 afterEach(() => watcher.dispose());
@@ -88,6 +92,14 @@ describe("a group edited on the phone", () => {
     expect(host.steps).toEqual(["edit create delete", "forgetGroupEdits"]);
     expect(host.asked).toEqual([{ type: "forgetGroupEdits", editIds: ["1", "2"] }]);
   });
+});
+
+it("does the phone's other changes when one kind fails", async () => {
+  await start([]);
+  Object.assign(host, { groupEdits: [{ editId: "1", kind: "delete", groupId: "h" }], removedSessionIds: ["one"], isEditingBroken: true });
+  await checkWith(WAITING);
+  expect(host.steps).toEqual(["edit delete", "remove one", "forgetRemoved"]);
+  expect(fake.statusBarItems[0].isShown).toBe(true);
 });
 
 describe("a wait", () => {

@@ -222,7 +222,10 @@ fun CreateSession(
     }
     when (picker) {
         Picker.Group -> Sheet("Group", close) {
-            GroupChoices(form.groups, form.groupId, groupState.canEdit, create = { picker = Picker.NewGroup }) {
+            GroupChoices(form.groups, form.groupId, groupState.canEdit, create = {
+                groups.dismissEdit()
+                picker = Picker.NewGroup
+            }) {
                 model.chooseGroup(it)
                 close()
             }

@@ -26,7 +26,7 @@ import { PhoneUploads } from "./phoneUploads";
 import { CompactionWatch, ContextReader } from "./sessionActivity";
 import { SessionRemovals } from "./sessionRemovals";
 import { SidebarGroups } from "./sidebarGroups";
-import { AskContent, GroupEdit, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
+import { AskContent, GroupEdit, HostedSession, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
 import { PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
 import { TakeOvers } from "./takeOvers";
@@ -114,6 +114,11 @@ export function phoneServiceOptions(): Omit<PhoneServiceOptions, "directory" | "
   };
 }
 
+// Windows can give the pid of an ended program to a new one.
+function programNameOf({ pid, startedAtMs }: HostedSession): string {
+  return `${pid} ${startedAtMs}`;
+}
+
 export class PhoneService implements PhoneAccess {
   private readonly phones: PairedPhones;
   private readonly desk: PairingDesk;
@@ -185,8 +190,14 @@ export class PhoneService implements PhoneAccess {
     this.groups = new SidebarGroups({
       file: groupEditsPath(directory),
       snapshot: () => this.snapshot,
-      isRunningHere: (sessionId) => host.hostedSessions().some((hosted) => this.watch.currentIdOf(hosted) === sessionId),
-      currentIdOf: (sessionId) => this.currentIdOf(sessionId),
+      programOf: (sessionId) => {
+        const hosted = host.hostedSessions().find((candidate) => this.watch.currentIdOf(candidate) === sessionId);
+        return hosted && programNameOf(hosted);
+      },
+      currentIdOf: (program) => {
+        const hosted = host.hostedSessions().find((candidate) => programNameOf(candidate) === program);
+        return hosted && this.watch.currentIdOf(hosted);
+      },
       log: options.log,
     });
     this.sessions = new PhoneSessions({
@@ -368,18 +379,6 @@ export class PhoneService implements PhoneAccess {
       }
     });
     this.pushSessions();
-  }
-
-  private currentIdOf(sessionId: string): string | undefined {
-    const hosted = this.options.host.hostedSessions();
-    if (hosted.some((session) => this.watch.currentIdOf(session) === sessionId)) {
-      return sessionId;
-    }
-    const holder = hosted.find((session) => session.sessionId === sessionId || session.launchId === sessionId);
-    if (holder !== undefined) {
-      return this.watch.currentIdOf(holder);
-    }
-    return isCliLaunchId(sessionId) ? undefined : sessionId;
   }
 
   private refresh(): void {

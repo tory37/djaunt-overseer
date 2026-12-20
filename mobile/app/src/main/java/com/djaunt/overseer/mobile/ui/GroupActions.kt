@@ -60,8 +60,12 @@ internal fun GroupActions(
         if (isConfirming) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(group.title, style = type.row)
-                val sessions = if (count == 1) "1 session moves" else "$count sessions move"
-                Text("Its $sessions to Ungrouped. Nothing is ended.")
+                val contents = when (count) {
+                    0 -> "Terminals that VS Code shows in it move"
+                    1 -> "Its 1 session moves"
+                    else -> "Its $count sessions move"
+                }
+                Text("$contents to Ungrouped. Nothing is ended.")
                 Action("Delete group", Modifier.fillMaxWidth(), enabled = !isSaving, isDestructive = true, onClick = ::delete)
                 Action("Keep group", Modifier.fillMaxWidth(), enabled = !isSaving, onClick = dismiss)
             }
@@ -85,7 +89,7 @@ internal fun GroupActions(
         }
         RuleLine()
         CommandRow("trash", "Delete group", isDestructive = true, isEnabled = !isSaving) {
-            if (count == 0) delete() else isConfirming = true
+            isConfirming = true
         }
     }
 }

@@ -133,7 +133,11 @@ fun Home(
     val groupState by groups.state.collectAsStateWithLifecycle()
     val canEdit = online && groupState.canEdit
     var sheet by rememberSaveable { mutableStateOf<GroupSheet?>(null) }
-    val move: ((SessionRow) -> Unit)? = if (canEdit) { row -> sheet = GroupSheet.Move(row.id) } else null
+    val show: (GroupSheet) -> Unit = {
+        groups.dismissEdit()
+        sheet = it
+    }
+    val move: ((SessionRow) -> Unit)? = if (canEdit) { row -> show(GroupSheet.Move(row.id)) } else null
     val close = { sheet = null }
     when (val current = sheet) {
         GroupSheet.New -> GroupNameForm(groups, close = close)
@@ -217,7 +221,7 @@ fun Home(
                     val groupId = (group.kind as? SessionGroupKind.Sidebar)?.groupId
                     item {
                         val actions: (() -> Unit)? = if (canEdit && groupId != null) {
-                            { sheet = GroupSheet.Actions(groupId) }
+                            { show(GroupSheet.Actions(groupId)) }
                         } else null
                         GroupHeader(group, online, actions) { model.toggleGroup(group.kind) }
                     }
@@ -231,7 +235,7 @@ fun Home(
                 }
                 if (canEdit) item {
                     Box(Modifier.padding(horizontal = 16.dp)) {
-                        CommandRow("plus", "New group") { sheet = GroupSheet.New }
+                        CommandRow("plus", "New group") { show(GroupSheet.New) }
                     }
                 }
             }

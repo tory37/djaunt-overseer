@@ -13,9 +13,10 @@ const UNGROUPED_TITLE = "Ungrouped";
 export interface SidebarGroupsOptions {
   file: string;
   snapshot: () => PublishedSnapshot | undefined;
-  isRunningHere: (sessionId: string) => boolean;
-  // The id the session has now, or undefined once nothing can tell it.
-  currentIdOf: (sessionId: string) => string | undefined;
+  // The hosted program that shows this session now, under a name that no other program ever gets.
+  programOf: (sessionId: string) => string | undefined;
+  // The session it shows now, or undefined once it ended.
+  currentIdOf: (program: string) => string | undefined;
   log: (message: string) => void;
 }
 
@@ -61,7 +62,8 @@ function withSessionIn(groups: SnapshotGroup[], sessionId: string, wantedId: str
 // A later edit of the same kind to the same thing makes the earlier one pointless.
 function isSuperseded(earlier: GroupChange, later: GroupChange): boolean {
   if (later.kind === "move") {
-    return earlier.kind === "move" && earlier.sessionId === later.sessionId;
+    const isSameProgram = earlier.kind === "move" && earlier.program !== undefined && earlier.program === later.program;
+    return isSameProgram || (earlier.kind === "move" && earlier.sessionId === later.sessionId);
   }
   if (later.kind === "rename") {
     return earlier.kind === "rename" && earlier.groupId === later.groupId;
@@ -127,7 +129,8 @@ export class SidebarGroups {
 
   // null is Ungrouped. The caller checks the session.
   move(sessionId: string, groupId: string | null): void {
-    this.add({ kind: "move", sessionId, groupId, ...(this.options.isRunningHere(sessionId) ? { isFollowed: true } : {}) });
+    const program = this.options.programOf(sessionId);
+    this.add({ kind: "move", sessionId, groupId, ...(program === undefined ? {} : { program }) });
   }
 
   requestedGroup(value: unknown): string | null {
@@ -145,12 +148,13 @@ export class SidebarGroups {
   // A new Codex or Antigravity session gets its own id later, and /clear gives a Claude session another one. The chat from
   // before the /clear keeps its own row, and its edits.
   followSessions(): void {
-    const followed = this.edits.flatMap((edit) => {
-      if (edit.kind !== "move" || (edit.isFollowed !== true && !isCliLaunchId(edit.sessionId))) {
+    const followed = this.edits.flatMap((edit): GroupEdit[] => {
+      if (edit.kind !== "move") {
         return [edit];
       }
-      const sessionId = this.options.currentIdOf(edit.sessionId);
-      return sessionId === undefined ? [] : [{ ...edit, sessionId }];
+      const currentId = edit.program === undefined ? undefined : this.options.currentIdOf(edit.program);
+      const hasNoChat = currentId === undefined && isCliLaunchId(edit.sessionId);
+      return hasNoChat ? [] : [{ ...edit, sessionId: currentId ?? edit.sessionId }];
     });
     if (JSON.stringify(followed) !== JSON.stringify(this.edits)) {
       this.save(followed);

@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 const val MAX_GROUP_NAME_CHARS = 100
@@ -68,12 +67,14 @@ interface GroupsScreenModel {
     /** null is Ungrouped. */
     fun moveSession(sessionId: String, groupId: String?)
 
+    /** Call it when a form opens or closes. An edit that still runs goes on, but no longer shows in [state]. */
     fun dismissEdit()
 }
 
 class GroupsViewModel(private val connection: HostConnection, private val selectedApi: () -> HostApi?) : ViewModel(), GroupsScreenModel {
     private val edit = MutableStateFlow<GroupEditStatus>(GroupEditStatus.None)
     private var lastCreate: Pair<String, RepeatableRequest>? = null
+    private var shownEdit = 0
 
     override val state: StateFlow<GroupsState> = combine(connection.groups, connection.status, edit) { groups, status, edit ->
         GroupsState(ownGroupsOf(groups), canEdit = groups != null && status == ConnectionStatus.Online, edit)
@@ -82,10 +83,11 @@ class GroupsViewModel(private val connection: HostConnection, private val select
     override fun create(name: String, sessionId: String?) = act { api ->
         // The group can be there already when only the move after it failed, so a second try must not make another one.
         val request = lastCreate?.takeIf { (triedName) -> triedName == name.trim() }?.second ?: RepeatableRequest()
-        lastCreate = name.trim() to request
+        val thisCreate = name.trim() to request
+        lastCreate = thisCreate
         val groupId = request.send { api.createGroup(GroupNameRequest(it, name.trim())) }
         sessionId?.let { moveTo(api, it, groupId) }
-        lastCreate = null
+        if (lastCreate === thisCreate) lastCreate = null
         groupId
     }
 
@@ -96,7 +98,6 @@ class GroupsViewModel(private val connection: HostConnection, private val select
 
     override fun delete(groupId: String) = act { api ->
         RepeatableRequest().send { api.deleteGroup(groupId, it) }
-        lastCreate = null
         null
     }
 
@@ -109,7 +110,12 @@ class GroupsViewModel(private val connection: HostConnection, private val select
         null
     }
 
-    override fun dismissEdit() = edit.update { if (it == GroupEditStatus.Saving) it else GroupEditStatus.None }
+    // The same name in another form means another group.
+    override fun dismissEdit() {
+        shownEdit++
+        lastCreate = null
+        edit.value = GroupEditStatus.None
+    }
 
     private suspend fun moveTo(api: HostApi, sessionId: String, groupId: String?) =
         RepeatableRequest().send { api.moveSession(sessionId, MoveRequest(it, groupId)) }
@@ -135,13 +141,15 @@ class GroupsViewModel(private val connection: HostConnection, private val select
             return
         }
         edit.value = GroupEditStatus.Saving
+        val thisEdit = ++shownEdit
         viewModelScope.launch {
-            edit.value = try {
+            val result = try {
                 val api = selectedApi() ?: throw HostException(HostFailure.Revoked)
                 GroupEditStatus.Done(request(api))
             } catch (error: HostException) {
                 GroupEditStatus.Failed(error.failure)
             }
+            if (thisEdit == shownEdit) edit.value = result
         }
     }
 }

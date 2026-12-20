@@ -49,13 +49,12 @@ export class TakeOverWatcher implements vscode.Disposable {
     try {
       const changes = isMobileOn() ? await readPhoneChanges() : NO_CHANGES;
       if (changes !== undefined) {
-        await this.makeGroupEdits(changes.groupEdits);
-        await this.removeSessions(changes.removedSessionIds);
-        this.showProgress(changes.takeOvers);
-        await this.handleFinished(changes.takeOvers.filter(({ stage }) => stage === "done" || stage === "failed"));
+        await this.tryTo("edit the groups", () => this.makeGroupEdits(changes.groupEdits));
+        await this.tryTo("remove the sessions", () => this.removeSessions(changes.removedSessionIds));
+        await this.tryTo("show the take overs", () => this.showTakeOvers(changes.takeOvers));
       }
     } catch (error) {
-      this.log(`Showing a phone's changes failed: ${String(error)}`);
+      this.log(`Reading a phone's changes failed: ${String(error)}`);
     } finally {
       this.isChecking = false;
     }
@@ -65,6 +64,20 @@ export class TakeOverWatcher implements vscode.Disposable {
     clearInterval(this.timer);
     this.listeners.forEach((listener) => listener.dispose());
     this.statusBarItem.dispose();
+  }
+
+  // One kind of change that keeps failing must not hold up the others.
+  private async tryTo(what: string, step: () => Promise<void>): Promise<void> {
+    try {
+      await step();
+    } catch (error) {
+      this.log(`Couldn't ${what} as a phone asked: ${String(error)}`);
+    }
+  }
+
+  private async showTakeOvers(notices: TakeOverNotice[]): Promise<void> {
+    this.showProgress(notices);
+    await this.handleFinished(notices.filter(({ stage }) => stage === "done" || stage === "failed"));
   }
 
   // The host forgets them only once the rows are gone, so a window that closes in between leaves them to the next one.
