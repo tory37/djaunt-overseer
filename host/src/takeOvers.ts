@@ -76,7 +76,7 @@ function activityOf(status: string | undefined, work: BackgroundWork | null): Ta
 // Moves a session from a program outside the host into the host: ends that program, then resumes the same chat here.
 export class TakeOvers {
   private readonly takeOvers = new Map<string, TakeOver>();
-  private readonly begins = new Map<string, Promise<void>>();
+  private readonly turns = new Map<string, Promise<void>>();
   private readonly outside: OutsideClaude;
 
   constructor(private readonly options: TakeOversOptions) {
@@ -102,17 +102,23 @@ export class TakeOvers {
   // Answers once the program is proven and the take over runs or waits. What comes of it is in the session list.
   async begin(sessionId: string, time: TakeOverTime, permit: AbortSignal): Promise<void> {
     const id = this.options.sessions.find(sessionId).sessionId;
-    while (this.begins.has(id)) {
-      await this.begins.get(id);
+    await this.inTurn(id, async () => {
+      permit.throwIfAborted();
+      await this.beginOnce(id, time, permit);
+    });
+  }
+
+  // While work runs, no take over of this session begins.
+  async inTurn(sessionId: string, work: () => Promise<void>): Promise<void> {
+    while (this.turns.has(sessionId)) {
+      await this.turns.get(sessionId);
     }
-    permit.throwIfAborted();
-    const begin = this.beginOnce(id, time, permit);
-    const settled = begin.then(() => undefined, () => undefined);
-    this.begins.set(id, settled);
+    const turn = work();
+    this.turns.set(sessionId, turn.then(() => undefined, () => undefined));
     try {
-      await begin;
+      await turn;
     } finally {
-      this.begins.delete(id);
+      this.turns.delete(sessionId);
     }
   }
 

@@ -1,4 +1,6 @@
 import { randomUUID } from "crypto";
+import * as fs from "fs";
+import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { windowsPrograms } from "../src/outsidePrograms";
 import { PhoneSession } from "../src/phoneProtocol";
@@ -73,6 +75,41 @@ describe("removing a session from a phone", () => {
     expect(await removedIds()).toEqual([]);
     expect(await listedIds()).toEqual([sessionId]);
   }, TEST_LIMIT_MS);
+  it("shows a session again that was opened again outside the host, without VS Code", async () => {
+    const sessionId = randomUUID();
+    await publish([sessionId], "suspended");
+    await remove(sessionId);
+    expect(await listedIds()).toEqual([]);
+    await rig.startOutside({ sessionId });
+    await waitUntil(async () => (await listedIds()).includes(sessionId), "the session on the list");
+    expect(await removedIds()).toEqual([]);
+  }, TEST_LIMIT_MS);
+
+  it("stays removed when a take over began at the same time", async () => {
+    const claude = await rig.startOutside();
+    claude.type("hello\r");
+    const projectFolder = rig.project.replace(/[^a-zA-Z0-9]/g, "-");
+    const transcript = path.join(rig.home, ".claude", "projects", projectFolder, `${claude.sessionId}.jsonl`);
+    await waitUntil(() => fs.existsSync(transcript), "the first answer");
+    await publish([claude.sessionId], "idle");
+    const takeOver = phone.post(`/v1/sessions/${claude.sessionId}/take-over`, { requestId: randomUUID(), when: "idle" });
+    const [taken, removed] = await Promise.all([takeOver, remove(claude.sessionId)]);
+    expect([200, 404, 409]).toContain(taken.status);
+    expect(removed.status).toBe(200);
+    expect(claude.hasEnded()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect((await rig.ask({ type: "list" })).sessions).toEqual([]);
+    expect(await listedIds()).toEqual([]);
+  }, TEST_LIMIT_MS);
+
+  it("is removed even when that can't be saved", async () => {
+    await publish(["asleep"], "suspended");
+    fs.mkdirSync(path.join(rig.directory, "removed-sessions.json.tmp"));
+    expect((await remove("asleep")).status).toBe(200);
+    expect(await listedIds()).toEqual([]);
+    expect(await removedIds()).toEqual(["asleep"]);
+  }, TEST_LIMIT_MS);
+
   it("ends a busy Claude outside the host, and says so in its terminal", async () => {
     const claude = await rig.startOutside();
     claude.type("stay busy\r");

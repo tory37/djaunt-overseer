@@ -4,6 +4,7 @@ import { AgyUsageAnswer, askAgyUsage } from "../../src/agyLimits";
 import { defaultAgyHome } from "../../src/agySessions";
 import { AGY_BINARY_NAME, CODEX_BINARY_NAME, cachedForMs, CLAUDE_BINARY_NAME } from "../../src/aiChoice";
 import { resolveAgyCommand, resolveCliBinary } from "../../src/cliBinaries";
+import { isCliLaunchId } from "../../src/cliProgram";
 import { defaultCodexHome } from "../../src/codexSessions";
 import { defaultClaudeHome } from "../../src/paths";
 import { UsageReport } from "../../src/usageLimits";
@@ -321,7 +322,15 @@ export class PhoneService implements PhoneAccess {
   }
 
   removedSessionIds(): string[] {
-    return this.removals.pendingIds(this.options.host.hostedSessions().flatMap((hosted) => [hosted.sessionId, this.watch.currentIdOf(hosted)]));
+    this.forgetReopened();
+    return this.removals.pendingIds();
+  }
+
+  // After /clear the host still holds a session under its old id, which says nothing about the old chat.
+  private forgetReopened(): void {
+    const hosted = this.options.host.hostedSessions();
+    const hostedIds = hosted.flatMap((session) => [this.watch.currentIdOf(session), ...(isCliLaunchId(session.launchId) ? [session.launchId] : [])]);
+    this.removals.forgetReopened((sessionId) => hostedIds.includes(sessionId) || this.watch.statusOf(sessionId) !== undefined);
   }
 
   // The sidebar's next snapshot comes a moment later, and until then the old one would show the sessions again.
@@ -417,6 +426,7 @@ export class PhoneService implements PhoneAccess {
   private async checkActivity(): Promise<void> {
     const markedIds = this.compactions.markedIds(Date.now());
     await this.watch.check();
+    this.forgetReopened();
     this.compactions.update(markedIds, (sessionId) => this.watch.statusOf(sessionId), Date.now());
     const hosted = this.options.host.hostedSessions();
     await this.contexts.check(hosted.map((session) => ({ sessionId: this.watch.currentIdOf(session), ai: isPhoneAi(session.cli) ? session.cli : "claude" })));

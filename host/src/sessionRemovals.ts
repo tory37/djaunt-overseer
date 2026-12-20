@@ -24,6 +24,7 @@ export interface SessionRemovalsOptions {
 // The sidebar's list is VS Code's, which can be closed now. A removed session stays hidden here until VS Code has removed its row.
 export class SessionRemovals {
   private readonly outside: OutsideClaude;
+  private readonly endingIds = new Set<string>();
   private removedIds: string[];
 
   constructor(private readonly options: SessionRemovalsOptions) {
@@ -37,30 +38,46 @@ export class SessionRemovals {
 
   // Ends the session and takes it off the list. The transcript stays.
   async remove(sessionId: string, permit: AbortSignal): Promise<void> {
-    const { sessions, takeOvers, checkSessions } = this.options;
-    await checkSessions();
-    const session = sessions.find(sessionId);
-    takeOvers.cancel(session.sessionId);
-    permit.throwIfAborted();
-    if (session.isHosted) {
-      await sessions.end(session.sessionId);
-    } else if (session.state !== "suspended") {
-      await this.endOutside(session, permit);
-    }
-    await checkSessions();
-    this.save([...this.removedIds, session.sessionId, ...(session.launchId === undefined ? [] : [session.launchId])]);
+    await this.options.checkSessions();
+    const id = this.options.sessions.find(sessionId).sessionId;
+    await this.options.takeOvers.inTurn(id, () => this.removeInTurn(id, permit));
   }
 
-  // A session that runs in the host again was opened again, so its row must stay.
-  pendingIds(hostedIds: string[]): string[] {
-    if (hostedIds.some((sessionId) => this.isRemoved(sessionId))) {
-      this.forget(hostedIds);
-    }
+  pendingIds(): string[] {
     return this.removedIds;
+  }
+
+  // A session that runs again was opened again, so its row must stay.
+  forgetReopened(isRunning: (sessionId: string) => boolean): void {
+    const reopenedIds = this.removedIds.filter((sessionId) => !this.endingIds.has(sessionId) && isRunning(sessionId));
+    if (reopenedIds.length > 0) {
+      this.forget(reopenedIds);
+    }
   }
 
   forget(sessionIds: string[]): void {
     this.save(this.removedIds.filter((removedId) => !sessionIds.includes(removedId)));
+  }
+
+  private async removeInTurn(sessionId: string, permit: AbortSignal): Promise<void> {
+    const { sessions, takeOvers, checkSessions } = this.options;
+    const session = sessions.find(sessionId);
+    takeOvers.cancel(sessionId);
+    permit.throwIfAborted();
+    const ids = [sessionId, ...(session.launchId === undefined ? [] : [session.launchId])];
+    ids.forEach((id) => this.endingIds.add(id));
+    try {
+      if (session.isHosted) {
+        await sessions.end(sessionId);
+      } else if (session.state !== "suspended") {
+        await this.endOutside(session, permit);
+      }
+      // At once: a host that waits for its last session to end stops now.
+      this.save([...this.removedIds, ...ids]);
+      await checkSessions();
+    } finally {
+      ids.forEach((id) => this.endingIds.delete(id));
+    }
   }
 
   private async endOutside(session: PhoneSession, permit: AbortSignal): Promise<void> {
@@ -78,10 +95,14 @@ export class SessionRemovals {
     }
   }
 
+  // The session has ended already, so a file that can't be written only costs the memory of it at the next start.
   private save(removedIds: string[]): void {
-    const uniqueIds = [...new Set(removedIds)];
-    writePrivateJson(this.options.file, uniqueIds);
-    this.removedIds = uniqueIds;
+    this.removedIds = [...new Set(removedIds)];
+    try {
+      writePrivateJson(this.options.file, this.removedIds);
+    } catch (error) {
+      this.options.log(`the removed sessions could not be saved: ${error instanceof Error ? error.name : "unknown"}`);
+    }
   }
 }
 

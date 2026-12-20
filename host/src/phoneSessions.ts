@@ -172,11 +172,14 @@ export class PhoneSessions {
     if (isAskedToExit) {
       await Promise.race([hostSession.ended, new Promise((resolve) => setTimeout(resolve, EXIT_WAIT_MS).unref())]);
     }
-    await this.end(sessionId);
+    await this.endNow(hostSession);
   }
 
   async end(sessionId: string): Promise<void> {
-    const hostSession = this.hostSessionOf(sessionId);
+    await this.endNow(this.hostSessionOf(sessionId));
+  }
+
+  private async endNow(hostSession: HostSession): Promise<void> {
     if (!hostSession.isStopping) {
       hostSession.end();
     }
