@@ -17,7 +17,8 @@ import {
 import { SessionIndex } from "./sessionIndex";
 import { statusColorId } from "./sessionStatuses";
 import { sessionStatusFor } from "./sessionStatusView";
-import { activeEditorColumn } from "./terminals";
+import { refreshHostedSessions } from "./hostedSessions";
+import { activeEditorColumn, isSessionHosted } from "./terminals";
 
 export interface HistoryPanelDependencies {
   extensionUri: vscode.Uri;
@@ -99,11 +100,12 @@ export class HistoryPanel {
     const labels = registry.labels();
     const rows = sessionIndex.currentSessions.map((meta) => {
       const liveSession = liveMonitor.get(meta.sessionId);
+      const isLive = liveSession !== undefined || isSessionHosted(meta.sessionId);
       const markedStatus = sessionStatusFor(registry, meta.sessionId);
       return historyRow(meta, {
         label: labels[meta.sessionId],
         isPinned: registry.isPinned(meta.sessionId),
-        liveState: liveSession === undefined ? undefined : liveSession.status === "busy" ? "busy" : "idle",
+        liveState: !isLive ? undefined : liveSession?.status === "busy" ? "busy" : "idle",
         status: markedStatus && {
           name: markedStatus.name,
           icon: markedStatus.icon,
@@ -143,7 +145,7 @@ export class HistoryPanel {
   // The webview gets the file list to show; the paths to delete stay here, so the webview can only confirm or cancel.
   private async previewDeletion(sessionIds: string[], isPurge: boolean): Promise<void> {
     const { claudeHome, liveMonitor } = this.dependencies;
-    await liveMonitor.refresh();
+    await Promise.all([liveMonitor.refresh(), refreshHostedSessions()]);
     this.rows = this.buildRows();
     const candidates = deletionCandidates(this.rows, sessionIds, isPurge);
     const rowsById = new Map(this.rows.map((row) => [row.sessionId, row]));
@@ -180,8 +182,14 @@ export class HistoryPanel {
     if (pendingDeletion === undefined || pendingDeletion.previewId !== previewId) {
       return;
     }
-    const liveSessions = await liveMonitor.refresh();
-    const stillIdleFiles = pendingDeletion.sessionFiles.filter((files) => !liveSessions.has(files.sessionId));
+    const [liveSessions, isHostListKnown] = await Promise.all([liveMonitor.refresh(), refreshHostedSessions()]);
+    if (!isHostListKnown) {
+      void this.panel.webview.postMessage({ type: "deleteDone" });
+      void vscode.window.showWarningMessage("Overseer: nothing was deleted. The mobile host is not answering, so a session may still be running.");
+      return;
+    }
+    const isRunning = (sessionId: string): boolean => liveSessions.has(sessionId) || isSessionHosted(sessionId);
+    const stillIdleFiles = pendingDeletion.sessionFiles.filter((files) => !isRunning(files.sessionId));
     const result = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Overseer: deleting ${stillIdleFiles.length} sessions…` },
       () => deleteSessionFiles(claudeHome, stillIdleFiles),

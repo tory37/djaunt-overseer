@@ -16,7 +16,7 @@ import { displayTitle, SessionMeta } from "./indexer";
 import { LinkScanState, scanStatsSince, summarizeAllCandidates, userPromptTextOf } from "./linkCandidates";
 import { LinkStatusService } from "./linkStatusService";
 import { ConcurrencyLimiter } from "./linkView";
-import { resolveClaudeBinary } from "./liveSessions";
+import { resolveClaudeBinary } from "./cliBinaries";
 import { Registry } from "./registry";
 import { SessionLinkService } from "./sessionLinks";
 import { configuredStatusOptions } from "./sessionStatusView";

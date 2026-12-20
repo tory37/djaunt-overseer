@@ -111,6 +111,34 @@ Mission control for Claude CLI sessions in VS Code. Find, group, suspend, and re
 - A commit a Claude session made shows a green sparkle and the session's name. Overseer knows a session made it when the transcript holds that commit's `git commit` output. It doesn't guess from timing.
 - Click a commit to open its diff. Right-click for **Show Session**, **Open Commit on GitHub**, and **Copy Commit Hash**.
 
+### Usage
+- **Usage** at the bottom of the Overseer sidebar shows how much of each Claude, GPT, and Antigravity limit you’ve used. It lists reset times in your local time zone and separates Antigravity model groups.
+- **Old** means the measurement is at least an hour old. **Window reset** means the limit reset after the last measurement. The next measurement supplies the new percentage.
+- The view checks while visible. Use **Refresh Usage** in its title to check again. Claude and GPT numbers change when sessions run. Only Claude sessions run through Overseer Mobile supply Claude usage.
+- The view works with Mobile off. Hide it in **Overseer Settings → General**.
+
+### Mobile (optional, Windows)
+Use your sessions from an Android phone, over your own Tailscale network. Off by default, per computer, and never copied by Settings Sync.
+
+Set it up:
+1. Install Tailscale on the computer and the phone, and sign in to the same account on both.
+2. Run **Overseer: Turn On Overseer Mobile** in the Command Palette. It needs Node.js 22 or later with npm.
+3. Build and publish the app once. See `mobile/README.md`.
+4. Open **Overseer Settings → Mobile**, pair the phone with the QR code, and scan it in the app.
+
+Under **Mobile → Project folders**, choose **Add folder…** for each folder that holds your projects. In **New session → Folder** on a paired phone, search recent folders and projects by name or path. **New folder** lets you choose where to put a project. The PC creates the folder when you start the session.
+
+Use **Sign in to Claude** in the phone’s settings or under an expired sign-in message in chat. The account you choose in the browser signs in the whole PC. Send the failed prompt again after signing in.
+
+How it works:
+- Sessions run in a background host instead of the VS Code tab. Closing a tab leaves the session running. **Suspend** ends it.
+- A scheduled task of your Windows account, **Overseer Mobile Host**, starts the host when you sign in and checks it every minute. After a crash the host comes back by itself. The sessions that ran in it have to be resumed.
+- The phone can take over a session that runs outside the host. Overseer ends it there and resumes it in the host.
+- Only paired phones on your tailnet reach the host. Remove one in **Overseer Settings → Mobile**.
+- Notifications go through Firebase and need your own free Firebase project. They say only that a session needs you or finished. Setup is in `mobile/README.md`.
+
+**Overseer: Turn Off Overseer Mobile** removes the scheduled task and stops the host after its last session. **Overseer: Remove Overseer Mobile from This Computer** also ends its sessions and deletes its folder, `%LOCALAPPDATA%\OverseerHost`.
+
 ### Session sidebar
 - The **Session** view in the Secondary Side Bar (Cmd+Option+B) follows the focused session: a Claude terminal or the preview tab. It opens once on its own, the first time a Claude terminal gets focus.
 - The header shows the session's name, state, folder, and branch.
@@ -175,7 +203,7 @@ Mission control for Claude CLI sessions in VS Code. Find, group, suspend, and re
 ### Settings
 Type "Overseer" in the command palette (Cmd+Shift+P) for every setting:
 
-- **Settings…** opens the Overseer Settings panel. Its General section shows or hides the Sessions, Terminals, and Repos views. It is also in the sidebar's `...` menu.
+- **Settings…** opens the Overseer Settings panel. Its General section shows or hides the Sessions, Terminals, Repos, and Usage views. It is also in the sidebar's `...` menu.
 - **Session Icon Settings…**, **Jira Settings…**, and **GitHub Settings…** open the panel at that section.
 - **Enable/Disable Jira Integration**, **Enable/Disable GitHub Integration**, and **Enable/Disable Artifact Links** turn a link source on or off. The palette shows only the one that applies.
 - **All Settings (Settings Editor)** opens every `overseer.*` setting in the native editor.
@@ -214,7 +242,7 @@ $env:ELECTRON_RUN_AS_NODE = 1; & "$env:LOCALAPPDATA\Programs\Microsoft VS Code\C
 ### Core and Djaunt views
 Decorative only. They read nothing and do nothing.
 
-- **Core**, at the bottom of the Overseer sidebar, spins a lattice globe with solid logos orbiting it and fake telemetry.
+- **Core**, below Connect in the Overseer sidebar, spins a lattice globe with solid logos orbiting it and fake telemetry.
 - Every so often a scan ring sweeps the globe and repaints it the next color of a spectrum. When the sweep ends, the globe bursts and recolors the logos. Your second monitor in the Office takes the new color.
 - Every 15-40 seconds a creature crosses the Core, in front of or behind the globe: a purple dragon breathing fire, Moltres, Zapdos, Articuno, Celebi, Raikou, Entei, Suicune, Jirachi, Kyogre, Groudon, or a few Unown that sometimes spell a word.
 - **Djaunt**, above Session, shows the dragon helmet floating around the view. It talks while the agent you're focused on works, or any agent when none is focused.
@@ -267,6 +295,7 @@ For the matching look, pick an Overseer color theme. See [Themes](#themes).
 | `overseer.links.jira.baseUrl` | empty | Jira site for tickets whose URL the transcript doesn't show, e.g. `https://acme.atlassian.net`. |
 | `overseer.jira.mcpServer` | `jira` | Name of the stdio Jira MCP server in `~/.claude.json`. |
 | `overseer.views.jira` | `false` | Show the Jira Tickets sidebar. |
+| `overseer.views.usage` | `true` | Show usage limits in the Overseer sidebar. |
 | `overseer.jira.queries` | seven status queries | JQL sections for the Jira Tickets sidebar: `name`, `jql`, `fields`, `intervalMinutes`. |
 | `overseer.links.liveStatus` | `true` | Show PR and ticket status through `gh` and your Jira MCP server. |
 | `overseer.summary.model` | `haiku` | Model for Summarize with Haiku. |
@@ -290,6 +319,7 @@ The analyzer, Summarize with Haiku, and the Where Are We merge run through your 
 
 ```bash
 npm install
+npm ci --prefix host
 npm test
 npm run package
 code --install-extension djaunt-overseer-0.0.81.vsix --force

@@ -1,0 +1,66 @@
+package com.djaunt.overseer.mobile.api
+
+import java.io.InputStream
+import java.io.OutputStream
+import kotlinx.coroutines.flow.Flow
+
+/** One computer's API, as this phone. Every call throws [HostException] when it fails. */
+interface HostApi {
+    suspend fun startOptions(): StartOptions
+
+    suspend fun start(request: StartRequest): String
+
+    /** Starts Claude's own sign-in on the computer, which can take some seconds. */
+    suspend fun startSignIn(): SignInLink
+
+    suspend fun finishSignIn(request: SignInCodeRequest)
+
+    suspend fun messages(sessionId: String, before: String? = null): ChatPage
+
+    suspend fun prompt(sessionId: String, request: PromptRequest)
+
+    /** Saves a file on the computer and answers with its path there. [open] runs on a background thread. */
+    suspend fun uploadFile(name: String, open: () -> InputStream, onProgress: (sentBytes: Long) -> Unit): String
+
+    suspend fun answer(ask: PhoneAsk, request: AnswerRequest)
+
+    suspend fun stop(sessionId: String)
+
+    suspend fun suspendSession(sessionId: String)
+
+    suspend fun resume(sessionId: String)
+
+    /** The computer reads its usage limits again, which can take some seconds. */
+    suspend fun usage(): UsageReport
+
+    suspend fun checkTakeOver(sessionId: String): TakeOverCheck
+
+    /** Returns once it runs or waits. The session list shows the rest. */
+    suspend fun takeOver(sessionId: String, request: TakeOverRequest)
+
+    suspend fun cancelTakeOver(sessionId: String, request: CancelTakeOverRequest)
+
+    /** Where Google delivers this phone's notifications, or null for none. Answers whether the computer can send any. */
+    suspend fun setPushToken(token: String?): Boolean
+
+    suspend fun testNotification()
+
+    suspend fun appRelease(): AppRelease?
+
+    suspend fun downloadApp(output: OutputStream, onProgress: (receivedBytes: Long) -> Unit)
+
+    /** Opens the live connection while collected. It never completes: it throws [HostException] when the connection ends. */
+    fun live(): Flow<LiveSignal>
+}
+
+sealed interface LiveSignal {
+    /** [send] answers false when the connection is already over. */
+    data class Opened(val send: (LiveRequest) -> Boolean) : LiveSignal
+
+    data class Received(val event: LiveEvent) : LiveSignal
+}
+
+/** Its text never shows the token, so it can't end up in a log. */
+class AccessToken(val value: String) {
+    override fun toString() = "AccessToken"
+}

@@ -1,0 +1,206 @@
+import { UsageReport } from "../../src/usageLimits";
+import { AskContent, PairingOffer, parseObject, SavedPrompt, SessionState, TerminalSize } from "./protocol";
+
+export const PHONE_PROTOCOL_VERSION = 1;
+export const PROTOCOL_HEADER = "x-overseer-protocol";
+export const CHAT_START_CURSOR = "start";
+
+export type PhoneAi = "claude" | "codex" | "agy";
+export const PHONE_AIS: readonly PhoneAi[] = ["claude", "codex", "agy"];
+
+export type PhoneErrorCode =
+  | "alreadyRunning"
+  | "askGone"
+  | "askTooLong"
+  | "badRequest"
+  | "browserBlocked"
+  | "cantNotify"
+  | "cantTakeOver"
+  | "chatChanged"
+  | "cliNotInstalled"
+  | "codeIncomplete"
+  | "folderExists"
+  | "folderMissing"
+  | "folderNotMade"
+  | "folderNotOffered"
+  | "internal"
+  | "notAtPrompt"
+  | "notFound"
+  | "notHosted"
+  | "notRunning"
+  | "pairingRefused"
+  | "signInFailed"
+  | "takeOverStarted"
+  | "tooLarge"
+  | "tooManyRequests"
+  | "unauthorized"
+  | "updateNeeded"
+  | "wrongHost";
+
+const STATUS_BY_ERROR_CODE: Record<PhoneErrorCode, number> = {
+  alreadyRunning: 409,
+  askGone: 409,
+  askTooLong: 409,
+  badRequest: 400,
+  browserBlocked: 403,
+  cantNotify: 409,
+  cantTakeOver: 409,
+  chatChanged: 409,
+  cliNotInstalled: 400,
+  codeIncomplete: 400,
+  folderExists: 409,
+  folderMissing: 409,
+  folderNotMade: 409,
+  folderNotOffered: 400,
+  internal: 500,
+  notAtPrompt: 409,
+  notFound: 404,
+  notHosted: 409,
+  notRunning: 409,
+  pairingRefused: 403,
+  signInFailed: 409,
+  takeOverStarted: 409,
+  tooLarge: 413,
+  tooManyRequests: 429,
+  unauthorized: 401,
+  updateNeeded: 426,
+  wrongHost: 403,
+};
+
+// Its message goes to the phone, so it never repeats what the phone sent.
+export class PhoneError extends Error {
+  constructor(readonly code: PhoneErrorCode, message: string, readonly details: Record<string, unknown> = {}) {
+    super(message);
+  }
+
+  get httpStatus(): number {
+    return STATUS_BY_ERROR_CODE[this.code];
+  }
+
+  get body(): Record<string, unknown> {
+    return { error: this.code, message: this.message, ...this.details };
+  }
+}
+
+export interface PhoneSession {
+  sessionId: string;
+  // A new Codex or Antigravity session has only its launch id until its first prompt.
+  launchId?: string;
+  title: string;
+  group: string | null;
+  status: string | null;
+  ai: PhoneAi;
+  folder: string | null;
+  state: SessionState;
+  isHosted: boolean;
+  needsAnswer?: true;
+  takeOver?: PhoneTakeOver;
+}
+
+// failed stays until someone dismisses it, tries again or hosts the session another way.
+export interface PhoneTakeOver {
+  stage: "waiting" | "running" | "failed";
+  endsAtMs?: number;
+  message?: string;
+}
+
+// What runs besides the turn itself, and ends with the program.
+export interface BackgroundWork {
+  subagents: number;
+  shells: number;
+  monitors: number;
+  wakeups: number;
+}
+
+// unknown: the chat doesn't tell whether anything runs in the background.
+export type TakeOverActivity = "idle" | "busy" | "background" | "unknown";
+
+export interface TakeOverCheck {
+  canTakeOver: boolean;
+  reason: string | null;
+  activity: TakeOverActivity;
+  backgroundWork: BackgroundWork | null;
+}
+
+export type PhoneAsk = { askId: string; sessionId: string; askedAtMs: number } & AskContent;
+
+// movedToTerminal and expired leave the question open in the terminal. withdrawn: Claude no longer asks.
+export type AskOutcome = "allowed" | "denied" | "answered" | "movedToTerminal" | "expired" | "withdrawn";
+
+interface MessageBase {
+  id: string;
+  atMs: number | null;
+}
+
+export type ChatMessage =
+  | (MessageBase & { kind: "user" | "assistant" | "notice"; text: string; isTruncated?: true; needsSignIn?: true })
+  | (MessageBase & { kind: "toolCall"; callId: string; name: string; summary: string; input: string; isTruncated?: true })
+  | (MessageBase & { kind: "toolResult"; callId: string; text: string; isError: boolean; isTruncated?: true });
+
+export interface ChatPage {
+  messages: ChatMessage[];
+  before: string | null;
+  after: string;
+}
+
+export interface StartOptions {
+  folders: string[];
+  projects: string[];
+  places: string[];
+  ais: PhoneAi[];
+  commands: (SavedPrompt & { parameters: string[] })[];
+}
+
+export type LiveRequest =
+  | { type: "watchChat"; sessionId: string; after: string }
+  | { type: "unwatchChat" }
+  | ({ type: "attach"; sessionId: string } & TerminalSize)
+  | { type: "detach" }
+  | { type: "input"; data: string }
+  | ({ type: "resize" } & TerminalSize);
+
+export type LiveEvent =
+  | { type: "sessions"; sessions: PhoneSession[] }
+  | { type: "asks"; asks: PhoneAsk[] }
+  | { type: "askClosed"; askId: string; sessionId: string; outcome: AskOutcome }
+  | { type: "messages"; sessionId: string; messages: ChatMessage[]; after: string }
+  | { type: "usage"; usage: UsageReport }
+  | { type: "chatReset"; sessionId: string }
+  | { type: "attached"; sessionId: string }
+  | { type: "screen"; data: string }
+  | { type: "output"; data: string }
+  | { type: "exit"; exitCode: number }
+  | { type: "error"; code: PhoneErrorCode; message: string };
+
+export function isPhoneAi(value: unknown): value is PhoneAi {
+  return PHONE_AIS.includes(value as PhoneAi);
+}
+
+export function pairingLink({ hostName, address, port, secret, expiresAtMs }: PairingOffer): string {
+  const fields = new URLSearchParams({
+    v: String(PHONE_PROTOCOL_VERSION),
+    host: hostName ?? address,
+    address,
+    port: String(port),
+    secret,
+    expires: String(expiresAtMs),
+  });
+  return `overseer://pair?${fields}`;
+}
+
+export function requireProtocol(phoneVersion: string | undefined): void {
+  if (phoneVersion === String(PHONE_PROTOCOL_VERSION)) {
+    return;
+  }
+  const isPhoneNewer = Number(phoneVersion) > PHONE_PROTOCOL_VERSION;
+  const message = isPhoneNewer ? "Update Overseer on the computer." : "Update the Overseer app on this phone.";
+  throw new PhoneError("updateNeeded", message, { update: isPhoneNewer ? "computer" : "phone", protocol: PHONE_PROTOCOL_VERSION });
+}
+
+export function parsePhoneObject(text: string): Record<string, unknown> {
+  const value = parseObject(text);
+  if (value === undefined) {
+    throw new PhoneError("badRequest", "The request is not a JSON object");
+  }
+  return value;
+}

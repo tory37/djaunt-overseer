@@ -1,7 +1,11 @@
 import * as crypto from "crypto";
+import * as path from "path";
 import * as vscode from "vscode";
 import { ANALYZER_GATE_CONFIG_KEYS, AnalyzerGateSettings } from "./analyzerGates";
 import { comicSettingsCss } from "./comicWebviewStyles";
+import { MAIN_FOLDERS_SETTING, readMainFolders } from "./mainFolders";
+import { mobileStateText } from "./mobileState";
+import { MobileSwitch } from "./mobileSwitch";
 import { PR_STATUS_KEYS, PrStatusKey, statusGlyph, ticketStatus } from "./linkStatus";
 import {
   customSessionColor,
@@ -20,12 +24,13 @@ import { prColorId, StatusConfig, themeColorVariable } from "./statusConfig";
 import { statusGlyphMarkup } from "./statusIcons";
 import { activeEditorColumn } from "./terminals";
 
-export type SettingsSection = "sessions" | "statuses" | "jira" | "github" | "analyzer" | "general";
+export type SettingsSection = "sessions" | "statuses" | "jira" | "github" | "analyzer" | "mobile" | "general";
 
 export interface SettingsPanelDependencies {
   extensionUri: vscode.Uri;
   statusConfig: StatusConfig;
   refreshProjects: () => Promise<void>;
+  mobileSwitch: MobileSwitch;
 }
 
 interface StatusRow {
@@ -53,9 +58,11 @@ interface LinkSettings {
   liveStatus: boolean;
 }
 
-type OverseerView = "sessions" | "terminals" | "repos";
+const OVERSEER_VIEWS = ["sessions", "terminals", "repos", "usage"] as const;
+type OverseerView = typeof OVERSEER_VIEWS[number];
 
 interface PanelState {
+  mainFolders: string[];
   sessionIcons: SessionIconRow[];
   linkSettings: LinkSettings;
   visibleViews: Record<OverseerView, boolean>;
@@ -71,6 +78,14 @@ type PanelMessage =
   | { type: "setLinkSetting"; settingKey: keyof LinkSettings; value: boolean }
   | { type: "setViewVisible"; view: OverseerView; isVisible: boolean }
   | { type: "setAnalyzerSetting"; settingName: keyof AnalyzerGateSettings; value: unknown }
+  | { type: "setMobileEnabled"; isEnabled: boolean }
+  | { type: "addMainFolder" }
+  | { type: "removeMainFolder"; folder: string }
+  | { type: "removeMobile" }
+  | { type: "pairPhone" }
+  | { type: "copyPairingLink" }
+  | { type: "cancelPairing" }
+  | { type: "revokePhone"; phoneId: string }
   | { type: "setSessionStatuses"; statuses: unknown }
   | { type: "resetSessionStatuses" }
   | { type: "setSessionIcon"; state: SessionIconState; iconName: string }
@@ -93,9 +108,9 @@ const LINK_SETTING_KEYS: Array<keyof LinkSettings> = [
   "prs.openOnly",
   "liveStatus",
 ];
-const OVERSEER_VIEWS: OverseerView[] = ["sessions", "terminals", "repos"];
 const CODICON_REFERENCE_URL = "https://microsoft.github.io/vscode-codicons/dist/codicon.html";
 const EXTENSION_SETTINGS_QUERY = "@ext:djaunt.djaunt-overseer";
+const MOBILE_STATE_REFRESH_MS = 5_000;
 
 // One panel per window; a second open command brings the first one forward at the asked section.
 export class SettingsPanel {
@@ -139,9 +154,14 @@ export class SettingsPanel {
           this.postState();
         }
       }),
+      dependencies.mobileSwitch.onDidChangeState(() => void this.postMobileState()),
+      panel.onDidChangeViewState(() => void this.postMobileState()),
     );
+    const mobileStateTimer = setInterval(() => void this.postMobileState(), MOBILE_STATE_REFRESH_MS);
     panel.onDidDispose(() => {
+      clearInterval(mobileStateTimer);
       SettingsPanel.openPanel = undefined;
+      void dependencies.mobileSwitch.cancelPairing();
       this.disposables.forEach((disposable) => disposable.dispose());
     });
   }
@@ -154,6 +174,24 @@ export class SettingsPanel {
 
   private postState(): void {
     void this.panel.webview.postMessage({ type: "state", state: this.panelState() });
+    void this.postMobileState();
+  }
+
+  private async postMobileState(): Promise<void> {
+    if (!this.panel.visible) {
+      return;
+    }
+    const { mobileSwitch } = this.dependencies;
+    const { state, phones, pairing } = await mobileSwitch.readOverview();
+    if (SettingsPanel.openPanel === this) {
+      void this.panel.webview.postMessage({
+        type: "mobileState",
+        isEnabled: mobileSwitch.isEnabled,
+        stateText: mobileStateText(state),
+        phones,
+        pairing,
+      });
+    }
   }
 
   private panelState(): PanelState {
@@ -199,6 +237,7 @@ export class SettingsPanel {
     ) as Record<OverseerView, boolean>;
     const statusColors = STATUS_COLORS.map((color) => ({ name: color, colorVariable: themeColorVariable(statusColorId(color)) }));
     return {
+      mainFolders: readMainFolders(),
       sessionIcons,
       linkSettings,
       visibleViews,
@@ -230,6 +269,40 @@ export class SettingsPanel {
         return;
       case "setAnalyzerSetting":
         await updateAnalyzerSetting(message.settingName, message.value);
+        return;
+      case "setMobileEnabled":
+        if (typeof message.isEnabled === "boolean") {
+          await this.dependencies.mobileSwitch.setEnabled(message.isEnabled);
+        }
+        return;
+      case "addMainFolder":
+        if (this.dependencies.mobileSwitch.isEnabled) {
+          await addMainFolder();
+        }
+        return;
+      case "removeMainFolder": {
+        const folders = readMainFolders();
+        if (this.dependencies.mobileSwitch.isEnabled && folders.includes(message.folder)) {
+          await saveMainFolders(folders.filter((folder) => folder !== message.folder));
+        }
+        return;
+      }
+      case "removeMobile":
+        await this.dependencies.mobileSwitch.remove();
+        return;
+      case "pairPhone":
+        await this.dependencies.mobileSwitch.pairPhone();
+        return;
+      case "copyPairingLink":
+        await this.dependencies.mobileSwitch.copyPairingLink();
+        return;
+      case "cancelPairing":
+        await this.dependencies.mobileSwitch.cancelPairing();
+        return;
+      case "revokePhone":
+        if (typeof message.phoneId === "string") {
+          await this.dependencies.mobileSwitch.revokePhone(message.phoneId);
+        }
         return;
       case "setSessionStatuses":
         await saveStatuses(parseSessionStatuses(message.statuses));
@@ -278,6 +351,27 @@ export class SettingsPanel {
 
 function readColorCustomizations(): Record<string, unknown> | undefined {
   return vscode.workspace.getConfiguration("workbench").get<Record<string, unknown>>("colorCustomizations");
+}
+
+async function addMainFolder(): Promise<void> {
+  const selection = await vscode.window.showOpenDialog({
+    canSelectFolders: true,
+    canSelectFiles: false,
+    canSelectMany: false,
+    openLabel: "Add folder",
+  });
+  const folder = selection?.[0]?.fsPath;
+  if (!folder) {
+    return;
+  }
+  const folders = readMainFolders();
+  if (!folders.some((existing) => path.win32.relative(existing, folder) === "")) {
+    await saveMainFolders([...folders, folder]);
+  }
+}
+
+async function saveMainFolders(folders: string[]): Promise<void> {
+  await vscode.workspace.getConfiguration("overseer").update(MAIN_FOLDERS_SETTING, folders, vscode.ConfigurationTarget.Global);
 }
 
 async function updateLinkSetting(settingKey: keyof LinkSettings, value: boolean): Promise<void> {
@@ -462,6 +556,8 @@ function panelHtml(nonce: string, cspSource: string, codiconStylesheet: string, 
   input[type="color"]::-webkit-color-swatch { border: none; }
   .general-row { display: flex; align-items: center; gap: 12px; min-height: 32px; }
   .general-row .muted { margin-left: auto; }
+  #main-folders { margin-top: 12px; }
+  #main-folder-list span { flex: 1; overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family); }
   .empty { margin: 0; }
 ${comicCss}
 </style>
@@ -474,6 +570,7 @@ ${comicCss}
     <a href="#jira" data-section="jira">Jira</a>
     <a href="#github" data-section="github">GitHub</a>
     <a href="#analyzer" data-section="analyzer">Analyzer</a>
+    <a href="#mobile" data-section="mobile">Mobile</a>
     <a href="#general" data-section="general">General</a>
   </nav>
   <main>
@@ -538,11 +635,39 @@ ${comicCss}
       </div>
     </section>
 
+    <section id="mobile">
+      <div class="section-head">
+        <h2>Mobile</h2>
+        <button id="remove-mobile">Remove from this computer…</button>
+      </div>
+      <label class="switch"><input type="checkbox" id="mobile-enabled"> Run the Overseer host on this computer</label>
+      <p class="note muted">The host keeps sessions running without VS Code and starts at login. Settings Sync never copies this switch. It needs Windows and Node.js 22 or later.</p>
+      <div class="general-row" role="status">Host: <span id="mobile-state"></span></div>
+      <div id="phones" hidden>
+        <div class="general-row" role="status">Phones: <span id="phone-link"></span></div>
+        <div id="phone-list"></div>
+        <div class="general-row"><button id="pair-phone">Pair a phone…</button><span class="muted">A paired phone can read and control your sessions. It connects over Tailscale only.</span></div>
+        <div id="pairing" hidden>
+          <p class="note muted">Scan this in the Overseer app. <span id="pairing-expires"></span></p>
+          <p class="note"><img id="pairing-qr" alt="Pairing code"></p>
+          <button id="copy-pairing-link">Copy link</button>
+          <button id="cancel-pairing">Cancel pairing</button>
+        </div>
+      </div>
+      <div id="main-folders" hidden>
+        <strong>Project folders</strong>
+        <p class="note muted">Add the folders that hold your projects. A paired phone can start a session in any of those projects and make new folders there.</p>
+        <div id="main-folder-list"></div>
+        <div class="general-row"><button id="add-main-folder">Add folder…</button></div>
+      </div>
+    </section>
+
     <section id="general">
       <div class="section-head"><h2>General</h2></div>
       <label class="switch"><input type="checkbox" id="view-sessions"> Sessions view</label>
       <label class="switch"><input type="checkbox" id="view-terminals"> Terminals view</label>
       <label class="switch"><input type="checkbox" id="view-repos"> Repos view</label>
+      <label class="switch"><input type="checkbox" id="view-usage"> Usage view</label>
       <label class="switch"><input type="checkbox" id="live-status"> Fetch live ticket and PR status</label>
       <label class="switch"><input type="checkbox" id="artifacts-enabled"> Artifact links</label>
       <label class="switch"><input type="checkbox" id="commits-enabled"> Commit links</label>
@@ -801,17 +926,17 @@ ${comicCss}
     );
   }
 
-  const VIEW_CHECKBOXES = { "view-sessions": "sessions", "view-terminals": "terminals", "view-repos": "repos" };
-  for (const [checkboxId, view] of Object.entries(VIEW_CHECKBOXES)) {
-    const checkbox = document.getElementById(checkboxId);
+  const views = ${JSON.stringify(OVERSEER_VIEWS)};
+  for (const view of views) {
+    const checkbox = document.getElementById("view-" + view);
     checkbox.addEventListener("change", () =>
       vscodeApi.postMessage({ type: "setViewVisible", view, isVisible: checkbox.checked }),
     );
   }
 
   function renderVisibleViews(visibleViews) {
-    for (const [checkboxId, view] of Object.entries(VIEW_CHECKBOXES)) {
-      document.getElementById(checkboxId).checked = visibleViews[view];
+    for (const view of views) {
+      document.getElementById("view-" + view).checked = visibleViews[view];
     }
   }
 
@@ -836,6 +961,72 @@ ${comicCss}
       document.getElementById("analyzer-" + settingName).value = String(analyzerSettings[settingName]);
     }
     setSectionEnabled("analyzer-body", analyzerSettings.isAutoEnabled);
+  }
+
+  const mobileBox = document.getElementById("mobile-enabled");
+  mobileBox.addEventListener("change", () => vscodeApi.postMessage({ type: "setMobileEnabled", isEnabled: mobileBox.checked }));
+  document.getElementById("remove-mobile").addEventListener("click", () => vscodeApi.postMessage({ type: "removeMobile" }));
+  document.getElementById("add-main-folder").addEventListener("click", () => vscodeApi.postMessage({ type: "addMainFolder" }));
+
+  function mainFolderRow(folder) {
+    const row = document.createElement("div");
+    row.className = "general-row";
+    const removeButton = document.createElement("button");
+    removeButton.className = "link";
+    removeButton.textContent = "Remove";
+    removeButton.setAttribute("aria-label", "Remove " + folder);
+    removeButton.addEventListener("click", () => vscodeApi.postMessage({ type: "removeMainFolder", folder }));
+    row.append(textSpan("", folder), removeButton);
+    return row;
+  }
+
+  const pairButton = document.getElementById("pair-phone");
+  pairButton.addEventListener("click", () => {
+    pairButton.disabled = true;
+    vscodeApi.postMessage({ type: "pairPhone" });
+  });
+  document.getElementById("copy-pairing-link").addEventListener("click", () => vscodeApi.postMessage({ type: "copyPairingLink" }));
+  document.getElementById("cancel-pairing").addEventListener("click", () => vscodeApi.postMessage({ type: "cancelPairing" }));
+
+  function phoneRow(phone) {
+    const row = document.createElement("div");
+    row.className = "general-row";
+    const revokeButton = document.createElement("button");
+    revokeButton.className = "link";
+    revokeButton.textContent = "Revoke";
+    revokeButton.setAttribute("aria-label", "Revoke " + phone.name);
+    revokeButton.addEventListener("click", () => vscodeApi.postMessage({ type: "revokePhone", phoneId: phone.phoneId }));
+    row.append(textSpan("", phone.name), textSpan("muted", phone.seenText), revokeButton);
+    return row;
+  }
+
+  let shownPhones = "";
+
+  function renderPhones(phonesView, pairing) {
+    document.getElementById("phones").hidden = phonesView === undefined;
+    document.getElementById("pairing").hidden = pairing === undefined;
+    if (phonesView !== undefined) {
+      document.getElementById("phone-link").textContent = phonesView.linkText;
+      pairButton.disabled = !phonesView.canPair || pairing !== undefined;
+      // Rows are kept while nothing changed, so a focused Revoke button keeps its focus.
+      if (JSON.stringify(phonesView.phones) !== shownPhones) {
+        shownPhones = JSON.stringify(phonesView.phones);
+        document.getElementById("phone-list").replaceChildren(...phonesView.phones.map(phoneRow));
+      }
+    }
+    if (pairing === undefined) {
+      document.getElementById("pairing-qr").removeAttribute("src");
+    } else {
+      document.getElementById("pairing-qr").src = pairing.qrImage;
+      document.getElementById("pairing-expires").textContent = pairing.expiresText;
+    }
+  }
+
+  function renderMobileState({ isEnabled, stateText, phones, pairing }) {
+    mobileBox.checked = isEnabled;
+    document.getElementById("main-folders").hidden = !isEnabled;
+    document.getElementById("mobile-state").textContent = stateText;
+    renderPhones(phones, pairing);
   }
 
   let shownStatuses = [];
@@ -1018,6 +1209,10 @@ ${comicCss}
       revealSection(event.data.section);
       return;
     }
+    if (event.data.type === "mobileState") {
+      renderMobileState(event.data);
+      return;
+    }
     if (event.data.type !== "state") {
       return;
     }
@@ -1027,6 +1222,7 @@ ${comicCss}
     renderSessionIcons(state.sessionIcons);
     renderLinkSettings(state.linkSettings);
     renderVisibleViews(state.visibleViews);
+    document.getElementById("main-folder-list").replaceChildren(...state.mainFolders.map(mainFolderRow));
     renderSessionStatuses(state.sessionStatuses, state.statusColors);
     renderProjects(state.projects);
     renderPrStatuses(state.prStatuses);

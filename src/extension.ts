@@ -27,13 +27,17 @@ import { SessionLinkService } from "./sessionLinks";
 import { SessionSummaryService } from "./sessionSummaries";
 import { StoredStatusCache } from "./statusCache";
 import { registerSettingsCommands } from "./settingsCommands";
+import { readMainFolders } from "./mainFolders";
+import { recentFolders } from "./recentFolders";
+import { parseSessionCommands } from "./sessionCommands";
 import { SettingsPanel } from "./settingsPanel";
 import { jiraProjectRefresher, registerStatusCommands } from "./statusCommands";
 import { StatusConfig } from "./statusConfig";
 import {
   AdoptedCliLaunch,
   adoptCliTerminals,
-  findSessionTerminal,
+  cliNameOfRow,
+  isSessionRunningHere,
   matchTerminalsToSessions,
   nextCliAdoptionRetryMs,
   sessionIdOfTerminal,
@@ -41,8 +45,18 @@ import {
 } from "./terminals";
 import { defaultAgyHome } from "./agySessions";
 import { isNonClaudeSession } from "./cliSessions";
+import { hostDir, usualHostDir } from "../host/src/hostEndpoint";
+import { onDidChangeHostedSessions } from "./hostedSessions";
+import { addRowsForHostedSessions } from "./hostedSessionRows";
+import { sidebarSnapshot } from "./sidebarSnapshot";
+import { SnapshotPublisher } from "./snapshotPublisher";
+import { FrontTabPublisher } from "./frontTabPublisher";
+import { TakeOverWatcher } from "./takeOverWatcher";
 import { createGitRootResolver } from "./gitRoots";
 import { registerRepoCommands } from "./repoCommands";
+import { HostLifecycle } from "./hostLifecycle";
+import { startTaskNameFor } from "./hostStartTask";
+import { MobileSwitch } from "./mobileSwitch";
 import { RepoService } from "./repoService";
 import { resolveRepos } from "./repoSet";
 import { COMMIT_DOCUMENT_SCHEME, CommitDocumentProvider, RepoRowDecorations, RepoTreeProvider } from "./repoTree";
@@ -60,9 +74,12 @@ import { PortraitIcons } from "./portraitIcons";
 import { registerSceneEventCommands, SceneEventDirector } from "./sceneEvents";
 import { registerTabSpotlightSync } from "./tabSpotlightSync";
 import { SessionTreeProvider } from "./tree";
+import { UsageMonitor } from "./usageMonitor";
+import { USAGE_PANEL_VIEW_ID, UsagePanelProvider } from "./usagePanel";
+import { UsageReader } from "./usageReader";
 import { ShownSessionTitle, shownSessionTitle } from "./sessionTitle";
 import { doneStatusOf } from "./sessionStatuses";
-import { configuredStatuses, SessionStatusDecorations } from "./sessionStatusView";
+import { configuredStatuses, SessionStatusDecorations, sessionStatusFor } from "./sessionStatusView";
 import { registerWhereAreWeCommands } from "./whereAreWeCommands";
 import { registerWorkspaceCommands } from "./workspaceCommands";
 
@@ -77,6 +94,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const sessionIndex = new SessionIndex(claudeHome, context.globalStorageUri.fsPath, log);
   useCliAdoptionStore(context.workspaceState);
   const liveMonitor = new LiveSessionMonitor(claudeHome, defaultCodexHome(), defaultAgyHome(), log);
+  const usageMonitor = new UsageMonitor(new UsageReader({ claudeHome, codexHome: defaultCodexHome() }), log);
+  const usagePanelProvider = new UsagePanelProvider(context.extensionUri, usageMonitor);
   const registry = new Registry(context.globalState);
   const findIndexedSession = (sessionId: string) =>
     sessionIndex.currentSessions.find((session) => session.sessionId === sessionId);
@@ -220,8 +239,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
     const liveCliIds = liveMonitor.all().filter(isNonClaudeSession).map((cliSession) => cliSession.sessionId);
-    const isShownByTerminal = (sessionId: string): boolean => findSessionTerminal(sessionId) !== undefined;
-    if (await registry.pruneCliAssignments(liveCliIds, isShownByTerminal)) {
+    if (await registry.pruneCliAssignments(liveCliIds, isSessionRunningHere)) {
       refreshTree();
     }
   };
@@ -236,7 +254,27 @@ export function activate(context: vscode.ExtensionContext): void {
     void recordAdoptedCliSessions(adoptCliTerminals(liveMonitor.all())).then(pruneGoneCliAssignments);
     scheduleCliAdoptionRetry();
   };
+  const frontTabPublisher = new FrontTabPublisher((message) => log.appendLine(`[mobile] ${message}`));
+  const snapshotPublisher = new SnapshotPublisher(
+    () => ({
+      ...sidebarSnapshot(treeProvider.groups(), {
+        isRunning: (sessionId) => liveMonitor.get(sessionId) !== undefined || isSessionRunningHere(sessionId),
+        isBusy: (sessionId) => liveMonitor.get(sessionId)?.status === "busy",
+        isReady: (sessionId) => registry.isReady(sessionId),
+        statusName: (sessionId) => sessionStatusFor(registry, sessionId)?.name,
+        cliName: (sessionId) => cliNameOfRow(sessionId, liveMonitor.get(sessionId)),
+      }),
+      recentFolders: recentFolders(
+        (vscode.workspace.workspaceFolders ?? []).map(({ uri }) => uri.fsPath),
+        sessionIndex.currentSessions,
+      ),
+      mainFolders: readMainFolders(),
+      sessionCommands: parseSessionCommands(vscode.workspace.getConfiguration("overseer").get<unknown>("sessionCommands")),
+    }),
+    (message) => log.appendLine(`[mobile] ${message}`),
+  );
   const refreshTree = (): void => {
+    snapshotPublisher.schedule();
     void saveUnorderedSessions();
     treeProvider.refresh();
     terminalTreeProvider.refresh();
@@ -315,6 +353,12 @@ export function activate(context: vscode.ExtensionContext): void {
     refreshTree();
     void sessionAnalyzer.loadMissingTitles(registry.pinnedSessionIds());
   });
+  const showHostedSessions = (): void => {
+    void addRowsForHostedSessions(registry, context.globalState);
+    adoptLiveCliSessions();
+    refreshTree();
+    statusDecorations.refresh();
+  };
   const sessionPreview = new SessionPreview({
     extensionUri: context.extensionUri,
     registry,
@@ -379,14 +423,37 @@ export function activate(context: vscode.ExtensionContext): void {
     refreshTree();
     SettingsPanel.notifyConfigChanged();
   });
+  const mobileSwitch = new MobileSwitch(
+    new HostLifecycle({
+      directory: hostDir(),
+      shippedDir: vscode.Uri.joinPath(context.extensionUri, "dist", "host").fsPath,
+      startTaskName: startTaskNameFor(hostDir(), usualHostDir()),
+      ownerId: context.globalStorageUri.fsPath,
+      log: (message) => log.appendLine(`[mobile] ${message}`),
+    }),
+  );
   const jiraPanelProvider = new JiraPanelProvider(context.extensionUri, jiraService);
   const indexRefreshTimer = setInterval(() => void sessionIndex.refresh(), INDEX_REFRESH_INTERVAL_MS);
 
   context.subscriptions.push(
     log,
     registerTabSpotlightSync(log),
+    mobileSwitch,
+    snapshotPublisher,
+    frontTabPublisher,
+    new TakeOverWatcher((message) => log.appendLine(`[mobile] ${message}`)),
+    onDidChangeHostedSessions(showHostedSessions),
+    onDidChangeHostedSessions(() => void frontTabPublisher.publish()),
+    mobileSwitch.onDidChangeState(() => {
+      snapshotPublisher.schedule();
+      void frontTabPublisher.publish();
+    }),
     sessionIndex,
     liveMonitor,
+    usageMonitor,
+    usagePanelProvider,
+    vscode.window.registerWebviewViewProvider(USAGE_PANEL_VIEW_ID, usagePanelProvider),
+    vscode.commands.registerCommand("overseer.refreshUsage", () => usagePanelProvider.refresh()),
     linkService,
     linkStatusService,
     jiraService,
@@ -459,6 +526,7 @@ export function activate(context: vscode.ExtensionContext): void {
       treeProvider.refresh();
       terminalTreeProvider.refresh();
       repoTreeProvider.refresh();
+      snapshotPublisher.schedule();
     }),
     ...registerCompactHookCommands(context, claudeHome, log),
     commsMonitor,
@@ -543,6 +611,7 @@ export function activate(context: vscode.ExtensionContext): void {
       extensionUri: context.extensionUri,
       statusConfig,
       refreshProjects: jiraProjectRefresher(linkStatusService, statusConfig),
+      mobileSwitch,
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("overseer")) {

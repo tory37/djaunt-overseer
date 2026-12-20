@@ -1,5 +1,6 @@
 import * as esbuild from "esbuild";
 import * as fs from "fs";
+import { buildHost } from "./scripts/buildHost.mjs";
 
 const isWatchMode = process.argv.includes("--watch");
 
@@ -26,6 +27,8 @@ for (const codiconFile of ["codicon.css", "codicon.ttf"]) {
 for (const stale of ["dist/officeView.js", "dist/officeView.js.map"]) {
   fs.rmSync(stale, { force: true });
 }
+
+await buildHost("dist/host");
 
 if (isWatchMode) {
   const context = await esbuild.context(buildOptions);

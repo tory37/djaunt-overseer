@@ -1,0 +1,240 @@
+{
+  "ai": "claude",
+  "transcript": [
+    {
+      "type": "summary",
+      "summary": "Never shown"
+    },
+    {
+      "type": "user",
+      "timestamp": "2026-01-02T03:04:01.000Z",
+      "message": {
+        "role": "user",
+        "content": "Fix the failing test\nin src/app.ts"
+      }
+    },
+    {
+      "type": "user",
+      "timestamp": "2026-01-02T03:04:02.000Z",
+      "message": {
+        "role": "user",
+        "content": "<system-reminder>hidden</system-reminder>"
+      }
+    },
+    {
+      "type": "user",
+      "timestamp": "2026-01-02T03:04:03.000Z",
+      "message": {
+        "role": "user",
+        "content": "A hidden reminder"
+      },
+      "isMeta": true
+    },
+    {
+      "type": "assistant",
+      "timestamp": "2026-01-02T03:04:04.000Z",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "hidden"
+          },
+          {
+            "type": "text",
+            "text": "I'll run it first."
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "Bash",
+            "input": {
+              "command": "npm test",
+              "description": "Run the tests"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "user",
+      "timestamp": "2026-01-02T03:04:05.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_1",
+            "is_error": true,
+            "content": [
+              {
+                "type": "text",
+                "text": "1 failed"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "assistant",
+      "timestamp": "2026-01-02T03:04:06.000Z",
+      "isSidechain": true,
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "A subagent's own chat"
+          }
+        ]
+      }
+    },
+    {
+      "type": "attachment",
+      "timestamp": "2026-01-02T03:04:07.000Z",
+      "attachment": {
+        "type": "queued_command",
+        "commandMode": "prompt",
+        "prompt": "Also check the docs",
+        "origin": {
+          "kind": "human"
+        }
+      }
+    },
+    {
+      "type": "user",
+      "timestamp": "2026-01-02T03:04:08.000Z",
+      "message": {
+        "role": "user",
+        "content": "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>now</command-args>"
+      }
+    },
+    {
+      "type": "user",
+      "timestamp": "2026-01-02T03:04:09.000Z",
+      "message": {
+        "role": "user",
+        "content": "<local-command-stdout>Set model to Opus</local-command-stdout>"
+      }
+    },
+    {
+      "type": "user",
+      "timestamp": "2026-01-02T03:04:10.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "[Request interrupted by user]"
+          }
+        ]
+      }
+    },
+    {
+      "type": "system",
+      "subtype": "compact_boundary",
+      "timestamp": "2026-01-02T03:04:11.000Z",
+      "content": "Conversation compacted"
+    },
+    {
+      "type": "user",
+      "timestamp": "2026-01-02T03:04:12.000Z",
+      "message": {
+        "role": "user",
+        "content": "A summary for the model"
+      },
+      "isCompactSummary": true
+    },
+    {
+      "type": "user",
+      "timestamp": "2026-01-02T03:04:13.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "image",
+            "source": {}
+          },
+          {
+            "type": "text",
+            "text": "What is this?"
+          }
+        ]
+      }
+    }
+  ],
+  "messages": [
+    {
+      "id": "172.0",
+      "atMs": 1767323041000,
+      "kind": "user",
+      "text": "Fix the failing test\nin src/app.ts"
+    },
+    {
+      "id": "729.0",
+      "atMs": 1767323044000,
+      "kind": "assistant",
+      "text": "I'll run it first."
+    },
+    {
+      "id": "729.1",
+      "atMs": 1767323044000,
+      "kind": "toolCall",
+      "callId": "toolu_1",
+      "name": "Bash",
+      "summary": "Run the tests",
+      "input": "{\n  \"command\": \"npm test\",\n  \"description\": \"Run the tests\"\n}"
+    },
+    {
+      "id": "931.0",
+      "atMs": 1767323045000,
+      "kind": "toolResult",
+      "callId": "toolu_1",
+      "isError": true,
+      "text": "1 failed"
+    },
+    {
+      "id": "1280.0",
+      "atMs": 1767323047000,
+      "kind": "user",
+      "text": "Also check the docs"
+    },
+    {
+      "id": "1487.0",
+      "atMs": 1767323048000,
+      "kind": "user",
+      "text": "/review now"
+    },
+    {
+      "id": "1643.0",
+      "atMs": 1767323049000,
+      "kind": "notice",
+      "text": "Set model to Opus"
+    },
+    {
+      "id": "1791.0",
+      "atMs": 1767323050000,
+      "kind": "notice",
+      "text": "[Request interrupted by user]"
+    },
+    {
+      "id": "1912.0",
+      "atMs": 1767323051000,
+      "kind": "notice",
+      "text": "Conversation compacted"
+    },
+    {
+      "id": "2214.0",
+      "atMs": 1767323053000,
+      "kind": "user",
+      "text": "[Image]"
+    },
+    {
+      "id": "2214.1",
+      "atMs": 1767323053000,
+      "kind": "user",
+      "text": "What is this?"
+    }
+  ]
+}

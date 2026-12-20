@@ -20,7 +20,7 @@ import { sessionStatusFor, sessionStatusUri } from "./sessionStatusView";
 import { MarkedStatus } from "./sessionStatuses";
 import type { PortraitIcons } from "./portraitIcons";
 import { hiddenLabelTicketKeys } from "./sessionTitle";
-import { findSessionTerminal } from "./terminals";
+import { findSessionTerminal, isSessionRunningHere } from "./terminals";
 
 export type TreeNode =
   | { kind: "group"; group: SessionGroup }
@@ -203,6 +203,10 @@ export class SessionTreeProvider
     return undefined;
   }
 
+  groups(): SessionGroup[] {
+    return this.currentGroups();
+  }
+
   groupSessionIdsHolding(sessionId: string): string[] {
     const holdingGroup = this.currentGroups().find((group) => group.sessions.some((pinned) => pinned.sessionId === sessionId));
     return holdingGroup?.sessions.map((pinned) => pinned.sessionId) ?? [];
@@ -264,8 +268,7 @@ function groupTreeItem(group: SessionGroup, isCollapsed: boolean, iconColorId: s
 type SessionState = Exclude<SessionIconState, "duplicate" | "compacting" | "ready">;
 
 function sessionState(sessionId: string, liveSession: LiveSession | undefined): SessionState {
-  const hasTerminalHere = findSessionTerminal(sessionId) !== undefined;
-  if (hasTerminalHere) {
+  if (isSessionRunningHere(sessionId)) {
     return liveSession !== undefined && turnStatus(liveSession) === "busy" ? "working" : "running";
   }
   return liveSession === undefined ? "suspended" : "elsewhere";

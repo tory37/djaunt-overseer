@@ -1,0 +1,185 @@
+{
+  "ai": "codex",
+  "transcript": [
+    {
+      "timestamp": "2026-01-02T03:04:01.000Z",
+      "type": "session_meta",
+      "payload": {
+        "id": "019b0000-0000-7000-8000-000000000000",
+        "cwd": "/project"
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:02.000Z",
+      "type": "response_item",
+      "payload": {
+        "type": "message",
+        "role": "developer",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "hidden"
+          }
+        ]
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:03.000Z",
+      "type": "response_item",
+      "payload": {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "<environment_context>hidden</environment_context>"
+          }
+        ]
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:04.000Z",
+      "type": "response_item",
+      "payload": {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "List the files"
+          }
+        ]
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:04.000Z",
+      "type": "event_msg",
+      "payload": {
+        "type": "user_message",
+        "message": "List the files"
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:05.000Z",
+      "type": "response_item",
+      "payload": {
+        "type": "reasoning",
+        "summary": []
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:06.000Z",
+      "type": "response_item",
+      "payload": {
+        "type": "function_call",
+        "call_id": "call_1",
+        "name": "shell",
+        "arguments": "{\"command\":[\"ls\",\"-a\"]}"
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:07.000Z",
+      "type": "response_item",
+      "payload": {
+        "type": "function_call_output",
+        "call_id": "call_1",
+        "output": "{\"output\":\"no such folder\",\"metadata\":{\"exit_code\":2}}"
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:08.000Z",
+      "type": "response_item",
+      "payload": {
+        "type": "custom_tool_call",
+        "call_id": "call_2",
+        "name": "apply_patch",
+        "input": "*** Begin Patch"
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:09.000Z",
+      "type": "response_item",
+      "payload": {
+        "type": "custom_tool_call_output",
+        "call_id": "call_2",
+        "output": "Done"
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:10.000Z",
+      "type": "response_item",
+      "payload": {
+        "type": "message",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "The folder is missing."
+          }
+        ]
+      }
+    },
+    {
+      "timestamp": "2026-01-02T03:04:11.000Z",
+      "type": "event_msg",
+      "payload": {
+        "type": "turn_aborted",
+        "reason": "interrupted"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "id": "663.0",
+      "atMs": 1767323044000,
+      "kind": "user",
+      "text": "List the files"
+    },
+    {
+      "id": "1069.0",
+      "atMs": 1767323046000,
+      "kind": "toolCall",
+      "callId": "call_1",
+      "name": "shell",
+      "summary": "ls -a",
+      "input": "{\n  \"command\": [\n    \"ls\",\n    \"-a\"\n  ]\n}"
+    },
+    {
+      "id": "1268.0",
+      "atMs": 1767323047000,
+      "kind": "toolResult",
+      "callId": "call_1",
+      "isError": true,
+      "text": "no such folder"
+    },
+    {
+      "id": "1436.0",
+      "atMs": 1767323048000,
+      "kind": "toolCall",
+      "callId": "call_2",
+      "name": "apply_patch",
+      "summary": "*** Begin Patch",
+      "input": "*** Begin Patch"
+    },
+    {
+      "id": "1580.0",
+      "atMs": 1767323049000,
+      "kind": "toolResult",
+      "callId": "call_2",
+      "isError": false,
+      "text": "Done"
+    },
+    {
+      "id": "1759.0",
+      "atMs": 1767323050000,
+      "kind": "assistant",
+      "text": "The folder is missing."
+    },
+    {
+      "id": "1876.0",
+      "atMs": 1767323051000,
+      "kind": "notice",
+      "text": "The turn was interrupted."
+    }
+  ]
+}

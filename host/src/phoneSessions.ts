@@ -1,0 +1,409 @@
+import { randomUUID } from "crypto";
+import * as fs from "fs";
+import * as path from "path";
+import { resumeAgyCommand } from "../../src/agyLaunch";
+import { newSessionCommand, quoteForShell } from "../../src/claudeLaunch";
+import {
+  AGY_LAUNCH_ID_PREFIX,
+  cliEnvOf,
+  CODEX_LAUNCH_ID_PREFIX,
+  hostedProgram,
+  isCliLaunchId,
+  loginShellArgs,
+  SESSION_ID_ENV_VAR,
+} from "../../src/cliProgram";
+import { NEW_CODEX_SESSION_COMMAND, resumeCodexCommand } from "../../src/codexLaunch";
+import { resolveLoginShell } from "../../src/loginShell";
+import { isProcessAlive } from "../../src/processTable";
+import { promptParameters } from "../../src/sessionCommands";
+import { Transcript } from "./chatReader";
+import { HostRefusal } from "./hostConnection";
+import { PublishedSnapshot } from "./hostFiles";
+import { HostSession } from "./hostSession";
+import { LiveSessionWatch } from "./liveSessionWatch";
+import { PhoneAsks } from "./phoneAsks";
+import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, StartOptions } from "./phoneProtocol";
+import { safeFileName } from "./phoneUploads";
+import { findProjectFolders, isLocalFolder, ProjectFolders } from "./projectFolders";
+import { typePrompt, withoutKeyPresses } from "./promptTyping";
+import { HostedSession, isSessionId, SnapshotSession } from "./protocol";
+import { SessionHost } from "./sessionHost";
+import { TranscriptFiles } from "./transcriptFiles";
+
+const ESCAPE = "\x1b";
+const EXIT_COMMAND = "/exit";
+const EXIT_PROBE_WAIT_MS = 2_000;
+const EXIT_WAIT_MS = 8_000;
+const MAX_NAME_CHARS = 100;
+// Windows takes about 32,000 characters in one command line.
+const MAX_FIRST_PROMPT_CHARS = 8_000;
+const MAX_PROMPT_CHARS = 100_000;
+const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
+const NEW_SESSION_TITLES: Record<PhoneAi, string> = { claude: "New session", codex: "GPT", agy: "Antigravity" };
+
+export interface PhoneSessionsOptions {
+  host: SessionHost;
+  asks: PhoneAsks;
+  watch: LiveSessionWatch;
+  transcripts: TranscriptFiles;
+  snapshot: () => PublishedSnapshot | undefined;
+  launchEnvironment: Record<string, string>;
+  installedClis: () => Promise<PhoneAi[]>;
+  agyCommand: () => Promise<string | undefined>;
+  takeOverOf: (sessionId: string, isHosted: boolean) => PhoneTakeOver | undefined;
+}
+
+export interface ResumePlan {
+  transcriptFile: string;
+  folder: string;
+  cliCommand: string;
+}
+
+// Git Bash rewrites an argument that looks like a path before it starts a Windows program. A space in front stops that,
+// but a slash command must come first in its prompt, and there a doubled slash gives the single one back.
+function firstPromptArgument(prompt: string): string {
+  const isRewritable = process.platform === "win32" && prompt.includes("/");
+  if (isRewritable && prompt.lastIndexOf("/") === 0) {
+    return quoteForShell(`/${prompt}`);
+  }
+  return quoteForShell(isRewritable || prompt.startsWith("-") ? ` ${prompt}` : prompt);
+}
+
+function nameFrom(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  const isNameAllowed = typeof value === "string" && value.length <= MAX_NAME_CHARS && !CONTROL_CHARACTER.test(value) && !value.startsWith("-");
+  if (!isNameAllowed) {
+    throw new PhoneError("badRequest", `A name is one line of up to ${MAX_NAME_CHARS} characters and doesn't start with a dash`);
+  }
+  return value;
+}
+
+export function promptFrom(value: unknown, maxChars = MAX_PROMPT_CHARS): string {
+  const prompt = typeof value === "string" ? withoutKeyPresses(value).trim() : "";
+  if (prompt === "" || prompt.length > maxChars) {
+    throw new PhoneError("badRequest", `A prompt is text of up to ${maxChars} characters`);
+  }
+  return prompt;
+}
+
+// A permit is the asking phone's. It is aborted when that phone is cut off, and nothing it asked for happens after that.
+export class PhoneSessions {
+  private readonly typingBySession = new Map<HostSession, Promise<unknown>>();
+
+  constructor(private readonly options: PhoneSessionsOptions) {}
+
+  list(): PhoneSession[] {
+    const snapshot = this.options.snapshot();
+    const hostedById = new Map(this.options.host.hostedSessions().map((hosted) => [this.options.watch.currentIdOf(hosted), hosted]));
+    const savedById = new Map(snapshot?.sessions.map((saved) => [saved.sessionId, saved]));
+    const listed = new Map<string, PhoneSession>();
+    for (const { title, sessionIds } of snapshot?.groups ?? []) {
+      for (const sessionId of sessionIds) {
+        const saved = savedById.get(sessionId);
+        if (saved !== undefined && isSessionId(sessionId) && !listed.has(sessionId)) {
+          listed.set(sessionId, this.describe(sessionId, saved, title, hostedById.get(sessionId)));
+        }
+      }
+    }
+    for (const [sessionId, hosted] of hostedById) {
+      if (!listed.has(sessionId)) {
+        listed.set(sessionId, this.describe(sessionId, undefined, null, hosted));
+      }
+    }
+    return [...listed.values()];
+  }
+
+  find(sessionId: string): PhoneSession {
+    const session = this.list().find((listed) => listed.sessionId === sessionId || listed.launchId === sessionId);
+    if (session === undefined) {
+      throw new PhoneError("notFound", "There is no such session");
+    }
+    return session;
+  }
+
+  transcriptOf(sessionId: string): Promise<Transcript | undefined> {
+    const session = this.find(sessionId);
+    return this.options.transcripts.find(session.ai, session.sessionId);
+  }
+
+  hostSessionOf(sessionId: string): HostSession {
+    return this.options.host.sessionOf(this.hostedIdOf(this.find(sessionId)));
+  }
+
+  async startOptions(): Promise<StartOptions> {
+    const commands = this.options.snapshot()?.sessionCommands ?? [];
+    return {
+      folders: this.recentFolders(),
+      ...(await this.projectFolders()),
+      ais: await this.options.installedClis(),
+      commands: commands.map(({ name, prompt }) => ({ name, prompt, parameters: promptParameters(prompt) })),
+    };
+  }
+
+  async prompt(sessionId: string, value: unknown, permit: AbortSignal): Promise<void> {
+    const prompt = promptFrom(value);
+    const hostSession = this.hostSessionOf(sessionId);
+    const isSent = await this.typeInTurn(hostSession, prompt, permit);
+    permit.throwIfAborted();
+    if (!isSent && this.options.asks.isWaiting(hostSession)) {
+      throw new PhoneError("notAtPrompt", "Claude is waiting for an answer. Answer it first.");
+    }
+    if (!isSent) {
+      throw new PhoneError("notAtPrompt", "The session isn't waiting for a prompt. Open its terminal to see what it asks.");
+    }
+  }
+
+  stopTurn(sessionId: string): void {
+    this.hostSessionOf(sessionId).type(ESCAPE);
+  }
+
+  async suspend(sessionId: string, permit: AbortSignal): Promise<void> {
+    const hostedId = this.hostedIdOf(this.find(sessionId));
+    const hostSession = this.options.host.sessionOf(hostedId);
+    const isAskedToExit = await this.typeInTurn(hostSession, EXIT_COMMAND, permit, EXIT_PROBE_WAIT_MS);
+    permit.throwIfAborted();
+    if (isAskedToExit) {
+      await Promise.race([hostSession.ended, new Promise((resolve) => setTimeout(resolve, EXIT_WAIT_MS).unref())]);
+    }
+    if (!hostSession.isStopping) {
+      hostSession.end();
+    }
+    await hostSession.ended;
+  }
+
+  async resume(sessionId: string, permit: AbortSignal): Promise<void> {
+    await this.options.watch.check();
+    const session = this.find(sessionId);
+    if (session.state !== "suspended") {
+      throw new PhoneError("alreadyRunning", "The session is already running");
+    }
+    const plan = await this.planResume(session);
+    permit.throwIfAborted();
+    await this.launchResumed(session, plan, "", permit);
+  }
+
+  async planResume(session: PhoneSession): Promise<ResumePlan> {
+    const transcript = await this.options.transcripts.find(session.ai, session.sessionId);
+    if (transcript === undefined) {
+      throw new PhoneError("notFound", "The session has no saved chat to resume");
+    }
+    const folder = (await this.options.transcripts.folderOf(transcript)) ?? session.folder;
+    if (folder === null || !isLocalFolder(folder)) {
+      throw new PhoneError("folderMissing", "The session's folder is gone");
+    }
+    return { transcriptFile: transcript.file, folder, cliCommand: await this.resumeCommand(session) };
+  }
+
+  async launchResumed({ sessionId, ai, title }: PhoneSession, plan: ResumePlan, extraOptions: string, permit: AbortSignal): Promise<void> {
+    this.freeHostedId(sessionId);
+    await this.launch({ sessionId, ai, name: title, folder: plan.folder, cliCommand: `${plan.cliCommand}${extraOptions}` }, permit);
+  }
+
+  async start(request: Record<string, unknown>, permit: AbortSignal): Promise<string> {
+    const { folder, newFolder, cli, prompt } = request;
+    const name = nameFrom(request.name);
+    const firstPrompt = prompt === undefined || prompt === null || prompt === "" ? undefined : promptFrom(prompt, MAX_FIRST_PROMPT_CHARS);
+    if (!isPhoneAi(cli)) {
+      throw new PhoneError("badRequest", "The AI is claude, codex or agy");
+    }
+    const isFolderNew = newFolder !== undefined && newFolder !== null;
+    const offeredFolder = isFolderNew ? undefined : await this.requireOffered(folder);
+    if (!(await this.options.installedClis()).includes(cli)) {
+      throw new PhoneError("cliNotInstalled", "That AI isn't installed on the computer");
+    }
+    const { sessionId, cliCommand } = await this.newLaunch(cli, name, firstPrompt);
+    if (offeredFolder !== undefined) {
+      await this.launch({ sessionId, ai: cli, name, folder: offeredFolder, cliCommand }, permit);
+      return sessionId;
+    }
+    const madeFolder = await this.makeFolder(newFolder, permit);
+    try {
+      await this.launch({ sessionId, ai: cli, name, folder: madeFolder, cliCommand }, permit);
+    } catch (error) {
+      // Only an empty folder goes, so the same name works again.
+      await fs.promises.rmdir(madeFolder).catch(() => undefined);
+      throw error;
+    }
+    return sessionId;
+  }
+
+  private describe(sessionId: string, saved: SnapshotSession | undefined, group: string | null, hosted: HostedSession | undefined): PhoneSession {
+    const ai = hosted?.cli ?? saved?.cli;
+    const phoneAi = isPhoneAi(ai) ? ai : "claude";
+    const isLaunchIdKept = hosted !== undefined && isCliLaunchId(hosted.launchId);
+    const takeOver = this.options.takeOverOf(sessionId, hosted !== undefined);
+    return {
+      sessionId,
+      ...(isLaunchIdKept ? { launchId: hosted.launchId } : {}),
+      title: saved?.title ?? hosted?.name ?? NEW_SESSION_TITLES[phoneAi],
+      group,
+      status: saved?.status ?? null,
+      ai: phoneAi,
+      folder: hosted?.cwd ?? saved?.folder ?? null,
+      state: this.stateOf(sessionId, saved, hosted !== undefined),
+      isHosted: hosted !== undefined,
+      ...(hosted !== undefined && this.options.asks.isWaiting(this.options.host.sessionOf(hosted.sessionId)) ? { needsAnswer: true } : {}),
+      ...(takeOver === undefined ? {} : { takeOver }),
+    };
+  }
+
+  // The sidebar's states hold only while the VS Code window that sent them is open.
+  private stateOf(sessionId: string, saved: SnapshotSession | undefined, isHosted: boolean): PhoneSession["state"] {
+    const publisherPid = this.options.snapshot()?.publisherPid;
+    const sidebarState = publisherPid !== undefined && isProcessAlive(publisherPid) ? saved?.state : undefined;
+    const liveStatus = this.options.watch.statusOf(sessionId);
+    const isRunning = isHosted || liveStatus !== undefined || (sidebarState !== undefined && sidebarState !== "suspended");
+    if (!isRunning) {
+      return "suspended";
+    }
+    if (liveStatus === "busy" || (liveStatus === undefined && sidebarState === "working")) {
+      return "working";
+    }
+    const isReady = sidebarState === undefined ? this.options.watch.isReady(sessionId) : sidebarState === "ready";
+    return isReady ? "ready" : "idle";
+  }
+
+  private hostedIdOf(session: PhoneSession): string {
+    const { host, watch } = this.options;
+    const hosted = host.hostedSessions().find((candidate) => watch.currentIdOf(candidate) === session.sessionId);
+    if (hosted === undefined) {
+      throw session.state === "suspended"
+        ? new PhoneError("notRunning", "The session is suspended. Resume it first.")
+        : new PhoneError("notHosted", "The session runs outside the host, so the phone can only read it");
+    }
+    return hosted.sessionId;
+  }
+
+  private recentFolders(): string[] {
+    return (this.options.snapshot()?.recentFolders ?? []).filter(isLocalFolder);
+  }
+
+  private projectFolders(): Promise<ProjectFolders> {
+    return findProjectFolders(this.options.snapshot()?.mainFolders ?? []);
+  }
+
+  private async requireOffered(folder: unknown): Promise<string> {
+    const isOffered = typeof folder === "string" && (this.recentFolders().includes(folder) || (await this.projectFolders()).projects.includes(folder));
+    if (!isOffered) {
+      throw new PhoneError("folderNotOffered", "Pick one of the offered folders");
+    }
+    return folder;
+  }
+
+  private async makeFolder(newFolder: unknown, permit: AbortSignal): Promise<string> {
+    const { place, name } = (newFolder ?? {}) as { place?: unknown; name?: unknown };
+    if (typeof name !== "string" || safeFileName(name) !== name || /^[-.$]/.test(name)) {
+      throw new PhoneError("badRequest", "Windows can't use that folder name");
+    }
+    if (typeof place !== "string" || !(await this.projectFolders()).places.includes(place)) {
+      throw new PhoneError("folderNotOffered", "Pick one of the offered places");
+    }
+    permit.throwIfAborted();
+    const folder = path.join(place, name);
+    try {
+      await fs.promises.mkdir(folder);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new PhoneError("folderExists", "There already is a folder with that name");
+      }
+      throw new PhoneError("folderNotMade", "The computer couldn't make that folder");
+    }
+    return folder;
+  }
+
+  // An Enter typed after Claude asks something could answer it, so a new question stops the typing.
+  private typeInTurn(hostSession: HostSession, prompt: string, permit: AbortSignal, probeWaitMs?: number): Promise<boolean> {
+    return this.inTurn(hostSession, async () => {
+      const askCount = hostSession.askCount;
+      const signal = {
+        get aborted(): boolean {
+          return permit.aborted || hostSession.askCount !== askCount;
+        },
+      };
+      return !this.options.asks.isWaiting(hostSession) && typePrompt({ session: hostSession, signal }, prompt, probeWaitMs);
+    });
+  }
+
+  private async inTurn<Result>(hostSession: HostSession, work: () => Promise<Result>): Promise<Result> {
+    const earlier = this.typingBySession.get(hostSession) ?? Promise.resolve();
+    const turn = earlier.catch(() => undefined).then(work);
+    this.typingBySession.set(hostSession, turn);
+    try {
+      return await turn;
+    } finally {
+      if (this.typingBySession.get(hostSession) === turn) {
+        this.typingBySession.delete(hostSession);
+      }
+    }
+  }
+
+  // After /clear the host still runs the new session under the old one's id, which the old one needs back to resume.
+  private freeHostedId(sessionId: string): void {
+    const { host, watch } = this.options;
+    const holder = host.hostedSessions().find((hosted) => hosted.sessionId === sessionId);
+    if (holder !== undefined && watch.currentIdOf(holder) !== sessionId) {
+      host.renameSession(sessionId, watch.currentIdOf(holder));
+    }
+  }
+
+  private async resumeCommand({ ai, sessionId }: PhoneSession): Promise<string> {
+    const commands: Record<PhoneAi, () => Promise<string | undefined>> = {
+      claude: async () => `claude --resume ${quoteForShell(sessionId)}`,
+      codex: async () => resumeCodexCommand(sessionId),
+      agy: async () => resumeAgyCommand(await this.requireAgyCommand(), sessionId),
+    };
+    const command = await commands[ai]();
+    if (command === undefined) {
+      throw new PhoneError("notFound", "The session can't be resumed");
+    }
+    return command;
+  }
+
+  private async newLaunch(ai: PhoneAi, name: string | undefined, prompt: string | undefined): Promise<{ sessionId: string; cliCommand: string }> {
+    const promptArgument = prompt === undefined ? "" : ` ${firstPromptArgument(prompt)}`;
+    switch (ai) {
+      case "claude": {
+        const sessionId = randomUUID();
+        return { sessionId, cliCommand: `${newSessionCommand(sessionId, name, undefined)}${promptArgument}` };
+      }
+      case "codex":
+        return { sessionId: `${CODEX_LAUNCH_ID_PREFIX}${randomUUID()}`, cliCommand: `${NEW_CODEX_SESSION_COMMAND}${promptArgument}` };
+      case "agy": {
+        const promptFlag = prompt === undefined ? "" : " -i";
+        const cliCommand = `${await this.requireAgyCommand()}${promptFlag}${promptArgument}`;
+        return { sessionId: `${AGY_LAUNCH_ID_PREFIX}${randomUUID()}`, cliCommand };
+      }
+    }
+  }
+
+  private async requireAgyCommand(): Promise<string> {
+    const agyCommand = await this.options.agyCommand();
+    if (agyCommand === undefined) {
+      throw new PhoneError("cliNotInstalled", "Antigravity isn't installed on the computer");
+    }
+    return agyCommand;
+  }
+
+  private async launch(
+    start: { sessionId: string; ai: PhoneAi; name: string | undefined; folder: string; cliCommand: string },
+    permit: AbortSignal,
+  ): Promise<void> {
+    const { sessionId, ai, name, folder, cliCommand } = start;
+    const loginShell = resolveLoginShell(process.platform, process.env, fs.existsSync);
+    if (loginShell === undefined) {
+      throw new PhoneError("cliNotInstalled", "Git Bash isn't installed on the computer");
+    }
+    const cli = ai === "claude" ? undefined : ai;
+    const env = { ...this.options.launchEnvironment, ...cliEnvOf(cli), [SESSION_ID_ENV_VAR]: sessionId };
+    try {
+      await this.options.host.startSession({ sessionId, cli, name, cwd: folder, ...hostedProgram(loginShell, loginShellArgs(cliCommand), env) }, permit);
+    } catch (error) {
+      if (error instanceof HostRefusal && error.reason === "alreadyRunning") {
+        throw new PhoneError("alreadyRunning", "The session is already running");
+      }
+      throw error;
+    }
+  }
+}

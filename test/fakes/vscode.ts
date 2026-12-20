@@ -44,9 +44,14 @@ export class Uri {
 }
 
 export const ConfigurationTarget = { Global: 1 };
+export const ProgressLocation = { Window: 10 };
 export const StatusBarAlignment = { Left: 1, Right: 2 };
 
 export class ThemeColor {
+  constructor(readonly id: string) {}
+}
+
+export class ThemeIcon {
   constructor(readonly id: string) {}
 }
 
@@ -69,7 +74,27 @@ export class FakeStatusBarItem {
 }
 export const QuickPickItemKind = { Separator: -1 };
 
+const terminalOpen = new EventEmitter<unknown>();
+const terminalClose = new EventEmitter<unknown>();
+
+export class FakeTerminal {
+  readonly typed: string[] = [];
+  readonly processId = Promise.resolve(undefined);
+  constructor(readonly creationOptions: unknown) {}
+  show(): void {}
+  sendText(text: string): void {
+    this.typed.push(text);
+  }
+  dispose(): void {
+    window.terminals = window.terminals.filter((terminal) => terminal !== this);
+    terminalClose.fire(this);
+  }
+}
+
 const configChange = new EventEmitter<{ affectsConfiguration: (key: string) => boolean }>();
+
+const activeTerminalChange = new EventEmitter<unknown>();
+const windowStateChange = new EventEmitter<{ focused: boolean; active: boolean }>();
 
 const extensionsChange = new EventEmitter<void>();
 
@@ -90,19 +115,36 @@ export const fake = {
   commands: [] as { command: string; args: unknown[] }[],
   registered: new Map<string, (...args: unknown[]) => unknown>(),
   warned: [] as string[],
+  errors: [] as string[],
+  warningAnswer: undefined as string | undefined,
+  createdTerminals: [] as unknown[],
   statusBarItems: [] as FakeStatusBarItem[],
   setSetting(key: string, value: unknown): void {
     this.settings.set(key, value);
     configChange.fire({ affectsConfiguration: (changed) => key === changed || key.startsWith(`${changed}.`) });
   },
+  setActiveTerminal(terminal: unknown): void {
+    window.activeTerminal = terminal;
+    activeTerminalChange.fire(terminal);
+  },
+  setWindowState(state: { focused: boolean; active: boolean }): void {
+    window.state = state;
+    windowStateChange.fire(state);
+  },
   reset(): void {
     this.extensions.clear();
+    window.activeTerminal = undefined;
+    window.state = { focused: true, active: true };
     this.opened = [];
     this.shown = [];
     this.settings.clear();
     this.commands = [];
     this.registered.clear();
     this.warned = [];
+    this.errors = [];
+    this.warningAnswer = undefined;
+    this.createdTerminals = [];
+    window.terminals = [];
     this.statusBarItems = [];
   },
 };
@@ -132,6 +174,7 @@ export const extensions = {
 };
 
 export const env = {
+  clipboard: { writeText: async (_text: string): Promise<void> => undefined },
   openExternal: async (uri: Uri) => {
     fake.opened.push(uri.toString());
     return true;
@@ -139,14 +182,34 @@ export const env = {
 };
 
 export const window = {
+  terminals: [] as unknown[],
   showInformationMessage: async (message: string) => {
     fake.shown.push(message);
     return undefined;
   },
   showWarningMessage: async (message: string) => {
     fake.warned.push(message);
+    return fake.warningAnswer;
+  },
+  showErrorMessage: async (message: string) => {
+    fake.errors.push(message);
     return undefined;
   },
+  state: { focused: true, active: true },
+  activeTerminal: undefined as unknown,
+  onDidChangeActiveTerminal: activeTerminalChange.event,
+  onDidChangeWindowState: windowStateChange.event,
+  withProgress: async <T>(_options: unknown, work: () => Promise<T>) => work(),
+  activeTextEditor: undefined as unknown,
+  tabGroups: { activeTabGroup: { viewColumn: 2 }, all: [] as unknown[] },
+  createTerminal: (options: unknown) => {
+    const terminal = new FakeTerminal(options);
+    fake.createdTerminals.push(options);
+    window.terminals.push(terminal);
+    return terminal;
+  },
+  onDidOpenTerminal: terminalOpen.event,
+  onDidCloseTerminal: terminalClose.event,
   createStatusBarItem: () => {
     const statusBarItem = new FakeStatusBarItem();
     fake.statusBarItems.push(statusBarItem);

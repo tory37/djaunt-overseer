@@ -5,7 +5,8 @@ import { PinnedSession, pinnedSessionTitle } from "./grouping";
 import * as path from "path";
 import { displayTitle, SessionMeta } from "./indexer";
 import { tildePath } from "./paths";
-import { LiveSessionMonitor, resolveCliBinary } from "./liveSessions";
+import { resolveAgyCommand, resolveCliBinary } from "./cliBinaries";
+import { LiveSessionMonitor } from "./liveSessions";
 import { AGY_BINARY_NAME, aiChoice, cachedForMs, detectInstalledClis, InstalledClis, SessionAi, sessionAiName } from "./aiChoice";
 import { paneRunningPid, readPidChain, readTmuxPanes, readTty, TmuxPane } from "./processLocation";
 import { pickSession } from "./quickPick";
@@ -16,25 +17,30 @@ import { SessionIndex } from "./sessionIndex";
 import { SessionSummaryService } from "./sessionSummaries";
 import {
   attachBackgroundSession,
+  attachHostedSession,
   attachTmuxPane,
   findSessionTerminal,
   findTerminalByPid,
   isNonClaudeRow,
+  isSessionRunningHere,
+  killSession,
   openShellTerminal,
   resumeAgySession,
   resumeCodexSession,
   resumeSession,
   sendSlashCommand,
+  sessionKeyboard,
   startNewAgySession,
   startNewCodexSession,
   startNewSession,
 } from "./terminals";
 import { withoutNonClaudeSessions } from "./codexLaunch";
-import { agyWindowsInstallPath, newAgySessionCommand } from "./agyLaunch";
+import { newAgySessionCommand } from "./agyLaunch";
 import { isAgySession } from "./agyTranscript";
 import { isCodexSession } from "./codexRollout";
 import { LiveSession } from "./liveParse";
 import { RepoTreeNode } from "./repoTree";
+import { recentFolders } from "./recentFolders";
 import { fillPrompt, parseSessionCommands, promptParameters } from "./sessionCommands";
 import { AnalyzerMode } from "./analyzerDigest";
 import { analyzerFlagRecordOf, analyzerFlagsFile, flagJsonLine, recentUsageOf } from "./analyzerFlags";
@@ -93,7 +99,6 @@ const installedClis = cachedForMs(
   INSTALLED_CLIS_TTL_MS,
   Date.now,
 );
-const RECENT_DIRECTORY_LIMIT = 12;
 const USAGE_TAIL_BYTES = 64 * 1024;
 
 // Claude resolves each alias to the latest model in that family.
@@ -253,7 +258,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
 
   // A session already running outside this window must not be resumed again: two processes would append to one transcript.
   const openSession = async (meta: SessionMeta): Promise<void> => {
-    const openTerminal = findSessionTerminal(meta.sessionId);
+    const openTerminal = findSessionTerminal(meta.sessionId) ?? (await attachHostedSession(meta.sessionId, displayTitle(meta), log));
     if (openTerminal) {
       openTerminal.show();
       return;
@@ -366,14 +371,8 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
 
   const pickDirectory = async (groupDirectories: string[], pickTitle: string): Promise<string | undefined> => {
     const workspaceDirectories = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
-    const recentDirectories = sessionIndex.currentSessions
-      .map((session) => session.resumeCwd ?? session.startCwd)
-      .filter((directory) => fs.existsSync(directory));
-    const uniqueDirectories = [...new Set([...groupDirectories, ...workspaceDirectories, ...recentDirectories])].slice(
-      0,
-      RECENT_DIRECTORY_LIMIT,
-    );
-    const directoryItems: DirectoryPickItem[] = uniqueDirectories.map((directory) => ({
+    const directories = recentFolders([...groupDirectories, ...workspaceDirectories], sessionIndex.currentSessions);
+    const directoryItems: DirectoryPickItem[] = directories.map((directory) => ({
       label: path.basename(directory),
       description: tildePath(directory),
       directory,
@@ -416,8 +415,9 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
   const applyName = async (pinned: PinnedSession, newName: string): Promise<void> => {
     await registry.setLabel(pinned.sessionId, newName);
     await registry.setTitleLocked(pinned.sessionId, true);
-    const terminal = findSessionTerminal(pinned.sessionId);
-    if (terminal === undefined) {
+    const terminal = findSessionTerminal(pinned.sessionId) ?? (await attachHostedSession(pinned.sessionId, newName, log));
+    const keyboard = sessionKeyboard(pinned.sessionId);
+    if (terminal === undefined || keyboard === undefined) {
       return;
     }
     terminal.show();
@@ -431,20 +431,22 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       );
       return;
     }
-    await sendSlashCommand(terminal, `/rename ${newName.replace(/[\r\n]+/g, " ")}`);
+    await sendSlashCommand(keyboard, `/rename ${newName.replace(/[\r\n]+/g, " ")}`);
   };
 
   // Busy sessions are skipped because Claude drops input typed while it works.
   const sendToIdleSessions = async (sessions: PinnedSession[], slashCommand: string): Promise<void> => {
-    const idleTerminals = withoutNonClaudeSessions(sessions, isNonClaudeRowId)
+    const idleSessions = withoutNonClaudeSessions(sessions, isNonClaudeRowId)
       .filter((pinned) => pinned.terminal === undefined)
       .filter((pinned) => liveMonitor.get(pinned.sessionId)?.status !== "busy")
-      .map((pinned) => findSessionTerminal(pinned.sessionId))
-      .filter(isDefined);
-    if (idleTerminals.length === 1) {
-      idleTerminals[0].show();
+      .filter((pinned) => isSessionRunningHere(pinned.sessionId));
+    if (idleSessions.length === 1) {
+      const [{ sessionId }] = idleSessions;
+      const terminal = findSessionTerminal(sessionId) ?? (await attachHostedSession(sessionId, pinnedSessionTitle(idleSessions[0]), log));
+      terminal?.show();
     }
-    await Promise.all(idleTerminals.map((terminal) => sendSlashCommand(terminal, slashCommand)));
+    const keyboards = idleSessions.map((pinned) => sessionKeyboard(pinned.sessionId)).filter(isDefined);
+    await Promise.all(keyboards.map((keyboard) => sendSlashCommand(keyboard, slashCommand)));
   };
 
   const pickModel = async (): Promise<string | undefined> => {
@@ -480,6 +482,11 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
   // A click runs before the tree's selection updates, so look the session up by id, not in the selection.
   const findPinnedSession = (sessionId: string): PinnedSession | undefined =>
     pinnedSessions().find((pinned) => pinned.sessionId === sessionId);
+
+  const rowTitle = (sessionId: string): string => {
+    const pinned = findPinnedSession(sessionId);
+    return pinned === undefined ? shownTitle(sessionId).text : pinnedSessionTitle(pinned);
+  };
 
   const openTerminalSession = async (pinned: PinnedSession): Promise<void> => {
     if (pinned.terminal === undefined) {
@@ -559,8 +566,9 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       }
       terminalToRefocus?.show(false);
     }),
-    vscode.commands.registerCommand("overseer.focusSession", (sessionId: string) => {
-      findSessionTerminal(sessionId)?.show();
+    vscode.commands.registerCommand("overseer.focusSession", async (sessionId: string) => {
+      const terminal = findSessionTerminal(sessionId) ?? (await attachHostedSession(sessionId, rowTitle(sessionId), log));
+      terminal?.show();
     }),
     vscode.commands.registerCommand("overseer.resumeSession", async (clickedNode?: TreeNode) => {
       for (const sessionNode of selectedSessionNodes(clickedNode)) {
@@ -587,14 +595,18 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       const liveSessions = await liveMonitor.refresh();
       for (const sessionNode of selectedSessionNodes(clickedNode)) {
         const sessionId = sessionNode.pinned.sessionId;
-        const terminal = findSessionTerminal(sessionId);
-        const liveSession = liveSessions.get(sessionId);
-        if (terminal !== undefined) {
-          terminal.dispose();
-        } else if (liveSession?.pid !== undefined && liveSession.kind !== "background") {
-          killProcess(liveSession.pid, log);
+        const isKilled = await killSession(sessionId, pinnedSessionTitle(sessionNode.pinned), () => {
+          const terminal = findSessionTerminal(sessionId);
+          const liveSession = liveSessions.get(sessionId);
+          if (terminal !== undefined) {
+            terminal.dispose();
+          } else if (liveSession?.pid !== undefined && liveSession.kind !== "background") {
+            killProcess(liveSession.pid, log);
+          }
+        });
+        if (isKilled) {
+          await registry.unpin(sessionId);
         }
-        await registry.unpin(sessionId);
       }
     }),
     // The row stays, now closed, so Open Terminal can start the shell again.
@@ -686,7 +698,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
         await renameSession(pinned);
         return;
       }
-      const sessionTerminal = findSessionTerminal(sessionId);
+      const sessionTerminal = findSessionTerminal(sessionId) ?? (await attachHostedSession(sessionId, rowTitle(sessionId), log));
       if (sessionTerminal !== undefined) {
         sessionPreview.close();
         sessionTerminal.show();
@@ -893,16 +905,6 @@ export async function openRepoInSourceControl(repoRoot: string, log: vscode.Outp
     log.appendLine(`Can't open ${repoRoot} in Source Control: ${String(error)}`);
     void vscode.window.showErrorMessage(`Overseer: can't open ${tildePath(repoRoot)} in Source Control. Is the Git extension on?`);
   }
-}
-
-// Undefined when agy is neither on PATH nor at its Windows install path.
-async function resolveAgyCommand(): Promise<string | undefined> {
-  const isOnPath = await resolveCliBinary(AGY_BINARY_NAME).then(() => true, () => false);
-  if (isOnPath) {
-    return newAgySessionCommand(undefined);
-  }
-  const installPath = agyWindowsInstallPath(process.platform, process.env);
-  return installPath !== undefined && fs.existsSync(installPath) ? newAgySessionCommand(installPath) : undefined;
 }
 
 async function pickSessionAi(installed: InstalledClis, startDirectory: string): Promise<SessionAi | undefined> {

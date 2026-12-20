@@ -27,7 +27,7 @@ import {
   recentConversation,
   shownPreviewLinks,
 } from "./sessionPreviewModel";
-import { activeEditorColumn } from "./terminals";
+import { activeEditorColumn, isSessionHosted } from "./terminals";
 
 export const SESSION_PREVIEW_VIEW_TYPE = "overseer.sessionPreview";
 const MAX_PREVIEW_COMMITS = 20;
@@ -248,7 +248,7 @@ export class SessionPreview implements vscode.Disposable {
       title: sessionTitle(sessionId),
       lastActive: meta === undefined ? undefined : formatAge(meta.lastActivityMs),
       place: meta === undefined ? "" : sessionSubtitle(meta),
-      ...previewRunState(liveMonitor.get(sessionId)),
+      ...previewRunState(liveMonitor.get(sessionId), isSessionHosted(sessionId)),
       summary:
         summary === undefined
           ? undefined

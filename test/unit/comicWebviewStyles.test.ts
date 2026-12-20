@@ -9,6 +9,7 @@ import {
   comicPreviewCss,
   comicSessionCss,
   comicSettingsCss,
+  comicUsageCss,
 } from "../../src/comicWebviewStyles";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -39,6 +40,7 @@ function topLevelSelectors(css: string): string[] {
 describe.each([
   ["Session", comicSessionCss],
   ["Connect", comicConnectCss],
+  ["Usage", comicUsageCss],
   ["Conversation", comicConversationCss],
   ["Jira", comicJiraCss],
   ["History", comicHistoryCss],

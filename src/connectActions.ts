@@ -4,7 +4,7 @@ import { CommsModel } from "./commsModel";
 import { escapeNotificationText } from "./connectStatus";
 import { stopCheck, stopSlashCommand, threadRequester } from "./connectView";
 import { LiveSession } from "./liveParse";
-import { findSessionTerminal, isNonClaudeRow, sendSlashCommand } from "./terminals";
+import { isNonClaudeRow, sendSlashCommand, sessionKeyboard } from "./terminals";
 
 const LOG_FILE_NAME = "log.md";
 export const OPEN_CONVERSATION_COMMAND = "overseer.openConversation";
@@ -40,16 +40,16 @@ export async function stopThread(sources: ConnectActionSources, threadId: string
   const requester = threadRequester(thread, model.conversations);
   const requesterName = requester?.name ?? thread.messages[0]?.from ?? "The requester";
   const sessionId = requester?.sessionId;
-  const terminal = sessionId === undefined ? undefined : findSessionTerminal(sessionId);
+  const keyboard = sessionId === undefined ? undefined : sessionKeyboard(sessionId);
   const liveRequester = sessionId === undefined ? undefined : sources.liveSession(sessionId);
   const isNonClaudeRequester = sessionId !== undefined && isNonClaudeRow(sessionId, liveRequester);
-  const check = stopCheck(liveRequester, terminal !== undefined, requesterName, threadId, isNonClaudeRequester);
-  if (!check.canStop || terminal === undefined) {
+  const check = stopCheck(liveRequester, keyboard !== undefined, requesterName, threadId, isNonClaudeRequester);
+  if (!check.canStop || keyboard === undefined) {
     const reason = check.canStop ? "" : check.reason;
     void vscode.window.showInformationMessage(escapeNotificationText(`Overseer: can't stop ${threadId}. ${reason}`.trim()));
     return;
   }
   const stopCommand = stopSlashCommand(threadId);
-  await sendSlashCommand(terminal, stopCommand);
+  await sendSlashCommand(keyboard, stopCommand);
   void vscode.window.showInformationMessage(escapeNotificationText(`Overseer: sent ${stopCommand} to ${requesterName}.`));
 }

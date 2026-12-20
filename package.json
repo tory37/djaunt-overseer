@@ -92,6 +92,12 @@
           "id": "overseer.core",
           "name": "Core",
           "when": "config.overseer.views.core"
+        },
+        {
+          "type": "webview",
+          "id": "overseer.usage",
+          "name": "Usage",
+          "when": "config.overseer.views.usage"
         }
       ],
       "overseerJira": [
@@ -497,6 +503,12 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "overseer.refreshUsage",
+        "title": "Refresh Usage",
+        "category": "Overseer",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "overseer.openRepoInNewWindow",
         "title": "Open Repo in New Window",
         "category": "Overseer",
@@ -569,6 +581,26 @@
       {
         "command": "overseer.openGithubSettings",
         "title": "GitHub Settings…",
+        "category": "Overseer"
+      },
+      {
+        "command": "overseer.turnOnMobile",
+        "title": "Turn On Overseer Mobile",
+        "category": "Overseer"
+      },
+      {
+        "command": "overseer.turnOffMobile",
+        "title": "Turn Off Overseer Mobile",
+        "category": "Overseer"
+      },
+      {
+        "command": "overseer.cancelTakeOver",
+        "title": "Cancel a Phone's Waiting Take Over",
+        "category": "Overseer"
+      },
+      {
+        "command": "overseer.removeMobile",
+        "title": "Remove Overseer Mobile from This Computer",
         "category": "Overseer"
       },
       {
@@ -772,6 +804,11 @@
           "command": "overseer.refreshRepos",
           "when": "view == overseer.repos",
           "group": "navigation@9"
+        },
+        {
+          "command": "overseer.refreshUsage",
+          "when": "view == overseer.usage",
+          "group": "navigation@0"
         },
         {
           "command": "overseer.jira.refresh",
@@ -1257,6 +1294,10 @@
           "when": "false"
         },
         {
+          "command": "overseer.refreshUsage",
+          "when": "false"
+        },
+        {
           "command": "overseer.openConversation",
           "when": "false"
         },
@@ -1361,6 +1402,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show the Core view. Decorative only."
+        },
+        "overseer.views.usage": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Usage view with limits and reset times for Claude, GPT, and Antigravity."
         },
         "overseer.views.dragon": {
           "type": "boolean",
@@ -1546,6 +1592,21 @@
           "type": "boolean",
           "default": true,
           "description": "Show GitHub pull requests under each session."
+        },
+        "overseer.mobile.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Run the Overseer host on this computer: a background process for Overseer Mobile that a scheduled task starts at login and keeps running. Off by default, and Settings Sync never copies it to another computer. Turning it on installs the host and needs Node.js 22 or later with npm. Windows only."
+        },
+        "overseer.mobile.mainFolders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "description": "Folders that hold your projects, such as D:\\Code. A paired phone can start a session in any project inside them, and make new folders there. A folder with repositories right inside it counts as a category, and its folders are projects too. Empty: the phone offers only recent folders."
         },
         "overseer.links.jira.enabled": {
           "type": "boolean",
@@ -1753,6 +1814,7 @@
         },
         "overseer.sessionCommands": {
           "type": "array",
+          "scope": "application",
           "default": [
             {
               "name": "Check PR Reviews",
@@ -2269,6 +2331,7 @@
     "@vscode/codicons": "0.0.46-24",
     "@vscode/vsce": "4.0.0",
     "esbuild": "0.28.2",
+    "qrcode-generator": "2.0.4",
     "typescript": "6.0.3",
     "vitest": "5.0.3"
   }

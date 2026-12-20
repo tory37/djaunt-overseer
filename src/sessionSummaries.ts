@@ -4,7 +4,7 @@ import { displayTitle, SessionMeta } from "./indexer";
 import { loadVersionedCache, saveVersionedCache } from "./linkCache";
 import { createClaudeRunner } from "./claudeRunner";
 import { ConcurrencyLimiter } from "./linkView";
-import { resolveClaudeBinary } from "./liveSessions";
+import { resolveClaudeBinary } from "./cliBinaries";
 import { buildSummaryDigest, parseSummaryOutput, readTranscriptTail, SummaryCacheEntry, summaryArgs } from "./sessionSummary";
 
 const SUMMARY_CACHE_FILE_NAME = "session-summaries.json";

@@ -5,10 +5,11 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { SessionMeta } from "./indexer";
 import { createClaudeRunner } from "./claudeRunner";
-import { LiveSessionMonitor, resolveClaudeBinary } from "./liveSessions";
+import { resolveClaudeBinary } from "./cliBinaries";
+import { LiveSessionMonitor } from "./liveSessions";
 import { tildePath } from "./paths";
 import { Registry, UserGroup, userGroupRef } from "./registry";
-import { findSessionTerminal, sendSlashCommand, startNewSession } from "./terminals";
+import { isSessionRunningHere, sendSlashCommand, sessionKeyboard, startNewSession } from "./terminals";
 import { startAskChannel } from "./whereAreWeAsks";
 import {
   COORDINATOR_GROUP_NAME,
@@ -177,17 +178,22 @@ function collectReplies(dependencies: WhereAreWeDependencies, request: CollectRe
     if (hasEnded || !pendingTargets.has(sessionId)) {
       return;
     }
-    const terminal = findSessionTerminal(sessionId);
-    const check = checkTarget(liveMonitor.get(sessionId), terminal !== undefined);
+    const keyboard = sessionKeyboard(sessionId);
+    const check = checkTarget(liveMonitor.get(sessionId), keyboard !== undefined);
     if (check.action === "skip") {
       skipTarget(sessionId, check.reason);
       return;
     }
-    if (check.action === "wait" || terminal === undefined) {
+    if (check.action === "wait" || keyboard === undefined) {
       return;
     }
     pendingTargets.set(sessionId, { wasAsked: true });
-    await sendSlashCommand(terminal, whereAreWePrompt(replyFile(claudeHome, runId, sessionId), extraInstructions));
+    try {
+      await sendSlashCommand(keyboard, whereAreWePrompt(replyFile(claudeHome, runId, sessionId), extraInstructions));
+    } catch (error) {
+      skipTarget(sessionId, String(error));
+      return;
+    }
     log.appendLine(`${LOG_PREFIX} asked ${sessionId}`);
   };
 
@@ -202,7 +208,7 @@ function collectReplies(dependencies: WhereAreWeDependencies, request: CollectRe
           void askOrWait(sessionId);
           continue;
         }
-        const check = checkTarget(liveMonitor.get(sessionId), findSessionTerminal(sessionId) !== undefined);
+        const check = checkTarget(liveMonitor.get(sessionId), isSessionRunningHere(sessionId));
         if (check.action === "skip") {
           void skipUnlessAnswered(sessionId, check.reason);
         } else if (check.action === "send") {
@@ -275,7 +281,7 @@ export function registerWhereAreWeCommands(dependencies: WhereAreWeDependencies)
 
   const pickRunTargets = async (): Promise<{ targets: WhereAreWeTargets; skipped: SkippedSession[] }> => {
     const liveSessions = [...(await liveMonitor.refresh()).values()];
-    const targets = pickTargets(liveSessions, (sessionId) => findSessionTerminal(sessionId) !== undefined);
+    const targets = pickTargets(liveSessions, isSessionRunningHere);
     const skipped = targets.skipped.map((session) => ({ ...session, title: sessionTitle(session.sessionId) }));
     return { targets, skipped };
   };
@@ -339,9 +345,9 @@ export function registerWhereAreWeCommands(dependencies: WhereAreWeDependencies)
     (await registry.createGroup(COORDINATOR_GROUP_NAME, randomUUID()));
 
   // The ask channel is optional: without it the coordinator still reads the replies, so its failure is only logged.
-  const openAskChannel = async (runDir: string, coordinatorTerminal: vscode.Terminal): Promise<void> => {
+  const openAskChannel = async (runDir: string, coordinatorSessionId: string, coordinatorTerminal: vscode.Terminal): Promise<void> => {
     try {
-      askChannels.add(await startAskChannel({ runDir, coordinatorTerminal, liveMonitor, log }));
+      askChannels.add(await startAskChannel({ runDir, coordinatorSessionId, coordinatorTerminal, liveMonitor, log }));
     } catch (error) {
       log.appendLine(`${LOG_PREFIX} can't open the ask channel for ${runDir}: ${String(error)}`);
     }
@@ -356,9 +362,9 @@ export function registerWhereAreWeCommands(dependencies: WhereAreWeDependencies)
     targets: WhereAreWeTargets,
     skipped: SkippedSession[],
   ): Promise<boolean> => {
+    const sessionId = randomUUID();
     let coordinatorTerminal: vscode.Terminal;
     try {
-      const sessionId = randomUUID();
       const cwd = os.homedir();
       const sessionName = discussSessionName(runId);
       const roster = [...targets.sendNow, ...targets.sendWhenIdle].map((session) => ({
@@ -377,7 +383,7 @@ export function registerWhereAreWeCommands(dependencies: WhereAreWeDependencies)
       log.appendLine(`${LOG_PREFIX} can't start the coordinator for run ${runId}: ${String(error)}`);
       return false;
     }
-    await openAskChannel(runDir, coordinatorTerminal);
+    await openAskChannel(runDir, sessionId, coordinatorTerminal);
     return true;
   };
 
