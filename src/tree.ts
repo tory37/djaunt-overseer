@@ -305,7 +305,8 @@ function sessionTreeItem(
 ): vscode.TreeItem {
   const state = sessionState(pinned.sessionId, liveSession);
   // The menu still follows the running state; only the icon and tooltip say compacting or ready.
-  const iconState = overlayIconState(state, isCompacting && liveSession !== undefined, isReady);
+  // A cancelled compaction runs no hook and leaves its marker, but its turn is over.
+  const iconState = overlayIconState(state, isCompacting && liveSession?.status === "busy", isReady);
   const isShownReady = iconState === "ready";
   const hasBackgroundShell = liveSession?.hasBackgroundShell ?? false;
   // Ready's bell wins over the background work spinner.

@@ -6,6 +6,7 @@ import com.djaunt.overseer.mobile.api.AskOption
 import com.djaunt.overseer.mobile.api.AskOutcome
 import com.djaunt.overseer.mobile.api.AskQuestion
 import com.djaunt.overseer.mobile.api.BackgroundWork
+import com.djaunt.overseer.mobile.api.ContextUse
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PhoneAsk
@@ -124,6 +125,10 @@ object SampleData {
     )
 
     val chat = ChatState(ChatStatus.Showing, sessionRowOf(sessions[0]), refundChat, hasOlder = true, commands = commands)
+    val chatWithContext = chat.copy(session = chat.session!!.copy(context = ContextUse(62.0, 248_300)))
+    val chatNearlyFull = chat.copy(session = chat.session!!.copy(context = ContextUse(93.0, 372_100)))
+    val chatCompacting = chatNearlyFull.copy(session = chatNearlyFull.session!!.copy(isCompacting = true))
+    val chatAtRest = chatWithContext.copy(session = chatWithContext.session!!.copy(state = SessionState.Idle))
     val chatNeedsSignIn = chat.copy(
         session = chat.session!!.copy(state = SessionState.Ready), hasOlder = false,
         items = listOf(

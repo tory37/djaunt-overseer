@@ -93,6 +93,8 @@ In sidebar order. Sessions the sidebar doesn't have yet come last, with `group: 
 - `takeOver`: missing, or how a take over of this session goes (see "Taking over").
 - `launchId`: a new Codex or Antigravity session has no id of its own until its first prompt. Until then `sessionId` is the launch id. Both ids work in every request.
 - `needsAnswer: true`: Claude waits for an answer that a phone can give (see "Asks"). The field is missing otherwise, and `state` keeps its own value.
+- `isCompacting: true`: Claude is compacting the chat. The field is missing otherwise, and `state` is `working` meanwhile. It needs Overseer's compact hooks in Claude's settings.
+- `context`: `{"usedPercent": 18, "tokens": 70002}`, how full the chat's context is. For Claude, 100 is where it compacts by itself. Missing while the host doesn't know: for Antigravity, for a session outside the host, before the first answer, and between a compaction and the next answer.
 - After `/clear`, a hosted Claude session shows up under a new `sessionId`.
 
 ### Taking over

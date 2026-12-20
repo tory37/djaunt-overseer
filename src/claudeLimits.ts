@@ -40,6 +40,20 @@ export function parseClaudeLimits(fileText: string): MeasuredWindow[] {
   });
 }
 
+export interface ContextUse {
+  // Of what fits before the AI compacts the chat by itself.
+  usedPercent: number;
+  tokens: number;
+}
+
+// Undefined right after a compaction, until Claude's next answer.
+export async function readClaudeContext(claudeHome: string, sessionId: string): Promise<ContextUse | undefined> {
+  const fileText = await fs.promises.readFile(path.join(claudeLimitsDir(claudeHome), `${sessionId}.json`), "utf8").catch(() => "");
+  const context = jsonObjectOf(parseJsonObject(fileText)?.context);
+  const usedPercent = percentOf(context?.used_percentage);
+  return usedPercent === undefined || typeof context?.tokens !== "number" ? undefined : { usedPercent, tokens: context.tokens };
+}
+
 // Claude leaves out a window that has just reset, so each window's newest number can come from another session.
 export function newestOfEachWindow(windows: MeasuredWindow[]): MeasuredWindow[] {
   const newest = new Map<number, MeasuredWindow>();

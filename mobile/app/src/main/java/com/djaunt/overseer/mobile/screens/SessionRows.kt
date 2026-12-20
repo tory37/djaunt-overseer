@@ -1,12 +1,13 @@
 package com.djaunt.overseer.mobile.screens
 
 import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.ContextUse
 import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.api.TakeOverStage
 
-/** [status] is the workflow badge the user set in the sidebar. With [needsAnswer], the chat has an ask the user can answer. */
+/** [status] is the workflow badge the user set in the sidebar. [context] is null while the computer doesn't know it. With [needsAnswer], the chat has an ask the user can answer. */
 data class SessionRow(
     val id: String,
     val title: String,
@@ -16,6 +17,8 @@ data class SessionRow(
     val state: SessionState,
     val isHosted: Boolean,
     val needsAnswer: Boolean = false,
+    val isCompacting: Boolean = false,
+    val context: ContextUse? = null,
     val takeOver: PhoneTakeOver? = null,
 ) {
     val isSuspended: Boolean
@@ -62,6 +65,8 @@ fun sessionRowOf(session: PhoneSession) = SessionRow(
     state = session.state,
     isHosted = session.isHosted,
     needsAnswer = session.needsAnswer,
+    isCompacting = session.isCompacting,
+    context = session.context,
     takeOver = session.takeOver,
 )
 

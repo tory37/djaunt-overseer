@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { claudeSettingsPath, claudeSettingsWithLimitsPath, limitsScriptPath, removeClaudeSettings } from "../src/hostFiles";
+import { claudeSettingsPath, claudeSettingsWithLimitsPath, limitsScriptPath, ownStatusLinePath, removeClaudeSettings } from "../src/hostFiles";
 import { claudeSettingsFor } from "../src/limitsStatusLine";
 import { writeClaudeSettings } from "../src/permissionHook";
 
@@ -42,16 +42,18 @@ describe("a hosted Claude's settings", () => {
     expect(others).toEqual({});
     expect(hooks).toEqual(readJson(claudeSettingsPath(directory)).hooks);
     expect(statusLine.padding).toBe(1);
-    expect(statusLine.command).toContain("eval 'bash ~/line.sh'");
+    expect(statusLine.command).toMatch(/^sh ".*claude-limits\.sh" ".*\/overseer\/limits" ".*" "\$PSHOME"$/);
+    expect(fs.readFileSync(ownStatusLinePath(directory), "utf8")).toBe("bash ~/line.sh");
     expect(fs.readFileSync(userFile, "utf8")).toBe(before);
     expect(fs.readdirSync(claudeHome)).toEqual(["settings.json"]);
 
     write(userFile, { statusLine: { ...own, command: "echo new" } });
-    expect(readJson(settingsFile()).statusLine.command).toContain("eval 'echo new'");
+    settingsFile();
+    expect(fs.readFileSync(ownStatusLinePath(directory), "utf8")).toBe("echo new");
   });
 
   it("add a silent status line for a user without one", () => {
-    expect(readJson(settingsFile()).statusLine.command).toMatch(/^sh '.*claude-limits\.sh' '.*\/overseer\/limits' >\/dev\/null/);
+    expect(readJson(settingsFile()).statusLine.command).toMatch(/^sh ".*claude-limits\.sh" ".*\/overseer\/limits"$/);
   });
 
   it.each(["settings.json", "settings.local.json"])("leave a status line in a project's %s alone, also from a subfolder", (fileName) => {

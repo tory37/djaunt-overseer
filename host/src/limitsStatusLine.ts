@@ -3,7 +3,14 @@ import * as path from "path";
 import { claudeLimitsDir } from "../../src/claudeLimits";
 import { LIMITS_SCRIPT, statusLineKeepingLimits } from "../../src/claudeStatusLine";
 import { defaultClaudeHome } from "../../src/paths";
-import { claudeSettingsPath, claudeSettingsWithLimitsPath, limitsScriptPath, writePrivateJson } from "./hostFiles";
+import {
+  claudeSettingsPath,
+  claudeSettingsWithLimitsPath,
+  limitsScriptPath,
+  ownStatusLinePath,
+  writePrivateFile,
+  writePrivateJson,
+} from "./hostFiles";
 import { parseObject } from "./protocol";
 
 const PROJECT_SETTINGS_FILES = ["settings.json", "settings.local.json"];
@@ -43,15 +50,19 @@ export function claudeSettingsFor(directory: string, claudeHome: string, folder:
     }
     const userStatusLine = readSettings(path.join(claudeHome, "settings.json")).statusLine;
     const scriptFile = limitsScriptPath(directory);
-    const statusLine = statusLineKeepingLimits(userStatusLine, { scriptFile, limitsDir: claudeLimitsDir(claudeHome) });
-    if (statusLine === undefined) {
+    const ownCommandFile = ownStatusLinePath(directory);
+    const kept = statusLineKeepingLimits(userStatusLine, { scriptFile, limitsDir: claudeLimitsDir(claudeHome), ownCommandFile });
+    if (kept === undefined) {
       return plainSettingsPath;
     }
     // A shell reads a script as it runs it, so a script in use is never written again.
     if (!fs.existsSync(scriptFile) || fs.readFileSync(scriptFile, "utf8") !== LIMITS_SCRIPT) {
       fs.writeFileSync(scriptFile, LIMITS_SCRIPT);
     }
-    writePrivateJson(claudeSettingsWithLimitsPath(directory), { ...readSettings(plainSettingsPath), statusLine });
+    if (kept.ownCommand !== undefined) {
+      writePrivateFile(ownCommandFile, kept.ownCommand);
+    }
+    writePrivateJson(claudeSettingsWithLimitsPath(directory), { ...readSettings(plainSettingsPath), statusLine: kept.statusLine });
     return claudeSettingsWithLimitsPath(directory);
   } catch {
     return plainSettingsPath;

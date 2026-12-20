@@ -135,10 +135,16 @@ data class PhoneSession(
     val state: SessionState,
     val isHosted: Boolean,
     val needsAnswer: Boolean = false,
+    val isCompacting: Boolean = false,
+    val context: ContextUse? = null,
     val takeOver: PhoneTakeOver? = null,
 ) {
     fun hasId(id: String) = sessionId == id || launchId == id
 }
+
+/** How full a chat's context is. For Claude, 100 [usedPercent] is where it compacts by itself. */
+@Serializable
+data class ContextUse(val usedPercent: Double, val tokens: Long)
 
 @Serializable(with = TakeOverStage.Serializer::class)
 enum class TakeOverStage(override val wireName: String) : WireNamed {

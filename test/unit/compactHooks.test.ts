@@ -9,6 +9,7 @@ import {
   hasCompactHooks,
   hookCommand,
   hookScript,
+  refreshHookScript,
   MAX_MARKER_AGE_MS,
   withCompactHooks,
   withoutCompactHooks,
@@ -67,10 +68,22 @@ describe("compact hook script", () => {
 
     execFileSync("sh", [paths.scriptFile, "start"], { input: hookInput });
     expect([...compactingSessionIds(paths.markerDir, Date.now())]).toEqual(["abc-123"]);
-    execFileSync("sh", [paths.scriptFile, "end"], { input: hookInput });
+    const summary = JSON.stringify({ session_id: "abc-123", hook_event_name: "PostCompact", compact_summary: "Done 🤖 café" });
+    execFileSync("sh", [paths.scriptFile, "end"], { input: summary });
     expect(compactingSessionIds(paths.markerDir, Date.now()).size).toBe(0);
     execFileSync("sh", [paths.scriptFile, "start"], { input: '{"session_id":"../escape"}' });
     expect(fs.existsSync(path.join(claudeHome, "overseer", "escape"))).toBe(false);
+  });
+
+  it("replaces an older installed script, and installs none by itself", () => {
+    const paths = compactHookPaths(fs.mkdtempSync(path.join(os.tmpdir(), "overseer-compact-")));
+    expect(refreshHookScript(paths)).toBe(false);
+    expect(fs.existsSync(paths.scriptFile)).toBe(false);
+    fs.mkdirSync(path.dirname(paths.scriptFile), { recursive: true });
+    fs.writeFileSync(paths.scriptFile, "#!/bin/sh\n# older");
+    expect(refreshHookScript(paths)).toBe(true);
+    expect(fs.readFileSync(paths.scriptFile, "utf8")).toBe(hookScript(paths.markerDir));
+    expect(refreshHookScript(paths)).toBe(false);
   });
 
   it("ignores a marker older than the cutoff and a missing folder", () => {

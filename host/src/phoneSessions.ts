@@ -24,6 +24,7 @@ import { LiveSessionWatch } from "./liveSessionWatch";
 import { PhoneAsks } from "./phoneAsks";
 import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, StartOptions } from "./phoneProtocol";
 import { safeFileName } from "./phoneUploads";
+import { CompactionWatch, ContextReader } from "./sessionActivity";
 import { findProjectFolders, isLocalFolder, ProjectFolders } from "./projectFolders";
 import { typePrompt, withoutKeyPresses } from "./promptTyping";
 import { HostedSession, isSessionId, SnapshotSession } from "./protocol";
@@ -45,6 +46,8 @@ export interface PhoneSessionsOptions {
   host: SessionHost;
   asks: PhoneAsks;
   watch: LiveSessionWatch;
+  contexts: ContextReader;
+  compactions: CompactionWatch;
   transcripts: TranscriptFiles;
   snapshot: () => PublishedSnapshot | undefined;
   launchEnvironment: Record<string, string>;
@@ -234,6 +237,7 @@ export class PhoneSessions {
     const phoneAi = isPhoneAi(ai) ? ai : "claude";
     const isLaunchIdKept = hosted !== undefined && isCliLaunchId(hosted.launchId);
     const takeOver = this.options.takeOverOf(sessionId, hosted !== undefined);
+    const context = this.options.contexts.of(sessionId);
     return {
       sessionId,
       ...(isLaunchIdKept ? { launchId: hosted.launchId } : {}),
@@ -245,6 +249,8 @@ export class PhoneSessions {
       state: this.stateOf(sessionId, saved, hosted !== undefined),
       isHosted: hosted !== undefined,
       ...(hosted !== undefined && this.options.asks.isWaiting(this.options.host.sessionOf(hosted.sessionId)) ? { needsAnswer: true } : {}),
+      ...(this.options.compactions.isCompacting(sessionId) ? { isCompacting: true } : {}),
+      ...(context === undefined ? {} : { context }),
       ...(takeOver === undefined ? {} : { takeOver }),
     };
   }

@@ -10,6 +10,7 @@ const SNAPSHOT_FILE_NAME = "sidebar.json";
 const PHONES_FILE_NAME = "phones.json";
 const CLAUDE_SETTINGS_FILE_NAME = "claude-settings.json";
 const CLAUDE_SETTINGS_WITH_LIMITS_FILE_NAME = "claude-settings-limits.json";
+const OWN_STATUS_LINE_FILE_NAME = "claude-own-status-line.txt";
 const APP_FOLDER_NAME = "app";
 const UPLOADS_FOLDER_NAME = "uploads";
 const OWNER_ONLY_FILE_MODE = 0o600;
@@ -58,8 +59,13 @@ export function limitsScriptPath(directory: string): string {
   return path.join(directory, LIMITS_SCRIPT_NAME);
 }
 
+export function ownStatusLinePath(directory: string): string {
+  return path.join(directory, OWN_STATUS_LINE_FILE_NAME);
+}
+
 export function removeClaudeSettings(directory: string): void {
-  for (const filePath of [claudeSettingsPath(directory), claudeSettingsWithLimitsPath(directory), limitsScriptPath(directory)]) {
+  const pathsOf = [claudeSettingsPath, claudeSettingsWithLimitsPath, limitsScriptPath, ownStatusLinePath];
+  for (const filePath of pathsOf.map((pathOf) => pathOf(directory))) {
     fs.rmSync(filePath, { force: true });
   }
 }
@@ -73,10 +79,14 @@ export function uploadsFolderPath(directory: string): string {
 }
 
 // A reader never sees a half-written file.
-export function writePrivateJson(filePath: string, content: unknown): void {
+export function writePrivateFile(filePath: string, text: string): void {
   const unfinishedPath = `${filePath}.tmp`;
-  fs.writeFileSync(unfinishedPath, JSON.stringify(content), { mode: OWNER_ONLY_FILE_MODE });
+  fs.writeFileSync(unfinishedPath, text, { mode: OWNER_ONLY_FILE_MODE });
   fs.renameSync(unfinishedPath, filePath);
+}
+
+export function writePrivateJson(filePath: string, content: unknown): void {
+  writePrivateFile(filePath, JSON.stringify(content));
 }
 
 // Its states hold only while the VS Code window that sent it is open.
