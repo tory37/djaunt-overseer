@@ -60,7 +60,8 @@ class PhoneTest {
     private val notifications = SampleNotifications()
     private val create = SampleNewSession()
     private val signIn = SampleClaudeSignIn()
-    private val models = Models(SamplePcList(), sessions, pairing, lock, update, notifications,
+    private val groups = SampleGroups()
+    private val models = Models(SamplePcList(), sessions, groups, pairing, lock, update, notifications,
         { chat }, { SampleTerminal() }, { create }, { usage }, { signIn })
     private var theme by mutableStateOf(OverseerTheme.Comic)
     private var scale by mutableFloatStateOf(1f)
@@ -160,6 +161,71 @@ class PhoneTest {
     }
 
     @Test fun usageThemes() = usageThemes("")
+
+    private fun groupScreens(suffix: String) {
+        val sidebar = listOf(PhoneGroup("g3", "Research")) + SampleData.sidebarGroups
+        groups.state.value = GroupsState(ownGroupsOf(sidebar), canEdit = true)
+        val sessionsInCheckout = SampleData.sessions.filter { it.groupId == "g1" }
+        sessions.state.value = SampleData.sessionList.copy(
+            groups = sessionGroupsOf(sessionsInCheckout, emptySet(), groups = sidebar),
+        )
+        create.state.value = SampleData.newSession.copy(groups = groups.state.value.groups)
+        val working = SampleData.chatWithContext.copy(hasOlder = false)
+        val queued = SampleData.chatWithSendingPrompt.outgoing.single().copy(status = SendStatus.Sent, isQueued = true)
+        show()
+        for (design in listOf(OverseerTheme.Comic, OverseerTheme.Parchment)) {
+            compose.runOnIdle {
+                theme = design
+                nav.go(Page.Home)
+            }
+            val list = compose.onNode(hasScrollToIndexAction())
+            list.performScrollToIndex(0)
+            if (suffix == "-landscape") list.performScrollToNode(hasText("No sessions"))
+            shot("groups-home$suffix")
+            list.performScrollToNode(hasContentDescription("Actions for Checkout"))
+            icon("Actions for Checkout")
+            shot("groups-actions$suffix")
+            tap("Delete group")
+            shot("groups-delete$suffix")
+            tap("Keep group")
+            icon("Actions for Checkout")
+            tap("Rename")
+            shot("groups-name$suffix")
+            icon("Close")
+            icon("Actions for Checkout")
+            tap("New session here")
+            compose.onNodeWithText("Checkout").performScrollTo()
+            shot("groups-session$suffix")
+            compose.runOnIdle {
+                chat.state.value = working
+                nav.chat("1")
+            }
+            icon("Session actions")
+            tap("Move to group")
+            shot("groups-move$suffix")
+            icon("Close")
+            compose.mainClock.advanceTimeBy(600)
+            shot("groups-stop$suffix")
+            shot("groups-send$suffix") { nav.edit("pc-1", queued.text) }
+            compose.runOnIdle {
+                nav.edit("pc-1", "")
+                chat.state.value = working.copy(outgoing = listOf(queued))
+            }
+            compose.onNodeWithTag("history").performScrollToIndex(working.items.size)
+            shot("groups-queued$suffix")
+        }
+    }
+
+    @Test fun groupScreens() = groupScreens("")
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun groupScreensDoubleText() {
+        scale = 2f
+        groupScreens("-large")
+    }
+
+    @Test @Config(qualifiers = "w915dp-h412dp-land-mdpi")
+    fun groupScreensLandscape() = groupScreens("-landscape")
 
     @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
     fun usageDoubleText() {

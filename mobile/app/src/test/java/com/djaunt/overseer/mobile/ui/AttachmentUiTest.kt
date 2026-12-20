@@ -65,7 +65,7 @@ class AttachmentUiTest {
             session = sample.session!!.copy(state = SessionState.Ready), hasOlder = false, items = emptyList(),
         )
         val models = Models(
-            SamplePcList(), SampleSessionList(), SamplePairing(), lock,
+            SamplePcList(), SampleSessionList(), SampleGroups(), SamplePairing(), lock,
             SampleUpdates(SampleData.update.copy(isOffered = false, available = null)), SampleNotifications(),
             chat = { id -> model.takeIf { id == "1" } },
             terminal = { null }, create = { null }, usage = { null },
@@ -88,6 +88,11 @@ class AttachmentUiTest {
         show(SampleData.chatWithUploads)
         compose.onNode(hasSetTextAction()).performTextInput("Draft")
         compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.runOnIdle { chat.state.value = chat.state.value.copy(session = SampleData.chat.session) }
+        compose.onNodeWithContentDescription("Waiting for uploads…").assertIsDisplayed()
+        compose.onNodeWithText("Stop").assertDoesNotExist()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNodeWithText("Draft").assertIsDisplayed()
     }
 
     @Test fun progressIsBoundedAndOnlyFailuresAreAnnounced() {
@@ -171,6 +176,9 @@ class AttachmentUiTest {
             val state = chat.state.value
             chat.state.value = state.copy(session = state.session!!.copy(state = SessionState.Working))
         }
+        compose.onNodeWithText("Stop").assertDoesNotExist()
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.onNodeWithTag("attachments").assertDoesNotExist()
         compose.onNodeWithText("Stop").assertIsDisplayed()
         compose.onNodeWithContentDescription("Attach files").performClick()
         compose.onNodeWithText("Photos").assertIsDisplayed()

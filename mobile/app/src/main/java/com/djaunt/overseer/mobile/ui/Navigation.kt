@@ -41,6 +41,7 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
         private set
     val pairFields = PairFields()
     private var fromSearch = false
+    private var initialGroupId: String? = null
 
     /** Rises whenever the models are cleared, because a screen that stays would keep a cleared one. */
     var entry by mutableIntStateOf(0)
@@ -83,6 +84,16 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
         go(Page.Chat)
     }
 
+    fun create(groupId: String?) {
+        initialGroupId = groupId
+        go(Page.Create)
+    }
+
+    fun initializeGroup(form: NewSessionScreenModel) {
+        initialGroupId?.let(form::chooseGroup)
+        initialGroupId = null
+    }
+
     /** Opens a session from outside the app's pages, such as from its notification. */
     fun openTapped(tapped: TappedSession) {
         val isShown = page == Page.Chat || page == Page.Terminal
@@ -118,6 +129,7 @@ internal inline fun <reified T : ViewModel> ViewModelStoreOwner.model(key: Strin
 class Models(
     val pcs: PcListScreenModel,
     val sessions: SessionListScreenModel,
+    val groups: GroupsScreenModel,
     val pairing: PairingScreenModel,
     val lock: AppLockScreenModel,
     val updates: UpdateScreenModel,
@@ -230,9 +242,9 @@ private fun Unlocked(
                 Page.Pair -> PairPhone(models.pairing, if (pcs.pcs.isEmpty()) null else back, { nav.go(Page.Home) }, cameraView, nav.pairFields)
                 Page.Home, Page.Search -> Home(
                     models.sessions, page == Page.Search, name, nav::chat, { computers = true }, pair,
-                    models.updates::checkNow, { nav.go(Page.Settings) }, { nav.go(Page.Create) },
+                    models.updates::checkNow, { nav.go(Page.Settings) }, nav::create,
                     { if (page == Page.Search) back() else nav.go(Page.Search) },
-                    usage, openUsage,
+                    usage, openUsage, groups = models.groups,
                 )
                 Page.Settings -> Preferences(models.lock, models.updates, models.notifications, name, choose,
                     { computers = true }, openUsage, openSignIn, back)
@@ -246,14 +258,17 @@ private fun Unlocked(
                 Page.Create -> {
                     val form = if (canConnect) remember(pc.id) { models.create() } else null
                     if (form == null) Repair(back, pair)
-                    else CreateSession(form, name, nav::chat, back, pair, models.updates::checkNow)
+                    else {
+                        LaunchedEffect(form) { nav.initializeGroup(form) }
+                        CreateSession(form, name, nav::chat, back, pair, models.updates::checkNow, models.groups)
+                    }
                 }
                 Page.Chat -> if (chat == null || pc == null) Repair(back, pair) else Column {
                     val row = chatState?.session
                     Header(row?.title ?: "Chat", back, sub = { row?.let { Metadata(it, waiting) } }, menu = { actions = true })
                     ChatBody(chat, nav.draft(pc.id), { nav.edit(pc.id, it) }, actions, { actions = false },
                         { nav.go(Page.Terminal) }, pair, models.updates::checkNow, back, name,
-                        requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts, nav.viewModelScope, openSignIn)
+                        requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts, nav.viewModelScope, openSignIn, groups = models.groups)
                 }
                 Page.Terminal -> {
                     val terminal = if (canConnect) remember(pc.id, id, nav.entry, isOnline) { models.terminal(id) } else null

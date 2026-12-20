@@ -6,6 +6,7 @@ internal val paths = mapOf(
     "down" to "m6 9 6 6 6-6",
     "right" to "m9 6 6 6-6 6",
     "up" to "M12 20V4m-7 7 7-7 7 7",
+    "moveDown" to "M12 4v16m-7-7 7 7 7-7",
     "x" to "M6 6l12 12M6 18 18 6",
     "plus" to "M5 12h14M12 5v14",
     "photo" to "M3 4h18v16H3zM3 16l5-5 4 4 4-4 5 5M16 8h.1",

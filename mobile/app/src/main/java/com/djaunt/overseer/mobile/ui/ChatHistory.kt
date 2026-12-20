@@ -248,7 +248,7 @@ private fun Outgoing(prompt: OutgoingPrompt, model: ChatScreenModel, state: Chat
         UserBubble(prompt.text)
         when (val status = prompt.status) {
             SendStatus.Sending -> Text("Sending…", style = type.control, color = palette.muted)
-            SendStatus.Sent -> Text("Sent", style = type.control, color = palette.good)
+            SendStatus.Sent -> Text(if (prompt.isQueued) "Queued" else "Sent", style = type.control, color = palette.good)
             is SendStatus.Failed -> {
                 val reason = (status.failure as? HostFailure.Refused)?.message
                 Text(reason ?: "Send failed", style = type.control, color = palette.bad)

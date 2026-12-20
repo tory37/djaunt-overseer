@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.sample.SampleData
+import com.djaunt.overseer.mobile.sample.SampleGroups
 import com.djaunt.overseer.mobile.sample.SampleNewSession
 import com.djaunt.overseer.mobile.screens.NewSessionState
 import com.djaunt.overseer.mobile.screens.StartStatus
@@ -30,7 +31,7 @@ class FolderUiTest {
         model.state.value = form
         compose.setContent {
             PhoneTheme(OverseerTheme.Parchment) {
-                CreateSession(model, "Studio PC", {}, {}, {}, {})
+                CreateSession(model, "Studio PC", {}, {}, {}, {}, SampleGroups())
             }
         }
     }

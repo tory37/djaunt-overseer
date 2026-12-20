@@ -58,8 +58,9 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | Pairing | `PairingScreenModel`, `screens/Pairing.kt` | `pairing()` | `PairingState`: `Waiting`, `Pairing`, `Paired(pcId, pcName)`, `Failed(problem)` | `scanned(text)`, `enterByHand(address, code)`, `startOver()` | `SamplePairing` |
 | PC list | `PcListScreenModel`, `screens/PcList.kt` | `pcList()` | `pcs: List<PcRow>`, `selected` | `select`, `rename`, `unpair` | `SamplePcList` |
 | Session list | `SessionListScreenModel`, `screens/SessionList.kt` | `sessionList()` | `status`, `pcName`, `groups`, `query`, `matches`, `isAnyWorking`, `lastOnlineAtMs`, `needsTerminal` | `retry`, `toggleGroup`, `search` | `SampleSessionList` |
+| Groups | `GroupsScreenModel`, `screens/Groups.kt` | `groups()` | `groups`, `canEdit`, `edit` | `create`, `rename`, `moveUp`, `moveDown`, `delete`, `moveSession`, `dismissEdit` | `SampleGroups` |
 | Chat | `ChatScreenModel`, `screens/Chat.kt` | `chat(sessionId)` | `status`, `session`, `items`, `outgoing`, `hasOlder`, `isLoadingOlder`, `didOlderFail`, `connectionFailure`, `pendingAction`, `actionFailure`, `commands`, `asks`, `takeOverAdvice` | `loadOlder`, `sendPrompt`, `retryPrompt`, `discardPrompt`, `allow`, `deny`, `answerQuestions`, `dismissAsk`, `stop`, `suspendSession`, `resume`, `checkTakeOver`, `takeOver`, `cancelTakeOver`, `dismissActionFailure`, `loadCommands`, `retryConnection` | `SampleChat` |
-| New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `projects`, `places`, `newFolder`, `ais`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `makeFolderIn`, `setFolderName`, `chooseAi`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
+| New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `projects`, `places`, `newFolder`, `groups`, `groupId`, `ais`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `makeFolderIn`, `setFolderName`, `chooseGroup`, `chooseAi`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
 | Sign in to Claude | `ClaudeSignInScreenModel`, `screens/ClaudeSignIn.kt` | `claudeSignIn()` | `GettingLink`, `NeedsCode`, `Checking`, `Done`, `Failed` | `start`, `submit` | `SampleClaudeSignIn` |
 | Terminal | `TerminalScreenModel`, `screens/Terminal.kt` | `terminal(sessionId)` | `status: StateFlow<TerminalStatus>`, `output: Flow<TerminalOutput>` | `attach(cols, rows)`, `resize`, `type`, `press(TerminalKey)`, `detach` | `SampleTerminal` |
 | Usage limits | `UsageScreenModel`, `screens/Usage.kt` | `usage()` | `status`, `cards: List<UsageCard>`, `isRefreshing`, `refreshFailure` | `refresh`, `dismissRefreshFailure` | `SampleUsage` |
@@ -84,15 +85,25 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | `Refused(code, message)` | `message` is written for the user. | |
 
 - **List:** `NoPc`, `Loading`, `Empty`, `Showing`, `Unavailable(failure, isRetrying)`. While unavailable, `groups` keeps the last known list and `lastOnlineAtMs` its age.
-- **Groups:** `SessionGroupKind` is `NeedsYou` (sessions with `needsAnswer`, ready sessions and hosted sessions with a blocked prompt on this PC), `Sidebar(title)` or `NotInSidebar`. They come in display order.
+- **Groups:** `SessionGroupKind` is `NeedsYou` (sessions with `needsAnswer`, ready sessions and hosted sessions with a blocked prompt on this PC), `Sidebar(title, groupId)` or `NotInSidebar`. They come in display order. Only the user's own groups have an ID.
 - **Needs answer:** `SessionRow.needsAnswer` means the chat has an ask. It is separate from `state`, and from `needsTerminal`, which only the terminal can solve.
 - **Rows:** use the `can...` flags of `SessionRow` for buttons. `isReadOnly` marks a session that runs outside the host.
 - **Take over:** for a read-only session, `checkTakeOver` loads `takeOverAdvice`: what would be lost, or why it can't be done. `SessionRow.takeOver` then says `Waiting`, `Running` or `Failed`. A failed one can leave the session suspended, so show its message beside Resume too. `ui/TakeOver.kt` draws the footer and the sheet. Samples: `chatReadOnly...` and `chatTakeOver...`.
 - **Chat:** `Loading`, `Empty`, `Showing`, `SessionGone`, `Unavailable(failure)`. Once loaded, the chat stays and `connectionFailure` reports a drop.
 - **Chat items:** `FromUser`, `FromAi` (Markdown), `Notice`, `ToolUse`. Use `key` as the list key.
-- **Outgoing prompts:** draw `outgoing` below the chat as `Sending`, `Sent` or `Failed`. Each leaves when the chat shows it. With `needsTerminal`, the session asks something that only its terminal can answer.
+- **Outgoing prompts:** draw `outgoing` below the chat as `Sending`, `Sent` or `Failed`. A sent prompt with `isQueued` says **Queued** until the AI reads it. With `needsTerminal`, the session asks something that only its terminal can answer.
+
+### Groups
+
+On Home, tap a group name to collapse or expand it. Tap **New group** at the end of the list to make one. The button beside a group opens **New session here**, **Rename**, **Move up**, **Move down** and **Delete group**. Moving leaves the sheet open. Empty groups delete immediately. Otherwise, the phone asks first and counts sessions under **Needs you** too. Deleting moves the sessions to Ungrouped and keeps them running.
+
+Long press a session, use its **Move to group** TalkBack action, or open **Session actions** in chat. Choose a group, **Ungrouped** or **New group**. This works for read-only and suspended sessions too.
+
+Home, chat and the new session form share one `GroupsViewModel`. Edits are available when the PC is online and knows its groups. The name form keeps the text after a failed edit. **Done** on the keyboard saves it.
 
 ### New session
+
+Tap **Group** to choose a group or create one. **New session here** selects the group once. A later choice survives rotation and trips to the folder picker.
 
 Tap **Folder** to search recent folders and projects by name or path. Projects appear under their parent folders. On the PC, add those folders in **Overseer Settings → Mobile → Project folders**.
 
@@ -144,7 +155,8 @@ Home groups sessions that need an answer under **Needs you**. The helmet faces f
 - Tap **Attach files** (+) beside Quick commands. **Photos** opens Android's photo picker for images and videos. **Files** opens the document picker for any file type. Select one or more files, up to 50 MB each. Neither picker needs a storage permission. Cancel to keep the draft and list unchanged.
 - `ui/AttachmentPicker.kt` registers both launchers in the chat, outside the sheet. The PC and session own the saved launcher keys across app lock and rotation. It reads metadata with `ContentFile.of` on an I/O thread and sends the batch to the original model's `attach`.
 - `ui/AttachedFiles.kt` shows a scrollable list above the field. Uploads show a percentage and a bar for positive sizes, or bytes sent otherwise. Retry a failure or remove the file. Files over 50 MB can only be removed.
-- Send follows `canSend(text)`. Files alone are enough once all uploads finish. `sendPrompt` adds the paths on the computer to the text and clears the list. While Stop is visible you can attach files for the next prompt.
+- Text or attachments show **Send**, even while the AI works. Send follows `canSend(text)`. Files alone are enough once all uploads finish. `sendPrompt` adds the paths on the computer to the text and clears the list.
+- An empty composer shows **Stop** while the AI works. It ignores taps for the first 500 ms so a second tap on **Send** cannot stop the session.
 - Leaving and reopening the session keeps its files in memory. An ask, a read-only session or a suspended session hides the composer. Drafts and the tray do not survive process death. A prompt on its way does (`OutboxFile`): it comes back as failed, and only the user sends it again.
 
 `AttachmentUiTest` exercises the controls and picker results with sample models. `PhoneTest` records the sheet, uploads and failures across six themes, plus single and multiple ready files in Comic. On a phone, check both system pickers, multi-select, URI access after unlocking and rotating, upload and retry against a paired PC, TalkBack, and the keyboard in both orientations at 200% text.
