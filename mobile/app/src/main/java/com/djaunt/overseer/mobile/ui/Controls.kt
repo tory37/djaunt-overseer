@@ -123,17 +123,24 @@ fun Action(
     primary: Boolean = false,
     enabled: Boolean = true,
     icon: String? = null,
+    isDestructive: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val filled = primary && enabled
-    val foreground = if (filled) palette.onAccent else if (enabled) palette.text else palette.muted
+    val filled = (primary || isDestructive) && enabled
+    val foreground = when {
+        !enabled -> palette.muted
+        isDestructive -> palette.surface
+        primary -> palette.onAccent
+        else -> palette.text
+    }
+    val fill = if (isDestructive) palette.bad else palette.accent
     val shade = palette.ink
     val shape = corner
     val depth = if (filled) LocalDesign.current.shadowOffsetDp.dp else 0.dp
     Row(
         modifier.heightIn(min = 48.dp).drawBehind {
             if (depth > 0.dp) drawRect(shade, Offset(depth.toPx(), depth.toPx()), size)
-        }.clip(shape).background(if (filled) palette.accent else palette.surface)
+        }.clip(shape).background(if (filled) fill else palette.surface)
             .border(1.dp, if (filled) shade else palette.line, shape)
             .clickable(enabled, role = Role.Button, onClick = onClick).padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

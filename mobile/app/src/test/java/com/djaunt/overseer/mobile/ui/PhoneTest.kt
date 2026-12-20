@@ -273,6 +273,40 @@ class PhoneTest {
         shot("chat-context-landscape") { chat.state.value = SampleData.chatWithContext.copy(hasOlder = false) }
     }
 
+    private fun removalThemes(suffix: String = "") {
+        val running = SampleData.chat.copy(hasOlder = false)
+        nav.chat("1")
+        show()
+        for (design in listOf(OverseerTheme.Comic, OverseerTheme.Parchment)) {
+            compose.runOnIdle {
+                theme = design
+                chat.state.value = running
+            }
+            icon("Session actions")
+            shot("remove-actions$suffix")
+            tap("Kill and Remove")
+            shot("remove-running$suffix")
+            tap("Keep session")
+            compose.runOnIdle { chat.state.value = SampleData.chatSuspended.copy(hasOlder = false) }
+            icon("Session actions")
+            tap("Kill and Remove")
+            shot("remove-suspended$suffix")
+            tap("Keep session")
+            shot("remove-ending$suffix") { chat.state.value = running.copy(pendingAction = SessionAction.Remove) }
+        }
+    }
+
+    @Test fun removalThemesPortrait() = removalThemes()
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun removalThemesDoubleText() {
+        scale = 2f
+        removalThemes("-large")
+    }
+
+    @Test @Config(qualifiers = "w915dp-h412dp-land-mdpi")
+    fun removalThemesLandscape() = removalThemes("-landscape")
+
     private fun attachmentThemes(suffix: String = "") {
         nav.chat("1")
         show()

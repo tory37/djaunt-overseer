@@ -58,14 +58,14 @@ fun CommandSheet(
 }
 
 @Composable
-internal fun CommandRow(icon: String, label: String, onClick: () -> Unit) {
+internal fun CommandRow(icon: String, label: String, isDestructive: Boolean = false, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 56.dp).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Glyph(icon, palette.muted)
-        Text(label, style = type.control, color = palette.text)
+        Glyph(icon, if (isDestructive) palette.bad else palette.muted)
+        Text(label, style = type.control, color = if (isDestructive) palette.bad else palette.text)
     }
 }

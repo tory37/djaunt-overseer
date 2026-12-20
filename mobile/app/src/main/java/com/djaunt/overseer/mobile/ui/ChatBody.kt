@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,8 +29,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -38,6 +42,7 @@ import com.djaunt.overseer.mobile.api.ContextUse
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.ChatStatus
+import com.djaunt.overseer.mobile.screens.SessionAction
 import com.djaunt.overseer.mobile.screens.SessionRow
 import kotlinx.coroutines.CoroutineScope
 
@@ -58,11 +63,19 @@ internal fun ChatBody(
     signIn: () -> Unit = {},
 ) {
     val state by model.state.collectAsStateWithLifecycle()
+    if (state.isRemoved) {
+        LaunchedEffect(model) {
+            closeMenu()
+            back()
+        }
+        return
+    }
     val session = state.session
+    val isEnding = state.pendingAction == SessionAction.Remove
     var commands by rememberSaveable { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
     val hasCards = state.asks.isNotEmpty()
-    val canCompose = !hasCards && session?.canPrompt == true && !session.isSuspended &&
+    val canCompose = !isEnding && !hasCards && session?.canPrompt == true && !session.isSuspended &&
         (state.status == ChatStatus.Showing || state.status == ChatStatus.Empty)
     LaunchedEffect(canCompose) {
         if (!canCompose) {
@@ -71,7 +84,8 @@ internal fun ChatBody(
         }
     }
     AttachmentPicker(model, pickerScope, picking && canCompose) { picking = false }
-    val display = if (hasCards && state.status != ChatStatus.SessionGone) ChatStatus.Showing else state.status
+    // The live chat can disappear before the PC replies to the removal request.
+    val display = if (isEnding || (hasCards && state.status != ChatStatus.SessionGone)) ChatStatus.Showing else state.status
     when (val status = display) {
         ChatStatus.SessionGone -> Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -96,7 +110,10 @@ internal fun ChatBody(
                     }
                 }
                 Conversation(state, model, terminal, pcName, askDrafts, signIn)
-                if (session != null && !hasCards) {
+                if (isEnding) {
+                    Text("Ending the session…", Modifier.fillMaxWidth().background(palette.surface)
+                        .padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = palette.muted)
+                } else if (session != null && !hasCards) {
                     Composer(model, state, session, draft, edit, compact, available, { picking = true }) {
                         model.loadCommands()
                         commands = true
@@ -105,13 +122,22 @@ internal fun ChatBody(
             }
         }
     }
-    if (menu) {
+    val removable = state.removableSession
+    var isConfirming by remember(removable?.id) { mutableStateOf(false) }
+    if (isConfirming && removable != null) {
+        ConfirmRemoval(removable, { isConfirming = false }) {
+            if (isConfirming && model.state.value.removableSession?.id == removable.id) {
+                isConfirming = false
+                model.removeSession()
+            }
+        }
+    } else if (menu) {
         Sheet("Session actions", closeMenu) {
             when {
+                state.pendingAction != null -> Text("Waiting for the PC…")
                 state.status == ChatStatus.SessionGone -> Text("Session gone.")
                 session == null -> Text("Session unavailable.")
                 session.isReadOnly -> Text("Running outside the host. Take it over to manage it here.")
-                state.pendingAction != null -> Text("Waiting for the PC…")
                 else -> {
                     if (session.canResume) CommandRow("play", "Resume") {
                         closeMenu()
@@ -127,6 +153,13 @@ internal fun ChatBody(
                     }
                 }
             }
+            if (removable != null) {
+                HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
+                CommandRow("trash", "Kill and Remove", isDestructive = true) {
+                    closeMenu()
+                    isConfirming = true
+                }
+            }
         }
     }
     if (commands && canCompose) {
@@ -134,6 +167,26 @@ internal fun ChatBody(
     }
     state.actionFailure?.let {
         Sheet("Action failed", model::dismissActionFailure) { Text(it.messageForUser()) }
+    }
+}
+
+private val ChatState.removableSession: SessionRow?
+    get() = session?.takeIf { it.canRemove && pendingAction == null && status != ChatStatus.SessionGone && !isRemoved }
+
+@Composable
+private fun ConfirmRemoval(session: SessionRow, close: () -> Unit, confirm: () -> Unit) {
+    Sheet("Kill and Remove", close) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(session.title, style = type.row)
+            Text(if (session.isSuspended) {
+                "This takes the session off the list here and in VS Code. The chat stays saved on the PC."
+            } else {
+                "This ends the session now, even in the middle of a turn, and takes it off the list here and in VS Code. " +
+                    "The chat stays saved on the PC."
+            })
+            Action("Kill and Remove", Modifier.fillMaxWidth(), isDestructive = true, onClick = confirm)
+            Action("Keep session", Modifier.fillMaxWidth(), onClick = close)
+        }
     }
 }
 

@@ -210,7 +210,7 @@ fun CreateSession(
             }
         }
         Dock {
-            Action(if (start == StartStatus.Starting) "Starting…" else "Start session", Modifier.weight(1f), true, form.canStart, "play", model::start)
+            Action(if (start == StartStatus.Starting) "Starting…" else "Start session", Modifier.weight(1f), true, form.canStart, "play", onClick = model::start)
         }
     }
     when (picker) {
