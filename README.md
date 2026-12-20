@@ -319,6 +319,7 @@ The analyzer, Summarize with Haiku, and the Where Are We merge run through your 
 
 ```bash
 npm install
+npm ci --prefix host
 npm test
 npm run package
 code --install-extension djaunt-overseer-0.0.81.vsix --force
