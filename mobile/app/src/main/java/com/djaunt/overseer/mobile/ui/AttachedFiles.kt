@@ -27,14 +27,14 @@ import com.djaunt.overseer.mobile.connection.AttachmentStatus
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 
 @Composable
-internal fun AttachedFiles(files: List<Attachment>, model: ChatScreenModel, available: Dp, working: Boolean) {
+internal fun AttachedFiles(files: List<Attachment>, model: ChatScreenModel, available: Dp) {
     val grid = rememberLazyGridState()
     val failed = files.count { it.status is AttachmentStatus.Failed }
     val uploading = files.any { it.status is AttachmentStatus.Uploading }
     val wait = when {
         failed == 1 -> "1 upload failed"
         failed > 1 -> "$failed uploads failed"
-        uploading && !working -> "Waiting for uploads…"
+        uploading -> "Waiting for uploads…"
         else -> null
     }
     val rowHeight = with(LocalDensity.current) { type.control.lineHeight.toDp() + type.label.lineHeight.toDp() + 16.dp }

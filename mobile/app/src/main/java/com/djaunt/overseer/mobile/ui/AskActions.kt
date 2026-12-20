@@ -115,7 +115,7 @@ internal fun ColumnScope.Conversation(
 }
 
 @Composable
-private fun tapsReady(): Boolean {
+internal fun tapsReady(): Boolean {
     var ready by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         withFrameNanos { }

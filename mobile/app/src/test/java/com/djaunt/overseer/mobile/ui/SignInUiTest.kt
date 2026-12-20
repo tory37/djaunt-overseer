@@ -45,7 +45,7 @@ class SignInUiTest {
     private fun show(fromChat: Boolean = false): StateRestorationTester {
         if (fromChat) nav.chat("1") else nav.go(Page.Settings)
         val models = Models(
-            SamplePcList(), SampleSessionList(), SamplePairing(), SampleAppLock(),
+            SamplePcList(), SampleSessionList(), SampleGroups(), SamplePairing(), SampleAppLock(),
             SampleUpdates(SampleData.update.copy(isOffered = false, available = null)), SampleNotifications(),
             { chat }, { null }, { null }, { null },
             signIn = { nav.model("sign-in-pc-1") { made++; Entry() } },

@@ -20,7 +20,9 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -33,6 +35,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -42,8 +46,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.sample.SampleChat
 import com.djaunt.overseer.mobile.sample.SampleData
+import com.djaunt.overseer.mobile.sample.SampleGroups
 import com.djaunt.overseer.mobile.screens.ChatItem
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
@@ -65,6 +71,7 @@ class ChatUiTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private val groups = SampleGroups()
     private val context62 = "Context 62 percent full, 248 thousand tokens"
     private val context93 = "Context 93 percent full, 372 thousand tokens"
     private val activity = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
@@ -80,7 +87,7 @@ class ChatUiTest {
         isMenuOpen = true
         compose.setContent {
             PhoneTheme(OverseerTheme.Parchment) {
-                ChatBody(model, "Draft", {}, isMenuOpen, { isMenuOpen = false }, {}, {}, {}, back)
+                ChatBody(model, "Draft", {}, isMenuOpen, { isMenuOpen = false }, {}, {}, {}, back, groups = groups)
             }
         }
         return chat
@@ -186,6 +193,57 @@ class ChatUiTest {
     }
 
     @Test
+    fun sendingWhileWorkingGuardsStopAgainstASecondTap() {
+        val chat = SampleChat(SampleData.chat.copy(items = emptyList(), hasOlder = false))
+        val sent = mutableListOf<String>()
+        var stops = 0
+        var draft by mutableStateOf("")
+        val model = object : ChatScreenModel by chat {
+            override fun sendPrompt(text: String) { sent.add(text) }
+            override fun stop() { stops++ }
+        }
+        compose.setContent {
+            PhoneTheme(OverseerTheme.Parchment) {
+                ChatBody(model, draft, { draft = it }, false, {}, {}, {}, {}, {}, groups = groups)
+            }
+        }
+        val stop = compose.onNodeWithText("Stop")
+        val send = compose.onNodeWithText("Send")
+        compose.mainClock.advanceTimeBy(600)
+        stop.assert(isEnabled())
+        compose.onNode(hasSetTextAction()).performTextInput("Follow up")
+        stop.assertDoesNotExist()
+        chat.showSession(SampleData.chatAtRest)
+        compose.onNodeWithText("Follow up").assertIsDisplayed()
+        chat.showSession(SampleData.chat)
+        val bounds = send.assert(isEnabled()).getUnclippedBoundsInRoot()
+        send.performTouchInput { click() }
+        assertEquals(bounds, stop.assertIsNotEnabled().getUnclippedBoundsInRoot())
+        stop.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(listOf("Follow up"), sent)
+            assertEquals("", draft)
+            assertEquals(0, stops)
+        }
+        compose.mainClock.advanceTimeBy(600)
+        stop.assert(isEnabled()).performClick()
+        compose.runOnIdle { assertEquals(1, stops) }
+        chat.showSession(SampleData.chatAtRest)
+        stop.assertDoesNotExist()
+        send.assertIsNotEnabled()
+    }
+
+    @Test
+    fun sentFollowUpShowsQueuedOnlyWhenMarkedByTheOutbox() {
+        val prompt = SampleData.chatWithSendingPrompt.outgoing.single().copy(status = SendStatus.Sent)
+        val chat = showComposer(SampleData.chat.copy(outgoing = listOf(prompt.copy(isQueued = true))))
+        compose.onNodeWithText("Queued").assertIsDisplayed()
+        compose.runOnIdle { chat.state.value = chat.state.value.copy(outgoing = listOf(prompt)) }
+        compose.onNodeWithText("Queued").assertDoesNotExist()
+        compose.onNodeWithText("Sent").assertIsDisplayed()
+    }
+
+    @Test
     fun activityAnnouncesOneStateAndHidesUnknownOrCompactingContext() {
         val chat = showComposer(SampleData.chat)
         compose.onNode(activity).assert(hasContentDescription("Claude is working"))
@@ -273,7 +331,7 @@ class ChatUiTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 PhoneTheme(OverseerTheme.Parchment) {
-                    Box(Modifier.height(windowHeight)) { ChatBody(chat, "", {}, false, {}, {}, {}, {}, {}) }
+                    Box(Modifier.height(windowHeight)) { ChatBody(chat, "", {}, false, {}, {}, {}, {}, {}, groups = groups) }
                 }
             }
         }

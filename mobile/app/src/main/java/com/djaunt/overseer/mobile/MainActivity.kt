@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
             val models = Models(
                 viewModel<PcListViewModel> { app.pcList() },
                 viewModel<SessionListViewModel> { app.sessionList() },
+                viewModel<GroupsViewModel> { app.groups() },
                 viewModel<PairingViewModel> { app.pairing() },
                 app.appLock, app.updater, app.notifications,
                 chat = { id -> nav.model("chat-${app.selectedPcId}-$id") { app.chat(id) } },

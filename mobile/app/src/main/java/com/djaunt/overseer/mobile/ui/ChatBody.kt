@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -29,11 +28,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -42,6 +43,7 @@ import com.djaunt.overseer.mobile.api.ContextUse
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.ChatStatus
+import com.djaunt.overseer.mobile.screens.GroupsScreenModel
 import com.djaunt.overseer.mobile.screens.SessionAction
 import com.djaunt.overseer.mobile.screens.SessionRow
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +63,7 @@ internal fun ChatBody(
     askDrafts: AskDrafts = remember(model) { AskDrafts() },
     pickerScope: CoroutineScope = rememberCoroutineScope(),
     signIn: () -> Unit = {},
+    groups: GroupsScreenModel,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     if (state.isRemoved) {
@@ -124,7 +127,10 @@ internal fun ChatBody(
     }
     val removable = state.removableSession
     var isConfirming by remember(removable?.id) { mutableStateOf(false) }
-    if (isConfirming && removable != null) {
+    var isMoving by rememberSaveable(session?.id) { mutableStateOf(false) }
+    if (isMoving && session != null && state.status != ChatStatus.SessionGone) {
+        MoveToGroup(groups, session) { isMoving = false }
+    } else if (isConfirming && removable != null) {
         ConfirmRemoval(removable, { isConfirming = false }) {
             if (isConfirming && model.state.value.removableSession?.id == removable.id) {
                 isConfirming = false
@@ -137,7 +143,7 @@ internal fun ChatBody(
                 state.pendingAction != null -> Text("Waiting for the PC…")
                 state.status == ChatStatus.SessionGone -> Text("Session gone.")
                 session == null -> Text("Session unavailable.")
-                session.isReadOnly -> Text("Running outside the host. Take it over to manage it here.")
+                session.isReadOnly -> Text("Running outside the host. Take it over to send prompts.")
                 else -> {
                     if (session.canResume) CommandRow("play", "Resume") {
                         closeMenu()
@@ -151,6 +157,13 @@ internal fun ChatBody(
                         closeMenu()
                         terminal()
                     }
+                }
+            }
+            val groupState by groups.state.collectAsStateWithLifecycle()
+            if (groupState.canEdit && session != null && state.status != ChatStatus.SessionGone && state.pendingAction == null) {
+                CommandRow("folder", "Move to group") {
+                    closeMenu()
+                    isMoving = true
                 }
             }
             if (removable != null) {
@@ -213,7 +226,7 @@ private fun Composer(
             )
             session.canPrompt && !session.isSuspended -> {
                 if (state.attachments.isNotEmpty()) {
-                    AttachedFiles(state.attachments, model, available, session.canStop)
+                    AttachedFiles(state.attachments, model, available)
                 }
                 val hint = if (compact && largeText) "Message…" else "Message ${session.ai.displayName}…"
                 val lines = when {
@@ -230,13 +243,17 @@ private fun Composer(
                         Tool("bolt", "Quick commands", commands)
                     },
                     button = {
-                        val button = Modifier.widthIn(min = 92.dp)
-                        if (session.canStop) {
-                            Action("Stop", button, enabled = state.pendingAction == null, icon = "stop", onClick = model::stop)
+                        val button = Modifier.width(promptButtonWidth())
+                        if (session.canStop && draft.isBlank() && state.attachments.isEmpty()) {
+                            val canStop = tapsReady() && state.pendingAction == null
+                            Action("Stop", button, enabled = canStop, icon = "stop", onClick = model::stop)
                         } else {
                             Action("Send", button, primary = true, enabled = state.canSend(draft) && state.pendingAction == null, icon = "send") {
-                                model.sendPrompt(draft)
-                                edit("")
+                                val current = model.state.value
+                                if (current.pendingAction == null && current.canSend(draft)) {
+                                    model.sendPrompt(draft)
+                                    edit("")
+                                }
                             }
                         }
                     },
@@ -244,6 +261,15 @@ private fun Composer(
             }
         }
     }
+}
+
+@Composable
+private fun promptButtonWidth(): Dp {
+    val measurer = rememberTextMeasurer()
+    val style = type.control.copy(fontWeight = FontWeight.Bold)
+    val labelWidth = maxOf(measurer.measure("Send", style).size.width, measurer.measure("Stop", style).size.width)
+    val iconAndPadding = 20.dp + 8.dp + 16.dp
+    return maxOf(92.dp, with(LocalDensity.current) { labelWidth.toDp() } + iconAndPadding)
 }
 
 // The keyboard can make a wide screen short enough for the compact form. The field is the same node in both forms, because a
