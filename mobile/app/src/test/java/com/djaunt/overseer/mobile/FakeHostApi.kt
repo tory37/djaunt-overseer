@@ -189,4 +189,4 @@ fun phoneSession(
     launchId: String? = null,
     needsAnswer: Boolean = false,
     takeOver: PhoneTakeOver? = null,
-) = PhoneSession(id, launchId, title, group, status = null, Ai.Claude, "C:\\Code\\app", state, isHosted, needsAnswer, takeOver)
+) = PhoneSession(id, launchId, title, group, status = null, Ai.Claude, "C:\\Code\\app", state, isHosted, needsAnswer, takeOver = takeOver)

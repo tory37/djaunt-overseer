@@ -233,6 +233,46 @@ class PhoneTest {
         homeAndChat("-landscape")
     }
 
+    @Test fun chatActivity() {
+        nav.chat("1")
+        show()
+        compose.mainClock.autoAdvance = false
+        fun frame(name: String, sample: ChatState, advanceMs: Long) {
+            compose.runOnIdle { chat.state.value = sample.copy(hasOlder = false) }
+            compose.mainClock.advanceTimeBy(advanceMs)
+            shot(name)
+        }
+        for (design in OverseerTheme.entries) {
+            compose.runOnIdle { theme = design }
+            frame("chat-working", SampleData.chat, 240)
+            frame("chat-context", SampleData.chatWithContext, 480)
+            frame("chat-nearly-full", SampleData.chatNearlyFull, 2800)
+            frame("chat-compacting", SampleData.chatCompacting, 240)
+            frame("chat-compressed", SampleData.chatCompacting, 5400)
+            frame("chat-rest", SampleData.chatAtRest, 400)
+        }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun chatContextDoubleText() {
+        scale = 2f
+        nav.chat("1")
+        show()
+        for (design in listOf(OverseerTheme.Comic, OverseerTheme.Parchment)) {
+            shot("chat-context-large") {
+                theme = design
+                chat.state.value = SampleData.chatNearlyFull.copy(hasOlder = false)
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "w800dp-h320dp-land-mdpi")
+    fun chatContextLandscape() {
+        nav.chat("1")
+        show()
+        shot("chat-context-landscape") { chat.state.value = SampleData.chatWithContext.copy(hasOlder = false) }
+    }
+
     private fun attachmentThemes(suffix: String = "") {
         nav.chat("1")
         show()
