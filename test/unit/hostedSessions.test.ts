@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHostDir, HOST_DIR_ENV_VAR, HostEndpoint, newHostEndpoint, writeHostEndpoint } from "../../host/src/hostEndpoint";
 import { HostedSession, HostMessage } from "../../host/src/protocol";
 import { newNonce, signInProof } from "../../host/src/signIn";
-import { readHostedSessions } from "../../src/hostedSessions";
-import { isSessionRunningHere, killSession, matchTerminalsToSessions, noteEndedTerminals, sessionIdOfTerminal } from "../../src/terminals";
+import { onDidChangeHostedSessions, readHostedSessions, refreshHostedSessions } from "../../src/hostedSessions";
+import { checkTabsAndHost, isSessionRunningHere, killSession, matchTerminalsToSessions, noteEndedTerminals, sessionIdOfTerminal } from "../../src/terminals";
 import * as fakeVscode from "../fakes/vscode";
 
 interface HostTestRequest {
@@ -23,12 +23,12 @@ let directory: string;
 let endpoint: HostEndpoint;
 let server: net.Server | undefined;
 
-function serveFakeHost(answer: (request: HostTestRequest) => HostMessage | undefined): Promise<void> {
+function serveFakeHost(answer: (request: HostTestRequest, socket: net.Socket) => HostMessage | undefined): Promise<void> {
   server = net.createServer((socket) => {
     socket.on("error", () => undefined);
     socket.on("data", (chunk) => {
       for (const line of chunk.toString().trim().split("\n")) {
-        const reply = answer(JSON.parse(line));
+        const reply = answer(JSON.parse(line), socket);
         if (reply !== undefined) {
           socket.write(`${JSON.stringify(reply)}\n`);
         }
@@ -92,6 +92,54 @@ describe("readHostedSessions", () => {
     writeHostEndpoint(directory, endpoint);
     await serveFakeHost(answerAsHost);
     expect(await readHostedSessions(directory)).toEqual([HOSTED]);
+  });
+});
+
+describe("checkTabsAndHost", () => {
+  // The host answers while a session it was asked to end is still finishing, and nothing else may change for hours after.
+  it("stops counting a session that ended in the host after the last answer", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    createHostDir(directory);
+    writeHostEndpoint(directory, endpoint);
+    let sessions = [HOSTED];
+    await serveFakeHost((request) => (request.type === "list" ? { type: "reply", requestId: request.requestId, sessions } : answerAsHost(request)));
+    expect(await refreshHostedSessions()).toBe(true);
+    expect(isSessionRunningHere("a")).toBe(true);
+    const changes = vi.fn();
+    const listener = onDidChangeHostedSessions(changes);
+    sessions = [];
+    await checkTabsAndHost();
+    listener.dispose();
+    expect(isSessionRunningHere("a")).toBe(false);
+    expect(changes).toHaveBeenCalledOnce();
+  });
+});
+
+describe("refreshHostedSessions", () => {
+  it("keeps the newer answer when an older one arrives after it", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    createHostDir(directory);
+    writeHostEndpoint(directory, endpoint);
+    const listReplies: (() => void)[] = [];
+    let sessionsNow = [HOSTED];
+    await serveFakeHost((request, socket) => {
+      if (request.type !== "list") {
+        return answerAsHost(request);
+      }
+      const reply = { type: "reply" as const, requestId: request.requestId, sessions: sessionsNow };
+      listReplies.push(() => socket.write(`${JSON.stringify(reply)}\n`));
+      return undefined;
+    });
+    const older = refreshHostedSessions();
+    await vi.waitFor(() => expect(listReplies).toHaveLength(1));
+    sessionsNow = [];
+    const newer = refreshHostedSessions();
+    await vi.waitFor(() => expect(listReplies).toHaveLength(2));
+    listReplies[1]();
+    await newer;
+    listReplies[0]();
+    await older;
+    expect(isSessionRunningHere("a")).toBe(false);
   });
 });
 

@@ -258,6 +258,12 @@ export async function noteEndedTerminals(): Promise<boolean> {
   return changes.includes(true);
 }
 
+// A change in the host's list updates the sidebar through onDidChangeHostedSessions. Returns whether a tab changed.
+export async function checkTabsAndHost(): Promise<boolean> {
+  const [isTabChanged] = await Promise.all([noteEndedTerminals(), refreshHostedSessions()]);
+  return isTabChanged;
+}
+
 export function isSessionHosted(sessionId: string): boolean {
   return hostedSession(sessionId) !== undefined || hostStarts.has(sessionId);
 }

@@ -10,6 +10,8 @@ const SESSION_END_TIMEOUT_MS = 15_000;
 const hostedSessionsChange = new vscode.EventEmitter<void>();
 export const onDidChangeHostedSessions = hostedSessionsChange.event;
 let knownSessions: HostedSession[] = [];
+let lastAskNumber = 0;
+let appliedAskNumber = 0;
 
 // Most machines have no host, so a missing endpoint file ends the check before any connection is tried.
 async function withRunningHost<Answer>(
@@ -46,13 +48,19 @@ export function hostedSession(sessionId: string): HostedSession | undefined {
 }
 
 // Returns false when a running host stays silent; its last known sessions are then kept, since they may still run.
+// An answer that arrives after a later one is older, and could bring back a session that has ended since.
 export async function refreshHostedSessions(): Promise<boolean> {
+  const askNumber = ++lastAskNumber;
   let sessions: HostedSession[];
   try {
     sessions = await listHostedSessions(hostDir());
   } catch {
     return false;
   }
+  if (askNumber < appliedAskNumber) {
+    return true;
+  }
+  appliedAskNumber = askNumber;
   const idsOf = (listed: HostedSession[]): string => listed.map(({ sessionId }) => sessionId).sort().join();
   const isChanged = idsOf(sessions) !== idsOf(knownSessions);
   knownSessions = sessions;
