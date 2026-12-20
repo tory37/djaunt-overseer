@@ -39,12 +39,15 @@ const CLEAR_INPUT_LINE = "\x15";
 const SUBMIT_KEY = "\r";
 const SUBMIT_DELAY_MS = 200;
 const HOSTED_EXIT_POLL_MS = 200;
+const TERMINAL_PID_WAIT_MS = 1_000;
 const TERMINAL_ICON_COLOR_ID = "overseer.terminalIcon";
 
 // Terminals revived after a window reload can lose their env, so they are matched to sessions by pid instead.
 // A terminal whose session changed under it is also here, and this entry wins over its stale env.
 const terminalTrackings = new WeakMap<vscode.Terminal, TerminalTracking>();
 const claudeAncestry = new ClaudeAncestry();
+// VS Code keeps a tab open when its program fails, and its exitStatus stays empty until the tab closes.
+const endedTerminals = new WeakSet<vscode.Terminal>();
 
 function envSessionIdOf(terminal: vscode.Terminal): string | undefined {
   const creationOptions = terminal.creationOptions as vscode.TerminalOptions;
@@ -221,7 +224,38 @@ export function nextCliAdoptionRetryMs(): number | undefined {
 }
 
 export function findSessionTerminal(sessionId: string): vscode.Terminal | undefined {
-  return vscode.window.terminals.find((terminal) => sessionIdOfTerminal(terminal) === sessionId);
+  return vscode.window.terminals.find((terminal) => !endedTerminals.has(terminal) && sessionIdOfTerminal(terminal) === sessionId);
+}
+
+// A terminal that failed to launch never gives its pid.
+async function startedPidOf(terminal: vscode.Terminal): Promise<number | undefined> {
+  let timeoutHandle: NodeJS.Timeout | undefined;
+  const timeout = new Promise<undefined>((resolve) => (timeoutHandle = setTimeout(() => resolve(undefined), TERMINAL_PID_WAIT_MS)));
+  try {
+    return await Promise.race([terminal.processId, timeout]);
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+}
+
+// Returns whether any open tab's program ended, or was relaunched in its tab, since the last call.
+export async function noteEndedTerminals(): Promise<boolean> {
+  const changes = await Promise.all(
+    vscode.window.terminals.map(async (terminal) => {
+      const terminalPid = await startedPidOf(terminal);
+      const isEnded = terminalPid !== undefined && !isProcessAlive(terminalPid);
+      if (isEnded === endedTerminals.has(terminal)) {
+        return false;
+      }
+      if (isEnded) {
+        endedTerminals.add(terminal);
+      } else {
+        endedTerminals.delete(terminal);
+      }
+      return true;
+    }),
+  );
+  return changes.includes(true);
 }
 
 export function isSessionHosted(sessionId: string): boolean {
@@ -282,12 +316,13 @@ export async function matchTerminalsToSessions(
       ...matchInput.sessionIdByTerminalPid,
     ]),
   };
-  const summary: TerminalMatchSummary = { adoptedAny: false, releasedAny: false, sessionSwitches: [] };
+  const summary: TerminalMatchSummary = { adoptedAny: false, releasedAny: await noteEndedTerminals(), sessionSwitches: [] };
   for (const terminal of vscode.window.terminals) {
     const tracking = terminalTrackings.get(terminal) ?? { adoptedSessionId: undefined, claudePid: undefined, isReleasable: false };
     const envSessionId = envSessionIdOf(terminal);
+    const terminalPid = await terminal.processId;
     const result = matchTerminal(
-      { ...tracking, terminalPid: await terminal.processId, envSessionId },
+      { ...tracking, terminalPid, envSessionId },
       envSessionId === undefined ? revivedMatchInput : matchInput,
     );
     terminalTrackings.set(terminal, result.tracking);
@@ -535,7 +570,12 @@ export async function suspendSession(sessionId: string, title: string): Promise<
 
 // Returns false, and tells the user, when the session may still be running.
 export async function killSession(sessionId: string, title: string, killUnhosted: () => Promise<boolean>): Promise<boolean> {
-  return endIfHosted(sessionId, title, () => endHostedWithTabs(sessionId), killUnhosted);
+  const isKilled = await endIfHosted(sessionId, title, () => endHostedWithTabs(sessionId), killUnhosted);
+  if (isKilled) {
+    const endedTabs = vscode.window.terminals.filter((terminal) => endedTerminals.has(terminal) && sessionIdOfTerminal(terminal) === sessionId);
+    endedTabs.forEach((tab) => tab.dispose());
+  }
+  return isKilled;
 }
 
 async function endIfHosted(
@@ -711,7 +751,7 @@ export async function replaceTakenOverTab(sessionId: string, title: string, laun
     return undefined;
   }
   for (const terminal of vscode.window.terminals.filter((candidate) => sessionIdOfTerminal(candidate) === sessionId)) {
-    if (!launchPids.includes((await terminal.processId) ?? 0)) {
+    if (!endedTerminals.has(terminal) && !launchPids.includes((await terminal.processId) ?? 0)) {
       return terminal;
     }
     if (envSessionIdOf(terminal) === undefined) {

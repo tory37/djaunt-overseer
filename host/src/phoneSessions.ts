@@ -180,7 +180,16 @@ export class PhoneSessions {
   async suspend(sessionId: string, permit: AbortSignal): Promise<void> {
     const hostedId = this.hostedIdOf(this.find(sessionId));
     const hostSession = this.options.host.sessionOf(hostedId);
-    const isAskedToExit = await this.typeInTurn(hostSession, EXIT_COMMAND, permit, EXIT_PROBE_WAIT_MS);
+    hostSession.endAskedBy = "a phone";
+    let isAskedToExit = false;
+    try {
+      isAskedToExit = await this.typeInTurn(hostSession, EXIT_COMMAND, permit, EXIT_PROBE_WAIT_MS);
+    } finally {
+      // A phone that is cut off can leave the session running.
+      if (!isAskedToExit || permit.aborted) {
+        hostSession.endAskedBy = undefined;
+      }
+    }
     permit.throwIfAborted();
     if (isAskedToExit) {
       await Promise.race([hostSession.ended, new Promise((resolve) => setTimeout(resolve, EXIT_WAIT_MS).unref())]);
@@ -194,7 +203,7 @@ export class PhoneSessions {
 
   private async endNow(hostSession: HostSession): Promise<void> {
     if (!hostSession.isStopping) {
-      hostSession.end();
+      hostSession.end("a phone");
     }
     await hostSession.ended;
   }

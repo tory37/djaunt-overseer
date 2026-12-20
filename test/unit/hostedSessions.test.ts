@@ -1,3 +1,4 @@
+import { spawnSync } from "child_process";
 import * as fs from "fs";
 import * as net from "net";
 import * as os from "os";
@@ -7,7 +8,7 @@ import { createHostDir, HOST_DIR_ENV_VAR, HostEndpoint, newHostEndpoint, writeHo
 import { HostedSession, HostMessage } from "../../host/src/protocol";
 import { newNonce, signInProof } from "../../host/src/signIn";
 import { readHostedSessions } from "../../src/hostedSessions";
-import { matchTerminalsToSessions, sessionIdOfTerminal } from "../../src/terminals";
+import { isSessionRunningHere, killSession, matchTerminalsToSessions, noteEndedTerminals, sessionIdOfTerminal } from "../../src/terminals";
 import * as fakeVscode from "../fakes/vscode";
 
 interface HostTestRequest {
@@ -103,6 +104,41 @@ describe("matchTerminalsToSessions", () => {
     fakeVscode.window.terminals = [tabWithoutHost];
     expect(await matchTerminalsToSessions(new Map(), {})).toEqual({ adoptedAny: false, releasedAny: false, sessionSwitches: [] });
     expect(sessionIdOfTerminal(tabWithoutHost as never)).toBeUndefined();
+  });
+
+  it("no longer counts a tab as its session's once the program in it ended", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    const ended = spawnSync(process.execPath, ["-e", ""]);
+    fakeVscode.window.terminals = [{ processId: Promise.resolve(ended.pid), creationOptions: { env: { OVERSEER_SESSION_ID: "a" } } }];
+    expect(isSessionRunningHere("a")).toBe(true);
+    expect(await noteEndedTerminals()).toBe(true);
+    expect(isSessionRunningHere("a")).toBe(false);
+    expect(await noteEndedTerminals()).toBe(false);
+  });
+
+  it("counts a tab again once its program was relaunched, and isn't held up by a tab that never started", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    const ended = spawnSync(process.execPath, ["-e", ""]);
+    const neverStarted = { processId: new Promise(() => undefined), creationOptions: {} };
+    const tab = { processId: Promise.resolve(ended.pid), creationOptions: { env: { OVERSEER_SESSION_ID: "a" } } };
+    fakeVscode.window.terminals = [neverStarted, tab];
+    expect(await noteEndedTerminals()).toBe(true);
+    expect(isSessionRunningHere("a")).toBe(false);
+    tab.processId = Promise.resolve(process.pid);
+    expect(await noteEndedTerminals()).toBe(true);
+    expect(isSessionRunningHere("a")).toBe(true);
+  });
+
+  it("closes a session's ended tab when the session is killed, and no other tab", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    const ended = spawnSync(process.execPath, ["-e", ""]);
+    const tabOf = (sessionId: string, pid: number) => ({ processId: Promise.resolve(pid), creationOptions: { env: { OVERSEER_SESSION_ID: sessionId } }, dispose: vi.fn() });
+    const [endedTab, runningTab] = [tabOf("a", ended.pid), tabOf("b", process.pid)];
+    fakeVscode.window.terminals = [endedTab, runningTab];
+    await noteEndedTerminals();
+    expect(await killSession("a", "Work", async () => true)).toBe(true);
+    expect(endedTab.dispose).toHaveBeenCalledOnce();
+    expect(runningTab.dispose).not.toHaveBeenCalled();
   });
 
   it("gives a revived Codex tab its session back, and never switches a tab that still has its env", async () => {

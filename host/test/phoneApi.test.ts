@@ -121,6 +121,7 @@ describe("a session from start to resume", () => {
     await rig.publish({ groups: [{ title: "Work", sessionIds: [body.sessionId] }], sessions: [{ ...saved, state: "suspended" }] });
     expect((await sessionOnPhone(body.sessionId))?.state).toBe("suspended");
 
+    expect(rig.logLines).toContain(`session ${body.sessionId} ended because a phone asked, exit code 0`);
     const resumes = await Promise.all([1, 2].map(() => phone.post(`/v1/sessions/${body.sessionId}/resume`)));
     expect(resumes.map(({ status }) => status).sort()).toEqual([200, 409]);
     await waitUntil(() => rig.notes().some(({ args }) => args?.includes("--resume")), "the resumed CLI");
