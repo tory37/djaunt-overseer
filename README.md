@@ -97,7 +97,7 @@ Mission control for Claude CLI sessions in VS Code. Find, group, suspend, and re
 
 ### Compacting
 - A session that is compacting shows a spinning sync icon in place of its running icon.
-- Claude Code doesn't report compaction anywhere Overseer can read, so this needs two hooks. A `PreCompact` hook writes a marker file to `~/.claude/overseer/compacting/`, and a `PostCompact` hook deletes it. A marker older than 10 minutes is ignored.
+- Claude Code doesn't report compaction anywhere Overseer can read, so this needs two hooks. A `PreCompact` hook writes a marker file to `~/.claude/overseer/compacting/`, and a `PostCompact` hook deletes it. A marker older than 10 minutes is ignored, and so is one left by a compaction you cancelled.
 - On startup, Overseer offers to install the hooks when they are missing. **Overseer: Install Compact Hooks** and **Overseer: Remove Compact Hooks** in the Command Palette do the same any time. Install backs up `~/.claude/settings.json` first and leaves your own hooks alone.
 
 ### Repos
@@ -134,6 +134,8 @@ How it works:
 - Sessions run in a background host instead of the VS Code tab. Closing a tab leaves the session running. **Suspend** ends it.
 - A scheduled task of your Windows account, **Overseer Mobile Host**, starts the host when you sign in and checks it every minute. After a crash the host comes back by itself. The sessions that ran in it have to be resumed.
 - The phone can take over a session that runs outside the host. Overseer ends it there and resumes it in the host.
+- In a chat, the Overseer helmet chomps along the line above the input box while the AI works. Two helmets close in on each other during a compaction, which needs the hooks from **Compacting**.
+- The number beside **Send** says how full the chat's context is. Claude and GPT chats have one. Antigravity doesn't report it.
 - Only paired phones on your tailnet reach the host. Remove one in **Overseer Settings → Mobile**.
 - Notifications go through Firebase and need your own free Firebase project. They say only that a session needs you or finished. Setup is in `mobile/README.md`.
 
