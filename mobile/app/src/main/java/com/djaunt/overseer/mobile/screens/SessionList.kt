@@ -66,15 +66,17 @@ class SessionListViewModel(
     override val state: StateFlow<SessionListState> = combine(
         store.state,
         connection.status,
-        connection.sessions,
+        combine(connection.sessions, connection.groups) { sessions, groups -> sessions to groups.orEmpty() },
         connection.lastOnlineAtMs,
         combine(view, prompts) { view, outgoing -> view to outgoing },
-    ) { paired, status, sessions, lastOnlineAtMs, (view, outgoing) ->
+    ) { paired, status, (sessions, groups), lastOnlineAtMs, (view, outgoing) ->
         val blocked = outgoing.filter { it.pcId == paired.selectedId && (it.status as? SendStatus.Failed)?.needsTerminal == true }
         val waiting = sessions.orEmpty().filter { session ->
             session.isHosted && blocked.any { session.hasId(it.sessionId) }
         }.map { it.sessionId }.toSet()
-        stateOf(paired.selected?.name, status, sessions, lastOnlineAtMs, view, waiting)
+        stateOf(paired.selected?.name, status, sessions, lastOnlineAtMs, view, waiting).copy(
+            groups = sessionGroupsOf(sessions.orEmpty(), view.collapsed, waiting, groups),
+        )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, SessionListState(listStatusOf(connection.status.value, connection.sessions.value)))
 
     override fun retry() = connection.retryNow()
@@ -89,7 +91,6 @@ class SessionListViewModel(
         SessionListState(
             status = listStatusOf(status, sessions),
             pcName = pcName,
-            groups = sessionGroupsOf(sessions.orEmpty(), view.collapsed, waiting),
             needsTerminal = waiting,
             query = view.query,
             matches = sessionsMatching(sessions.orEmpty(), view.query),

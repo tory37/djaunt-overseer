@@ -2,6 +2,8 @@ package com.djaunt.overseer.mobile.api
 
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -70,6 +72,8 @@ enum class HostErrorCode(override val wireName: String) : WireNamed {
     BadRequest("badRequest"),
     BrowserBlocked("browserBlocked"),
     CantNotify("cantNotify"),
+    GroupGone("groupGone"),
+    GroupsUnknown("groupsUnknown"),
     CantEnd("cantEnd"),
     CantTakeOver("cantTakeOver"),
     ChatChanged("chatChanged"),
@@ -124,6 +128,29 @@ data class PairAnswer(val phoneId: String, val token: String, val computerName: 
 @Serializable
 data class StatusAnswer(val phoneId: String, val computerName: String, val protocol: Int)
 
+/** One of the sidebar's groups. Ungrouped has no [groupId]. */
+@Serializable
+data class PhoneGroup(val groupId: String?, val title: String)
+
+@Serializable
+data class GroupNameRequest(val requestId: String, val name: String)
+
+@Serializable
+data class GroupAnswer(val groupId: String)
+
+@Serializable
+data class GroupRequest(val requestId: String)
+
+/** A null is Ungrouped. */
+@Serializable
+data class GroupOrderRequest(val requestId: String, val groupIds: List<String?>)
+
+/** Without a [groupId] the session goes to Ungrouped. */
+@Serializable
+data class MoveRequest(val requestId: String, val groupId: String?)
+
+/** [groupId] is null in Ungrouped, and while the computer doesn't know its groups. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class PhoneSession(
     val sessionId: String,
@@ -139,6 +166,7 @@ data class PhoneSession(
     val isCompacting: Boolean = false,
     val context: ContextUse? = null,
     val takeOver: PhoneTakeOver? = null,
+    @EncodeDefault val groupId: String? = null,
 ) {
     fun hasId(id: String) = sessionId == id || launchId == id
 }
@@ -195,7 +223,7 @@ data class TakeOverRequest(val requestId: String, @SerialName("when") val time: 
 data class CancelTakeOverRequest(val requestId: String)
 
 @Serializable
-data class SessionsAnswer(val sessions: List<PhoneSession>)
+data class SessionsAnswer(val sessions: List<PhoneSession>, val groups: List<PhoneGroup>? = null)
 
 @Serializable
 data class SavedCommand(val name: String, val prompt: String, val parameters: List<String>)
@@ -222,6 +250,7 @@ data class StartRequest(
     val newFolder: NewFolder? = null,
     val name: String? = null,
     val prompt: String? = null,
+    val groupId: String? = null,
 )
 
 @Serializable
@@ -457,7 +486,7 @@ sealed interface LiveRequest {
 sealed interface LiveEvent {
     @Serializable
     @SerialName("sessions")
-    data class Sessions(val sessions: List<PhoneSession>) : LiveEvent
+    data class Sessions(val sessions: List<PhoneSession>, val groups: List<PhoneGroup>? = null) : LiveEvent
 
     @Serializable
     @SerialName("asks")

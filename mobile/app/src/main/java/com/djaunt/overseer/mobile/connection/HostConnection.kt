@@ -8,6 +8,7 @@ import com.djaunt.overseer.mobile.api.LiveEvent
 import com.djaunt.overseer.mobile.api.LiveRequest
 import com.djaunt.overseer.mobile.api.LiveSignal
 import com.djaunt.overseer.mobile.api.PhoneAsk
+import com.djaunt.overseer.mobile.api.PhoneGroup
 import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.UsageReport
 import com.djaunt.overseer.mobile.pairing.PairedPc
@@ -75,6 +76,7 @@ class HostConnection(
     private val retries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val _status = MutableStateFlow(firstStatusOf(store.state.value.selected))
     private val _sessions = MutableStateFlow<List<PhoneSession>?>(null)
+    private val _groups = MutableStateFlow<List<PhoneGroup>?>(null)
     private val _asks = MutableStateFlow<List<PhoneAsk>>(emptyList())
     private val _usage = MutableStateFlow<ReceivedUsage?>(null)
     private val _closedAsks = MutableSharedFlow<ClosedAsk>(extraBufferCapacity = CLOSED_ASKS_BUFFERED)
@@ -86,6 +88,9 @@ class HostConnection(
 
     /** The selected computer's last known list, kept while it is offline. Null until the first one arrives. */
     val sessions: StateFlow<List<PhoneSession>?> = _sessions
+
+    /** The sidebar's groups in its order, also the empty ones. Null while the computer doesn't know them, and then they can't be edited. */
+    val groups: StateFlow<List<PhoneGroup>?> = _groups
 
     /** What the computer's Claude sessions wait for. Kept while it is offline, like [sessions]. */
     val asks: StateFlow<List<PhoneAsk>> = _asks
@@ -116,6 +121,7 @@ class HostConnection(
         if (pc?.id != followedPcId) {
             followedPcId = pc?.id
             _sessions.value = null
+            _groups.value = null
             _asks.value = emptyList()
             _usage.value = null
             _lastOnlineAtMs.value = null
@@ -162,6 +168,7 @@ class HostConnection(
                     is LiveSignal.Received -> {
                         if (signal.event is LiveEvent.Sessions) {
                             onFirstList()
+                            _groups.value = signal.event.groups
                             _sessions.value = signal.event.sessions
                             _status.value = ConnectionStatus.Online
                         }

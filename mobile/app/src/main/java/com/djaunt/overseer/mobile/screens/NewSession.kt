@@ -7,6 +7,7 @@ import com.djaunt.overseer.mobile.api.HostApi
 import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.NewFolder
+import com.djaunt.overseer.mobile.api.PhoneGroup
 import com.djaunt.overseer.mobile.api.RepeatableRequest
 import com.djaunt.overseer.mobile.api.SavedCommand
 import com.djaunt.overseer.mobile.api.StartRequest
@@ -51,6 +52,7 @@ data class FolderDraft(val place: String, val name: String = "") {
 
 /**
  * [folders] were used lately, and [projects] are all in the user's main folders. Either can be empty, and a folder can be in both.
+ * [groups] are the user's own, and the session starts in the one with [groupId], or in Ungrouped when that is null.
  * [places] is empty when no folder can be made. The session starts in [newFolder] if there is one, and otherwise in [folder].
  */
 data class NewSessionState(
@@ -65,6 +67,8 @@ data class NewSessionState(
     val ai: Ai? = null,
     val name: String = "",
     val prompt: String = "",
+    val groups: List<PhoneGroup> = emptyList(),
+    val groupId: String? = null,
     val start: StartStatus = StartStatus.NotStarted,
 ) {
     val isNameAllowed: Boolean
@@ -102,6 +106,9 @@ interface NewSessionScreenModel {
 
     fun setPrompt(prompt: String)
 
+    /** null is Ungrouped. A group that was made a moment ago can be chosen before [NewSessionState.groups] has it. */
+    fun chooseGroup(groupId: String?)
+
     /** Starts the session, or tries again. A try whose answer got lost never starts a second one. */
     fun start()
 }
@@ -109,12 +116,14 @@ interface NewSessionScreenModel {
 class NewSessionViewModel(
     private val api: HostApi,
     private val newRequest: () -> RepeatableRequest = ::RepeatableRequest,
+    groups: StateFlow<List<PhoneGroup>?> = MutableStateFlow(null),
 ) : ViewModel(), NewSessionScreenModel {
     private val _state = MutableStateFlow(NewSessionState())
     private var lastTry: Pair<StartRequest, RepeatableRequest>? = null
     override val state: StateFlow<NewSessionState> = _state
 
     init {
+        viewModelScope.launch { groups.collect(::showGroups) }
         loadOptions()
     }
 
@@ -157,6 +166,15 @@ class NewSessionViewModel(
 
     override fun setPrompt(prompt: String) = _state.update { it.copy(prompt = prompt) }
 
+    override fun chooseGroup(groupId: String?) = _state.update { it.copy(groupId = groupId) }
+
+    // A chosen group that was there and went, on the computer for example, can't be started in.
+    private fun showGroups(all: List<PhoneGroup>?) = _state.update { form ->
+        val groups = ownGroupsOf(all)
+        fun List<PhoneGroup>.hasChosen() = any { it.groupId == form.groupId }
+        form.copy(groups = groups, groupId = form.groupId.takeUnless { form.groups.hasChosen() && !groups.hasChosen() })
+    }
+
     override fun start() {
         val form = _state.value
         if (!form.canStart || form.ai == null) {
@@ -170,6 +188,7 @@ class NewSessionViewModel(
             newFolder = newFolder,
             name = form.name.trim().ifEmpty { null },
             prompt = form.prompt.trim().ifEmpty { null },
+            groupId = form.groupId,
         )
         val request = lastTry?.takeIf { (triedContent) -> triedContent == content }?.second ?: newRequest()
         lastTry = content to request

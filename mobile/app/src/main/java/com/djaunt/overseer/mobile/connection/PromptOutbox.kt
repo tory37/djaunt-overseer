@@ -34,7 +34,15 @@ sealed interface SendStatus {
     }
 }
 
-data class OutgoingPrompt(val id: String, val pcId: String, val sessionId: String, val text: String, val status: SendStatus)
+/** [isQueued]: it was sent in the middle of a turn, so the AI reads it later. It stays here until then. */
+data class OutgoingPrompt(
+    val id: String,
+    val pcId: String,
+    val sessionId: String,
+    val text: String,
+    val status: SendStatus,
+    val isQueued: Boolean = false,
+)
 
 /** [mayHaveArrived]: the computer got it, or an answer was lost and nobody knows. */
 private class Delivery(val request: RepeatableRequest, val createdAtMs: Long, var mayHaveArrived: Boolean)
@@ -47,6 +55,7 @@ class PromptOutbox(
     private val scope: CoroutineScope,
     private val file: OutboxFile,
     private val apiOf: (pcId: String) -> HostApi?,
+    private val isWorking: (pcId: String, sessionId: String) -> Boolean = { _, _ -> false },
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private val cutOff = file.read()
@@ -60,7 +69,7 @@ class PromptOutbox(
     val prompts: StateFlow<List<OutgoingPrompt>> = _prompts
 
     fun send(pcId: String, sessionId: String, text: String) {
-        val prompt = OutgoingPrompt(UUID.randomUUID().toString(), pcId, sessionId, text, SendStatus.Sending)
+        val prompt = OutgoingPrompt(UUID.randomUUID().toString(), pcId, sessionId, text, SendStatus.Sending, isWorking(pcId, sessionId))
         deliveryById[prompt.id] = Delivery(RepeatableRequest(), nowMs(), mayHaveArrived = false)
         change { it + prompt }
         deliver(prompt)
@@ -105,7 +114,9 @@ class PromptOutbox(
             val status = turn.withLock { statusAfterSending(prompt) }
             setStatus(prompt.id, status)
             if (status == SendStatus.Sent) {
-                delay(SENT_SHOWN_MS)
+                do {
+                    delay(SENT_SHOWN_MS)
+                } while (prompt.isQueued && deliveryById[prompt.id] != null && isWorking(prompt.pcId, prompt.sessionId))
                 discard(prompt.id)
             }
         }

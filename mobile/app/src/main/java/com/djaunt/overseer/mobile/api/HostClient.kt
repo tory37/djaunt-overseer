@@ -119,6 +119,23 @@ class HostClient(private val router: HostRouter) {
 
         override suspend fun removeSession(sessionId: String) = act(sessionId, "remove")
 
+        override suspend fun createGroup(request: GroupNameRequest): String =
+            actionHttp.exchange(request("/v1/groups").post(bodyOf(request)).build()) { decode<GroupAnswer>(it) }.groupId
+
+        override suspend fun renameGroup(groupId: String, request: GroupNameRequest) = editGroup(groupId, "rename", bodyOf(request))
+
+        override suspend fun deleteGroup(groupId: String, requestId: String) = editGroup(groupId, "delete", bodyOf(GroupRequest(requestId)))
+
+        override suspend fun orderGroups(request: GroupOrderRequest) =
+            actionHttp.exchange(request("/v1/groups/order").post(bodyOf(request)).build()) { }
+
+        override suspend fun moveSession(sessionId: String, request: MoveRequest) = act(sessionId, "move", body = bodyOf(request))
+
+        private suspend fun editGroup(groupId: String, action: String, body: RequestBody) {
+            val request = request("/v1/groups") { addPathSegment(groupId).addPathSegment(action) }
+            actionHttp.exchange(request.post(body).build()) { }
+        }
+
         override suspend fun usage(): UsageReport = get<UsageAnswer>("/v1/usage").usage
 
         override suspend fun checkTakeOver(sessionId: String): TakeOverCheck = get("/v1/sessions") {
