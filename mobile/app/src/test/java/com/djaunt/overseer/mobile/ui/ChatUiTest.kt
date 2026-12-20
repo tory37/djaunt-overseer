@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.sample.SampleChat
 import com.djaunt.overseer.mobile.sample.SampleData
 import com.djaunt.overseer.mobile.screens.ChatItem
@@ -87,6 +88,12 @@ class ChatUiTest {
         compose.onNodeWithContentDescription(context62).assertIsDisplayed().assertHasNoClickAction()
         compose.onNodeWithText("Send").assertIsDisplayed()
         assertEquals(workingBounds, field.getUnclippedBoundsInRoot())
+    }
+
+    @Test
+    fun nothingClaimsToWorkWhileThePcIsUnreachable() {
+        showComposer(SampleData.chat.copy(connectionFailure = HostFailure.Unreachable))
+        compose.onNode(activity).assertDoesNotExist()
     }
 
     @Test

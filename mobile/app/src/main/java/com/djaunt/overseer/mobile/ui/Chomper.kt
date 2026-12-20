@@ -2,7 +2,7 @@ package com.djaunt.overseer.mobile.ui
 
 import android.animation.ValueAnimator
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.animation.expandVertically
@@ -75,34 +75,37 @@ internal fun chomperPose(elapsedMs: Long): ChomperPose {
     return ChomperPose(distance.toFloat(), facing, (14 - 19 * bite).toFloat())
 }
 
+private enum class LineActivity { None, Working, Compacting }
+
+/** Offline, nobody knows if the session still works. */
 @Composable
-internal fun Chomper(session: SessionRow) {
-    val compacting = session.isCompacting
-    val working = session.state == SessionState.Working
-    val active = compacting || working
+internal fun Chomper(session: SessionRow, isOnline: Boolean) {
+    val activity = when {
+        !isOnline -> LineActivity.None
+        session.isCompacting -> LineActivity.Compacting
+        session.state == SessionState.Working -> LineActivity.Working
+        else -> LineActivity.None
+    }
+    val compacting = activity == LineActivity.Compacting
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor
     val reduced = scale == 0f || !ValueAnimator.areAnimatorsEnabled()
     val duration = if (reduced) Motion.reducedMs else Motion.panelMs
     val spoken = if (compacting) "compacting the chat" else "working"
-    val status = if (!active) Modifier else Modifier.clearAndSetSemantics {
+    val status = if (activity == LineActivity.None) Modifier else Modifier.clearAndSetSemantics {
         contentDescription = "${session.ai.displayName} is $spoken"
         liveRegion = LiveRegionMode.Polite
     }
-    val visible = remember { MutableTransitionState(false) }
-    visible.targetState = active
     // The input section draws after this, and would cut off the jaw.
     Column(status.zIndex(1f)) {
         Box {
             RuleLine()
             // The drawing straddles the rule without contributing to the composer's height.
             Box(Modifier.matchParentSize().requiredHeight(28.dp)) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visibleState = visible,
-                    enter = fadeIn(tween(duration)),
-                    exit = fadeOut(tween(duration)),
-                ) {
-                    HelmetTrack(compacting, working && lifecycle == Lifecycle.State.RESUMED, reduced)
+                Crossfade(activity, animationSpec = tween(duration), label = "line activity") { shown ->
+                    if (shown != LineActivity.None) {
+                        HelmetTrack(shown == LineActivity.Compacting, shown == activity && lifecycle == Lifecycle.State.RESUMED, reduced)
+                    }
                 }
             }
         }

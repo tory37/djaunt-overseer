@@ -150,7 +150,7 @@ private fun Composer(
     commands: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(palette.surface)) {
-        Chomper(session)
+        Chomper(session, isOnline = state.connectionFailure == null)
         TakeOverProblem(session)
         when {
             session.isReadOnly -> TakeOverFooter(model, state, session)
