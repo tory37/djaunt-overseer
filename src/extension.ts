@@ -441,7 +441,14 @@ export function activate(context: vscode.ExtensionContext): void {
       await registry.unpin(sessionId);
     }
   };
-  const editGroups = (edits: GroupEdit[]): Promise<void> => applyGroupEdits(registry, () => treeProvider.groups().map(({ ref }) => ref), edits);
+  const editGroups = async (edits: GroupEdit[]): Promise<void> => {
+    if (edits.some(({ kind }) => kind === "move")) {
+      // After /clear the row moves to the new session with its old group, so that must happen before the phone's move.
+      await liveMonitor.refresh();
+      await adoptRevivedTerminals();
+    }
+    await applyGroupEdits(registry, () => treeProvider.groups(), edits);
+  };
   const indexRefreshTimer = setInterval(() => void sessionIndex.refresh(), INDEX_REFRESH_INTERVAL_MS);
 
   context.subscriptions.push(

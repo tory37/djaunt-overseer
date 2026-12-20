@@ -83,7 +83,8 @@ export type GroupChange =
   | { kind: "create"; groupId: string; name: string }
   | { kind: "rename"; groupId: string; name: string }
   | { kind: "delete"; groupId: string }
-  | { kind: "move"; sessionId: string; groupId: string | null }
+  // isFollowed: the session ran in the host then, so the edit goes along when its id changes.
+  | { kind: "move"; sessionId: string; groupId: string | null; isFollowed?: true }
   | { kind: "order"; groupIds: (string | null)[] };
 
 export type GroupEdit = GroupChange & { editId: string };

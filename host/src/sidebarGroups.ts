@@ -6,12 +6,14 @@ import { PhoneError, PhoneGroup } from "./phoneProtocol";
 import { GroupChange, GroupEdit, isGroupEdit, SnapshotGroup } from "./protocol";
 
 const MAX_NAME_CHARS = 100;
+const MAX_WAITING_EDITS = 500;
 const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
 const UNGROUPED_TITLE = "Ungrouped";
 
 export interface SidebarGroupsOptions {
   file: string;
   snapshot: () => PublishedSnapshot | undefined;
+  isRunningHere: (sessionId: string) => boolean;
   // The id the session has now, or undefined once nothing can tell it.
   currentIdOf: (sessionId: string) => string | undefined;
   log: (message: string) => void;
@@ -125,28 +127,29 @@ export class SidebarGroups {
 
   // null is Ungrouped. The caller checks the session.
   move(sessionId: string, groupId: string | null): void {
-    this.add({ kind: "move", sessionId, groupId });
+    this.add({ kind: "move", sessionId, groupId, ...(this.options.isRunningHere(sessionId) ? { isFollowed: true } : {}) });
   }
 
-  // Undefined when the request names no group.
-  requestedGroup(value: unknown): string | null | undefined {
-    if (value === undefined || value === null) {
-      return value;
+  requestedGroup(value: unknown): string | null {
+    if (value !== null && typeof value !== "string") {
+      throw new PhoneError("badRequest", "A group is named by its id, and Ungrouped by null");
     }
-    if (typeof value !== "string") {
-      throw new PhoneError("badRequest", "A group is named by its id");
+    if (value === null) {
+      this.requireGroups();
+    } else {
+      this.requireGroup(value);
     }
-    this.requireGroup(value);
     return value;
   }
 
-  // A new Codex or Antigravity session gets its own id later, and /clear gives a Claude session another one.
+  // A new Codex or Antigravity session gets its own id later, and /clear gives a Claude session another one. The chat from
+  // before the /clear keeps its own row, and its edits.
   followSessions(): void {
     const followed = this.edits.flatMap((edit) => {
-      const sessionId = edit.kind === "move" ? this.options.currentIdOf(edit.sessionId) : undefined;
-      if (edit.kind !== "move" || sessionId === edit.sessionId) {
+      if (edit.kind !== "move" || (edit.isFollowed !== true && !isCliLaunchId(edit.sessionId))) {
         return [edit];
       }
+      const sessionId = this.options.currentIdOf(edit.sessionId);
       return sessionId === undefined ? [] : [{ ...edit, sessionId }];
     });
     if (JSON.stringify(followed) !== JSON.stringify(this.edits)) {
@@ -173,6 +176,9 @@ export class SidebarGroups {
     const groups = this.describe();
     if (groups === undefined) {
       throw new PhoneError("groupsUnknown", "Open VS Code on the computer once, so Overseer knows its groups");
+    }
+    if (this.edits.length >= MAX_WAITING_EDITS) {
+      throw new PhoneError("tooManyRequests", "Too many group changes wait for VS Code. Open it on the computer first.");
     }
     return groups;
   }

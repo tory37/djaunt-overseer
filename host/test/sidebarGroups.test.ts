@@ -54,7 +54,7 @@ describe("the waiting edits of a new Codex session", () => {
     const launchId = `codex-launch-${randomUUID()}`;
     let currentId: string | undefined = launchId;
     const snapshot = { groups: GROUPS, sessions: [], publisherPid: 1 };
-    const groups = new SidebarGroups({ file, snapshot: () => snapshot, currentIdOf: () => currentId, log: () => undefined });
+    const groups = new SidebarGroups({ file, snapshot: () => snapshot, isRunningHere: () => true, currentIdOf: () => currentId, log: () => undefined });
     groups.move(launchId, WORK);
     expect(groups.pendingEdits()).toEqual([]);
     expect(groups.list()[0].sessionIds).toContain(launchId);
@@ -63,6 +63,33 @@ describe("the waiting edits of a new Codex session", () => {
     groups.move(launchId, HOME);
     currentId = undefined;
     expect(groups.pendingEdits()).toEqual([]);
+  });
+});
+
+describe("a move around /clear", () => {
+  function groupsWhere(isRunningHere: boolean): SidebarGroups {
+    const file = path.join(fs.mkdtempSync(path.join(process.env.TEMP ?? "/tmp", "groups-")), "edits.json");
+    const snapshot = { groups: GROUPS, sessions: [], publisherPid: 1 };
+    return new SidebarGroups({ file, snapshot: () => snapshot, isRunningHere: () => isRunningHere, currentIdOf: () => "after", log: () => undefined });
+  }
+
+  it("goes along with the session that ran then", () => {
+    const groups = groupsWhere(true);
+    groups.move("before", WORK);
+    expect(groups.pendingEdits()).toMatchObject([{ sessionId: "after" }]);
+  });
+
+  it("stays with the old chat when that one was moved", () => {
+    const groups = groupsWhere(false);
+    groups.move("before", WORK);
+    expect(groups.pendingEdits()).toMatchObject([{ sessionId: "before" }]);
+  });
+
+  it("is refused once too many edits wait", () => {
+    const groups = groupsWhere(false);
+    Array.from({ length: 500 }, (_, index) => groups.create(`Group ${index}`));
+    expect(() => groups.create("One more")).toThrow("Too many group changes");
+    expect(() => groups.requestedGroup(null)).toThrow("Too many group changes");
   });
 });
 
@@ -124,7 +151,8 @@ describe("groups on a phone", () => {
 
   it("refuses what makes no sense", async () => {
     expect((await post("/v1/groups", { name: "Early" })).body.error).toBe("groupsUnknown");
-    await rig.publish({ groups: [{ title: "Old", sessionIds: [] }], sessions: [] });
+    await rig.publish({ groups: [{ title: "Old", sessionIds: ["a"] }], sessions: [{ sessionId: "a", title: "a", state: "suspended" }] });
+    expect((await post("/v1/sessions/a/move", { groupId: null })).body.error).toBe("groupsUnknown");
     expect((await list()).groups).toBeUndefined();
     expect((await post("/v1/groups", { name: "Early" })).body.error).toBe("groupsUnknown");
     await publish(GROUPS);

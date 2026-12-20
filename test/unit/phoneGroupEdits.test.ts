@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { SnapshotGroup, GroupChange } from "../../host/src/protocol";
 import { withGroupChange } from "../../host/src/sidebarGroups";
-import { buildGroups } from "../../src/grouping";
+import { buildGroups, SessionGroup } from "../../src/grouping";
 import { applyGroupEdits } from "../../src/phoneGroupEdits";
 import { Registry, userGroupIdOf, userGroupRef } from "../../src/registry";
 
 let registry: Registry;
 
-function sidebar(): SnapshotGroup[] {
-  const groups = buildGroups({
+function shownGroups(): SessionGroup[] {
+  return buildGroups({
     pinnedSessionIds: registry.pinnedSessionIds(),
     sessionsById: new Map(),
     userGroups: registry.userGroups(),
@@ -18,12 +18,14 @@ function sidebar(): SnapshotGroup[] {
     groupOrder: registry.groupOrder(),
     sessionOrder: registry.sessionOrder(),
   });
-  return groups.map(({ ref, label, sessions }) => ({ title: label, sessionIds: sessions.map(({ sessionId }) => sessionId), groupId: userGroupIdOf(ref) ?? null }));
+}
+
+function sidebar(): SnapshotGroup[] {
+  return shownGroups().map(({ ref, label, sessions }) => ({ title: label, sessionIds: sessions.map(({ sessionId }) => sessionId), groupId: userGroupIdOf(ref) ?? null }));
 }
 
 function apply(...changes: GroupChange[]): Promise<void> {
-  const shownRefs = (): string[] => sidebar().map(({ groupId }) => (groupId === null ? "ungrouped" : userGroupRef(groupId ?? "")));
-  return applyGroupEdits(registry, shownRefs, changes.map((change, index) => ({ ...change, editId: String(index) })));
+  return applyGroupEdits(registry, shownGroups, changes.map((change, index) => ({ ...change, editId: String(index) })));
 }
 
 beforeEach(async () => {
@@ -59,6 +61,14 @@ describe("a phone's group edits", () => {
     const once = sidebar();
     await apply(...changes);
     expect(sidebar()).toEqual(once);
+  });
+
+  it("put a moved session above one without a saved place", async () => {
+    await registry.pin("codex");
+    await registry.assign(["codex"], userGroupRef("work"));
+    expect(sidebar()[0].sessionIds[0]).toBe("codex");
+    await apply({ kind: "move", sessionId: "c", groupId: "work" });
+    expect(sidebar()[0].sessionIds).toEqual(["c", "codex", "a", "b"]);
   });
 
   it("put a moved session first in its group", async () => {

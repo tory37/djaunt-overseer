@@ -129,6 +129,37 @@ class GroupsTest {
     }
 
     @Test
+    fun aStartThatMayHaveHappenedIsAskedForAgainInTheSameGroup() = runTest(main.dispatcher) {
+        val api = FakeHostApi()
+        val known = MutableStateFlow<List<PhoneGroup>?>(GROUPS)
+        val screen = NewSessionViewModel(api, groups = known)
+        runCurrent()
+        screen.chooseGroup("work")
+        screen.start()
+        advanceTimeBy(10_000)
+        known.value = GROUPS.drop(1)
+        runCurrent()
+        api.startAnswers += refused<String>(HostErrorCode.GroupGone)
+        screen.start()
+        runCurrent()
+        assertEquals(1, api.starts.toSet().size)
+        assertNull(screen.state.value.groupId)
+    }
+
+    @Test
+    fun aPromptTheChatDoesNotShowWhileTheAiWorksTurnsOutToBeQueued() = runTest(main.dispatcher) {
+        val pc = ConnectionFixture(this, folder.root)
+        val outbox = pc.openOutbox()
+        pc.api.promptAnswers += listOf(Result.success(Unit), Result.success(Unit))
+        outbox.send(pc.pcId!!, "a", "second")
+        outbox.send(pc.pcId!!, "a", "/compact")
+        runCurrent()
+        pc.isWorking = true
+        advanceTimeBy(60_000)
+        assertEquals(listOf("second" to true), outbox.prompts.value.map { it.text to it.isQueued })
+    }
+
+    @Test
     fun aPromptSentInTheMiddleOfATurnStaysUntilTheChatShowsIt() = runTest(main.dispatcher) {
         val pc = ConnectionFixture(this, folder.root)
         val outbox = pc.openOutbox()

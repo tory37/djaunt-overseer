@@ -322,7 +322,7 @@ export class PhoneServer {
     const [, encodedGroupId, groupAction] = GROUP_PATH.exec(pathname) ?? [];
     if (request.method === "POST" && encodedGroupId !== undefined) {
       const groupId = groupIdFrom(encodedGroupId);
-      return this.editGroups(request, permit, (body) => (groupAction === "rename" ? groups.rename(groupId, body.name) : groups.delete(groupId)));
+      return this.editGroups(request, phoneId, permit, (body) => (groupAction === "rename" ? groups.rename(groupId, body.name) : groups.delete(groupId)));
     }
     const [, encodedId, action] = SESSION_PATH.exec(pathname) ?? [];
     switch (`${request.method} ${encodedId === undefined ? pathname : `/v1/sessions/:id/${action}`}`) {
@@ -382,12 +382,12 @@ export class PhoneServer {
         return this.afterChange(this.options.removals.remove(this.sessionIdFrom(encodedId), permit).then(() => ({})));
       case "POST /v1/sessions/:id/move": {
         const sessionId = this.sessionIdFrom(encodedId);
-        return this.editGroups(request, permit, (body) => sessions.moveToGroup(sessionId, body.groupId));
+        return this.editGroups(request, phoneId, permit, (body) => sessions.moveToGroup(sessionId, body.groupId));
       }
       case "POST /v1/groups":
-        return this.editGroups(request, permit, (body) => ({ groupId: groups.create(body.name) }));
+        return this.editGroups(request, phoneId, permit, (body) => ({ groupId: groups.create(body.name) }));
       case "POST /v1/groups/order":
-        return this.editGroups(request, permit, (body) => groups.order(body.groupIds));
+        return this.editGroups(request, phoneId, permit, (body) => groups.order(body.groupIds));
       case "GET /v1/sessions/:id/take-over":
         await refreshSessions();
         return takeOvers.check(this.sessionIdFrom(encodedId));
@@ -417,9 +417,14 @@ export class PhoneServer {
     }
   }
 
-  private async editGroups(request: http.IncomingMessage, permit: AbortSignal, edit: (body: Body) => object | void): Promise<object> {
+  private async editGroups(
+    request: http.IncomingMessage,
+    phoneId: string,
+    permit: AbortSignal,
+    edit: (body: Body) => object | void,
+  ): Promise<object> {
     const body = await readBody(request);
-    return this.ledger.once(this.requirePhone(request), requestIdOf(body), async () => {
+    return this.ledger.once(phoneId, requestIdOf(body), async () => {
       permit.throwIfAborted();
       const answer = edit(body) ?? {};
       this.options.onGroupsChanged();

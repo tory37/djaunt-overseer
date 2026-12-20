@@ -129,11 +129,8 @@ export class PhoneSessions {
   }
 
   moveToGroup(sessionId: string, value: unknown): void {
-    const groupId = this.options.groups.requestedGroup(value);
-    if (groupId === undefined) {
-      throw new PhoneError("badRequest", "A move needs a group, or null for Ungrouped");
-    }
-    this.options.groups.move(this.find(sessionId).sessionId, groupId);
+    const { groups } = this.options;
+    groups.move(this.find(sessionId).sessionId, groups.requestedGroup(value));
   }
 
   find(sessionId: string): PhoneSession {
@@ -232,9 +229,9 @@ export class PhoneSessions {
 
   async start(request: Record<string, unknown>, permit: AbortSignal): Promise<string> {
     const { groups } = this.options;
-    const groupId = groups.requestedGroup(request.groupId);
+    const groupId = request.groupId === undefined || request.groupId === null ? null : groups.requestedGroup(request.groupId);
     const sessionId = await this.startUngrouped(request, permit);
-    if (typeof groupId === "string") {
+    if (groupId !== null) {
       groups.move(sessionId, groupId);
     }
     return sessionId;

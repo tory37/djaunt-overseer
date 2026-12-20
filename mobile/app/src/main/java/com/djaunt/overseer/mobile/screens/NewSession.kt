@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.HostApi
+import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.NewFolder
@@ -11,6 +12,7 @@ import com.djaunt.overseer.mobile.api.PhoneGroup
 import com.djaunt.overseer.mobile.api.RepeatableRequest
 import com.djaunt.overseer.mobile.api.SavedCommand
 import com.djaunt.overseer.mobile.api.StartRequest
+import com.djaunt.overseer.mobile.api.isAnswerFromHost
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -168,11 +170,14 @@ class NewSessionViewModel(
 
     override fun chooseGroup(groupId: String?) = _state.update { it.copy(groupId = groupId) }
 
-    // A chosen group that was there and went, on the computer for example, can't be started in.
+    // A chosen group that was there and went, on the computer for example, can't be started in. But a start that may have
+    // happened has to be asked for again as it was, or a second session could start.
     private fun showGroups(all: List<PhoneGroup>?) = _state.update { form ->
         val groups = ownGroupsOf(all)
         fun List<PhoneGroup>.hasChosen() = any { it.groupId == form.groupId }
-        form.copy(groups = groups, groupId = form.groupId.takeUnless { form.groups.hasChosen() && !groups.hasChosen() })
+        val mayHaveStarted = form.start == StartStatus.Starting || (form.start as? StartStatus.Failed)?.failure?.isAnswerFromHost == false
+        val isGone = form.groups.hasChosen() && !groups.hasChosen()
+        form.copy(groups = groups, groupId = form.groupId.takeUnless { isGone && !mayHaveStarted })
     }
 
     override fun start() {
@@ -199,7 +204,8 @@ class NewSessionViewModel(
             } catch (error: HostException) {
                 StartStatus.Failed(error.failure)
             }
-            _state.update { it.copy(start = start) }
+            val isGroupGone = ((start as? StartStatus.Failed)?.failure as? HostFailure.Refused)?.code == HostErrorCode.GroupGone
+            _state.update { it.copy(start = start, groupId = it.groupId.takeUnless { isGroupGone }) }
         }
     }
 }

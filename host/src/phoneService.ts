@@ -185,6 +185,7 @@ export class PhoneService implements PhoneAccess {
     this.groups = new SidebarGroups({
       file: groupEditsPath(directory),
       snapshot: () => this.snapshot,
+      isRunningHere: (sessionId) => host.hostedSessions().some((hosted) => this.watch.currentIdOf(hosted) === sessionId),
       currentIdOf: (sessionId) => this.currentIdOf(sessionId),
       log: options.log,
     });

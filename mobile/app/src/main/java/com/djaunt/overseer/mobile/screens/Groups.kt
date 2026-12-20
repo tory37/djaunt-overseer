@@ -96,6 +96,7 @@ class GroupsViewModel(private val connection: HostConnection, private val select
 
     override fun delete(groupId: String) = act { api ->
         RepeatableRequest().send { api.deleteGroup(groupId, it) }
+        lastCreate = null
         null
     }
 

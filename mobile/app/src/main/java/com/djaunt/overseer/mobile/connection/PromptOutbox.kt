@@ -69,7 +69,7 @@ class PromptOutbox(
     val prompts: StateFlow<List<OutgoingPrompt>> = _prompts
 
     fun send(pcId: String, sessionId: String, text: String) {
-        val prompt = OutgoingPrompt(UUID.randomUUID().toString(), pcId, sessionId, text, SendStatus.Sending, isWorking(pcId, sessionId))
+        val prompt = OutgoingPrompt(UUID.randomUUID().toString(), pcId, sessionId, text, SendStatus.Sending)
         deliveryById[prompt.id] = Delivery(RepeatableRequest(), nowMs(), mayHaveArrived = false)
         change { it + prompt }
         deliver(prompt)
@@ -111,16 +111,29 @@ class PromptOutbox(
     private fun deliver(prompt: OutgoingPrompt) {
         val turn = turnBySession.getOrPut("${prompt.pcId} ${prompt.sessionId}") { Mutex() }
         scope.launch {
-            val status = turn.withLock { statusAfterSending(prompt) }
+            val status = turn.withLock {
+                if (isWorking(prompt.pcId, prompt.sessionId)) markQueued(prompt.id)
+                statusAfterSending(prompt)
+            }
             setStatus(prompt.id, status)
             if (status == SendStatus.Sent) {
                 do {
                     delay(SENT_SHOWN_MS)
-                } while (prompt.isQueued && deliveryById[prompt.id] != null && isWorking(prompt.pcId, prompt.sessionId))
+                } while (staysQueued(prompt))
                 discard(prompt.id)
             }
         }
     }
+
+    /** The chat would show a prompt by now if the AI had read it. A command may never appear there, so it only waits if it was queued. */
+    private fun staysQueued(prompt: OutgoingPrompt): Boolean {
+        val current = _prompts.value.find { it.id == prompt.id } ?: return false
+        val isWaiting = isWorking(prompt.pcId, prompt.sessionId) && (current.isQueued || !prompt.text.startsWith("/"))
+        if (isWaiting) markQueued(prompt.id)
+        return isWaiting
+    }
+
+    private fun markQueued(id: String) = change { prompts -> prompts.map { if (it.id == id) it.copy(isQueued = true) else it } }
 
     private suspend fun statusAfterSending(prompt: OutgoingPrompt): SendStatus {
         val api = apiOf(prompt.pcId) ?: return SendStatus.Failed(HostFailure.Revoked)
