@@ -239,13 +239,13 @@ describe.runIf(CAN_RUN_HOST)("with the switch on and a running host", { timeout:
   });
 
   it("ends a session it kills, with or without a tab, and never falls back to killing a pid", async () => {
-    const killUnhosted = vi.fn();
+    const killUnhosted = vi.fn(async () => false);
     startNewSession(SESSION_ID, "Work", workDir, LOG);
     expect(await killSession(SESSION_ID, "Work", killUnhosted)).toBe(true);
     expect(window.terminals).toEqual([]);
     expect(await readHostedSessions(hostDirectory)).toEqual([]);
     expect(killUnhosted).not.toHaveBeenCalled();
-    await killSession(SESSION_ID, "Work", killUnhosted);
+    expect(await killSession(SESSION_ID, "Work", killUnhosted)).toBe(false);
     expect(killUnhosted).toHaveBeenCalledOnce();
   });
 
