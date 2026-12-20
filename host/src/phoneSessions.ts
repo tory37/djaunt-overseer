@@ -54,6 +54,7 @@ export interface PhoneSessionsOptions {
   installedClis: () => Promise<PhoneAi[]>;
   agyCommand: () => Promise<string | undefined>;
   takeOverOf: (sessionId: string, isHosted: boolean) => PhoneTakeOver | undefined;
+  isRemoved: (sessionId: string) => boolean;
 }
 
 export interface ResumePlan {
@@ -105,7 +106,8 @@ export class PhoneSessions {
     for (const { title, sessionIds } of snapshot?.groups ?? []) {
       for (const sessionId of sessionIds) {
         const saved = savedById.get(sessionId);
-        if (saved !== undefined && isSessionId(sessionId) && !listed.has(sessionId)) {
+        const isHidden = this.options.isRemoved(sessionId) && !hostedById.has(sessionId);
+        if (saved !== undefined && isSessionId(sessionId) && !isHidden && !listed.has(sessionId)) {
           listed.set(sessionId, this.describe(sessionId, saved, title, hostedById.get(sessionId)));
         }
       }
@@ -170,6 +172,11 @@ export class PhoneSessions {
     if (isAskedToExit) {
       await Promise.race([hostSession.ended, new Promise((resolve) => setTimeout(resolve, EXIT_WAIT_MS).unref())]);
     }
+    await this.end(sessionId);
+  }
+
+  async end(sessionId: string): Promise<void> {
+    const hostSession = this.hostSessionOf(sessionId);
     if (!hostSession.isStopping) {
       hostSession.end();
     }

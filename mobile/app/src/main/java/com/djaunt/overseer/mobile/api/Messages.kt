@@ -70,6 +70,7 @@ enum class HostErrorCode(override val wireName: String) : WireNamed {
     BadRequest("badRequest"),
     BrowserBlocked("browserBlocked"),
     CantNotify("cantNotify"),
+    CantEnd("cantEnd"),
     CantTakeOver("cantTakeOver"),
     ChatChanged("chatChanged"),
     CliNotInstalled("cliNotInstalled"),

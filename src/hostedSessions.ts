@@ -62,10 +62,15 @@ export async function refreshHostedSessions(): Promise<boolean> {
   return true;
 }
 
+export interface PhoneChanges {
+  takeOvers: TakeOverNotice[];
+  removedSessionIds: string[];
+}
+
 // Undefined when no host answers.
-export async function readTakeOvers(directory = hostDir()): Promise<TakeOverNotice[] | undefined> {
+export async function readPhoneChanges(directory = hostDir()): Promise<PhoneChanges | undefined> {
   const reply = await withRunningHost(directory, HOST_ANSWER_TIMEOUT_MS, (connection) => connection.request({ type: "list" })).catch(() => undefined);
-  return reply && (reply.takeOvers ?? []);
+  return reply && { takeOvers: reply.takeOvers ?? [], removedSessionIds: reply.removedSessionIds ?? [] };
 }
 
 export async function askHost(request: HostRequest, timeoutMs = HOST_ANSWER_TIMEOUT_MS): Promise<void> {

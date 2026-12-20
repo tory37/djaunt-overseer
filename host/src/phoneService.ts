@@ -8,7 +8,7 @@ import { defaultCodexHome } from "../../src/codexSessions";
 import { defaultClaudeHome } from "../../src/paths";
 import { UsageReport } from "../../src/usageLimits";
 import { isSameUsage, UsageReader } from "../../src/usageReader";
-import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, snapshotPath, uploadsFolderPath, writePrivateJson } from "./hostFiles";
+import { appFolderPath, phonesPath, PublishedSnapshot, readSnapshot, removedSessionsPath, snapshotPath, uploadsFolderPath, writePrivateJson } from "./hostFiles";
 import { FirebaseSender, PushSender } from "./firebaseSender";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
@@ -23,6 +23,7 @@ import { PhoneServer } from "./phoneServer";
 import { PhoneSessions } from "./phoneSessions";
 import { PhoneUploads } from "./phoneUploads";
 import { CompactionWatch, ContextReader } from "./sessionActivity";
+import { SessionRemovals } from "./sessionRemovals";
 import { AskContent, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
 import { PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
@@ -121,6 +122,7 @@ export class PhoneService implements PhoneAccess {
   private readonly sessions: PhoneSessions;
   private readonly usageReader: UsageReader;
   private readonly moves: TakeOvers;
+  private readonly removals: SessionRemovals;
   private readonly uploads: PhoneUploads;
   private readonly notices: PhoneNotices;
   private readonly signIn: ClaudeSignIn;
@@ -189,6 +191,7 @@ export class PhoneService implements PhoneAccess {
       installedClis: options.installedClis,
       agyCommand: options.agyCommand,
       takeOverOf: (sessionId, isHosted) => this.moves.shownOnPhone(sessionId, isHosted),
+      isRemoved: (sessionId) => this.removals.isRemoved(sessionId),
     });
     this.moves = new TakeOvers({
       host,
@@ -203,6 +206,16 @@ export class PhoneService implements PhoneAccess {
       waitLimitMs: options.takeOverWaitLimitMs,
       startLimitMs: options.takeOverStartLimitMs,
       doneShownMs: TAKE_OVER_DONE_SHOWN_MS,
+    });
+    this.removals = new SessionRemovals({
+      file: removedSessionsPath(directory),
+      host,
+      sessions: this.sessions,
+      takeOvers: this.moves,
+      programs: options.outsidePrograms,
+      claudeHome: homes.claude,
+      checkSessions: () => this.watch.check(),
+      log: options.log,
     });
   }
 
@@ -246,9 +259,13 @@ export class PhoneService implements PhoneAccess {
   }
 
   publish(snapshot: SidebarSnapshot, publisherPid: number): void {
-    this.snapshot = { ...snapshot, publisherPid };
-    writePrivateJson(snapshotPath(this.options.directory), this.snapshot);
+    this.saveSnapshot({ ...snapshot, publisherPid });
     this.pushSessions();
+  }
+
+  private saveSnapshot(snapshot: PublishedSnapshot): void {
+    this.snapshot = snapshot;
+    writePrivateJson(snapshotPath(this.options.directory), snapshot);
   }
 
   async offerPairing(): Promise<PairingOffer> {
@@ -303,6 +320,24 @@ export class PhoneService implements PhoneAccess {
     this.moves.cancelOnComputer(sessionId);
   }
 
+  removedSessionIds(): string[] {
+    return this.removals.pendingIds(this.options.host.hostedSessions().flatMap((hosted) => [hosted.sessionId, this.watch.currentIdOf(hosted)]));
+  }
+
+  // The sidebar's next snapshot comes a moment later, and until then the old one would show the sessions again.
+  forgetRemoved(sessionIds: string[]): void {
+    if (this.snapshot !== undefined) {
+      const isKept = (sessionId: string): boolean => !sessionIds.includes(sessionId);
+      this.saveSnapshot({
+        ...this.snapshot,
+        groups: this.snapshot.groups.map((group) => ({ ...group, sessionIds: group.sessionIds.filter(isKept) })),
+        sessions: this.snapshot.sessions.filter(({ sessionId }) => isKept(sessionId)),
+      });
+    }
+    this.removals.forget(sessionIds);
+    this.pushSessions();
+  }
+
   private refresh(): void {
     void this.applyServer()
       .then(() => this.link?.check())
@@ -340,6 +375,7 @@ export class PhoneService implements PhoneAccess {
       sessions: this.sessions,
       asks: this.asks,
       takeOvers: this.moves,
+      removals: this.removals,
       uploads: this.uploads,
       notices: this.notices,
       signIn: this.signIn,

@@ -30,6 +30,9 @@ interface HostApi {
 
     suspend fun resume(sessionId: String)
 
+    /** Ends it, also outside the host, and takes it off the list on the phone and in VS Code. The chat stays saved on the computer. */
+    suspend fun removeSession(sessionId: String)
+
     /** The computer reads its usage limits again, which can take some seconds. */
     suspend fun usage(): UsageReport
 

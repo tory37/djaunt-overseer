@@ -29,7 +29,7 @@ A failed request answers `{"error": "<code>", "message": "<text to show>"}`.
 | 401 | `unauthorized`: never paired, or revoked. Forget the token and pair again. |
 | 403 | `pairingRefused`, `browserBlocked`, `wrongHost` |
 | 404 | `notFound` |
-| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `folderExists`, `folderNotMade`, `chatChanged`, `cantTakeOver`, `takeOverStarted`, `cantNotify`, `signInFailed` |
+| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `folderExists`, `folderNotMade`, `chatChanged`, `cantTakeOver`, `cantEnd`, `takeOverStarted`, `cantNotify`, `signInFailed` |
 | 413 | `tooLarge` |
 | 426 | `updateNeeded`, with `update` (`"phone"` or `"computer"`: the side to update) and the host's `protocol` |
 | 429 | `tooManyRequests` |
@@ -69,6 +69,7 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `POST /v1/sessions/:id/prompt` | `{requestId, text}` | `{}` |
 | `POST /v1/sessions/:id/stop` | | `{}` |
 | `POST /v1/sessions/:id/suspend` | | `{}`, up to about 25 seconds later |
+| `POST /v1/sessions/:id/remove` | | `{}`, up to about 25 seconds later (see "Removing") |
 | `POST /v1/sessions/:id/resume` | | `{}` |
 | `GET /v1/sessions/:id/take-over` | | `{canTakeOver, reason, activity, backgroundWork}` |
 | `POST /v1/sessions/:id/take-over` | `{requestId, when}` | `{}` |
@@ -118,6 +119,15 @@ Then send `when`:
 - `{"stage": "running"}`: the state can be `suspended` for a moment, so don't offer Resume. Cancelling gets `takeOverStarted`.
 - `{"stage": "failed", "message"}`: show the message. The session either still runs as before, or is `suspended` and can be resumed. `cancel` clears the message, and so does another try.
 - Missing with `isHosted: true`: done.
+
+### Removing
+
+Ends the session at once, also in the middle of a turn, and takes it off the list here and in the VS Code sidebar. Ask the user first. Its chat stays saved on the computer, where All Sessions can resume it.
+
+- A suspended session only leaves the list.
+- A Claude that runs outside the host is ended only when it is proven to run this session. Otherwise the answer is `cantEnd` with the text to show, and nothing was changed. It is always that for a running `codex` or `agy` outside the host.
+- A take over that waits is cancelled. One that runs gets `takeOverStarted`.
+- `notFound` after a lost answer means it was removed.
 
 ### Starting
 

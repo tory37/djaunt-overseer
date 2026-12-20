@@ -140,6 +140,7 @@ export type HostRequest =
   | { type: "withdrawPairing" }
   | { type: "revokePhone"; phoneId: string }
   | { type: "cancelTakeOver"; sessionId: string }
+  | { type: "forgetRemoved"; sessionIds: string[] }
   | { type: "askPhone"; askKey: string; content: AskContent }
   | { type: "frontTab"; tabPid: number | null }
   | ({ type: "attach"; sessionId: string } & TerminalSize);
@@ -159,6 +160,8 @@ export type HostMessage =
       requestId: number;
       sessions?: HostedSession[];
       takeOvers?: TakeOverNotice[];
+      // Removed on a phone. The sidebar removes them too, and then sends forgetRemoved.
+      removedSessionIds?: string[];
       status?: HostStatus;
       pairing?: PairingOffer;
       decision?: AskDecision;
@@ -354,6 +357,8 @@ function isClientMessage(message: Record<string, unknown>): boolean {
     case "end":
     case "cancelTakeOver":
       return Number.isInteger(message.requestId) && isSessionId(message.sessionId);
+    case "forgetRemoved":
+      return Number.isInteger(message.requestId) && isStringArray(message.sessionIds) && message.sessionIds.every(isSessionId);
     case "rename":
       return Number.isInteger(message.requestId) && isSessionId(message.sessionId) && isSessionId(message.newSessionId);
     case "type":

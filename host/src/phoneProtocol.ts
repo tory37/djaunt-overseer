@@ -15,6 +15,7 @@ export type PhoneErrorCode =
   | "askTooLong"
   | "badRequest"
   | "browserBlocked"
+  | "cantEnd"
   | "cantNotify"
   | "cantTakeOver"
   | "chatChanged"
@@ -44,6 +45,7 @@ const STATUS_BY_ERROR_CODE: Record<PhoneErrorCode, number> = {
   askTooLong: 409,
   badRequest: 400,
   browserBlocked: 403,
+  cantEnd: 409,
   cantNotify: 409,
   cantTakeOver: 409,
   chatChanged: 409,

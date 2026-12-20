@@ -17,6 +17,7 @@ import { MAX_UPLOAD_BYTES, PhoneUploads } from "./phoneUploads";
 import { isSessionId } from "./protocol";
 import { RequestLedger } from "./requestLedger";
 import { TailnetIdentity } from "./tailnetLink";
+import { SessionRemovals } from "./sessionRemovals";
 import { TakeOvers } from "./takeOvers";
 import { TokenBucket } from "./tokenBucket";
 
@@ -29,7 +30,7 @@ const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
 const APK_STALL_LIMIT_MS = 60_000;
 const UPLOAD_CONTENT_TYPE = "application/octet-stream";
 const UPLOAD_STALL_LIMIT_MS = 60_000;
-const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume|take-over|take-over\/cancel)$/;
+const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume|remove|take-over|take-over\/cancel)$/;
 const ASK_PATH = /^\/v1\/sessions\/([^/]+)\/asks\/([\w-]+)\/answer$/;
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_BODY_BYTES = 512 * 1024;
@@ -63,6 +64,7 @@ export interface PhoneServerOptions {
   sessions: PhoneSessions;
   asks: PhoneAsks;
   takeOvers: TakeOvers;
+  removals: SessionRemovals;
   uploads: PhoneUploads;
   notices: PhoneNotices;
   signIn: ClaudeSignIn;
@@ -359,6 +361,8 @@ export class PhoneServer {
         return this.afterChange(sessions.suspend(this.sessionIdFrom(encodedId), permit).then(() => ({})));
       case "POST /v1/sessions/:id/resume":
         return this.afterChange(sessions.resume(this.sessionIdFrom(encodedId), permit).then(() => ({})));
+      case "POST /v1/sessions/:id/remove":
+        return this.afterChange(this.options.removals.remove(this.sessionIdFrom(encodedId), permit).then(() => ({})));
       case "GET /v1/sessions/:id/take-over":
         await refreshSessions();
         return takeOvers.check(this.sessionIdFrom(encodedId));

@@ -5,16 +5,22 @@ import { fake, window } from "../fakes/vscode";
 
 const host = vi.hoisted(() => ({
   notices: [] as unknown[] | undefined,
+  removedSessionIds: [] as string[],
+  steps: [] as string[],
   clientPids: [] as number[],
   asked: [] as unknown[],
   replaced: [] as unknown[][],
   isMobileOn: true,
+  isRemovingBroken: false,
 }));
 
 vi.mock("../../src/hostedSessions", () => ({
-  readTakeOvers: async () => host.notices,
+  readPhoneChanges: async () => host.notices && { takeOvers: host.notices, removedSessionIds: host.removedSessionIds },
   hostedSession: () => ({ clientPids: host.clientPids }),
-  askHost: async (request: unknown) => void host.asked.push(request),
+  askHost: async (request: { type: string }) => {
+    host.asked.push(request);
+    host.steps.push(request.type);
+  },
 }));
 vi.mock("../../src/hostLaunch", () => ({ isMobileOn: () => host.isMobileOn }));
 vi.mock("../../src/terminals", () => ({
@@ -32,7 +38,12 @@ let watcher: TakeOverWatcher;
 
 async function start(terminalPids: number[]): Promise<void> {
   window.terminals = terminalPids.map((pid) => ({ processId: Promise.resolve(pid) }));
-  watcher = new TakeOverWatcher(() => undefined);
+  watcher = new TakeOverWatcher(() => undefined, async (sessionIds) => {
+    host.steps.push(`remove ${sessionIds.join(" ")}`);
+    if (host.isRemovingBroken) {
+      throw new Error("broken");
+    }
+  });
   await watcher.check();
 }
 
@@ -43,10 +54,27 @@ async function checkWith(...notices: TakeOverNotice[]): Promise<void> {
 
 beforeEach(() => {
   fake.reset();
-  Object.assign(host, { notices: [], clientPids: [], asked: [], replaced: [], isMobileOn: true });
+  Object.assign(host, { notices: [], removedSessionIds: [], steps: [], clientPids: [], asked: [], replaced: [], isMobileOn: true, isRemovingBroken: false });
 });
 
 afterEach(() => watcher.dispose());
+
+describe("a session removed on the phone", () => {
+  it("leaves the sidebar before the host forgets it", async () => {
+    await start([]);
+    host.removedSessionIds = ["one", "two"];
+    await watcher.check();
+    expect(host.steps).toEqual(["remove one two", "forgetRemoved"]);
+    expect(host.asked).toEqual([{ type: "forgetRemoved", sessionIds: ["one", "two"] }]);
+  });
+
+  it("is tried again when the sidebar couldn't remove it", async () => {
+    await start([]);
+    Object.assign(host, { removedSessionIds: ["one"], isRemovingBroken: true });
+    await watcher.check();
+    expect(host.asked).toEqual([]);
+  });
+});
 
 describe("a wait", () => {
   it("shows in the status bar, and is cancelled there without another message", async () => {

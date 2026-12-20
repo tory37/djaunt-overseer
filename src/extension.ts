@@ -433,6 +433,12 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
   const jiraPanelProvider = new JiraPanelProvider(context.extensionUri, jiraService);
+  const removeRows = async (sessionIds: string[]): Promise<void> => {
+    await liveMonitor.refresh();
+    for (const sessionId of sessionIds) {
+      await registry.unpin(sessionId);
+    }
+  };
   const indexRefreshTimer = setInterval(() => void sessionIndex.refresh(), INDEX_REFRESH_INTERVAL_MS);
 
   context.subscriptions.push(
@@ -441,7 +447,7 @@ export function activate(context: vscode.ExtensionContext): void {
     mobileSwitch,
     snapshotPublisher,
     frontTabPublisher,
-    new TakeOverWatcher((message) => log.appendLine(`[mobile] ${message}`)),
+    new TakeOverWatcher((message) => log.appendLine(`[mobile] ${message}`), removeRows),
     onDidChangeHostedSessions(showHostedSessions),
     onDidChangeHostedSessions(() => void frontTabPublisher.publish()),
     mobileSwitch.onDidChangeState(() => {

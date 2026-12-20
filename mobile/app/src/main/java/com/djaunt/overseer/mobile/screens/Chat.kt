@@ -61,7 +61,7 @@ sealed interface ChatStatus {
     data class Unavailable(val failure: HostFailure) : ChatStatus
 }
 
-enum class SessionAction { Stop, Suspend, Resume, TakeOver, CancelTakeOver }
+enum class SessionAction { Stop, Suspend, Resume, Remove, TakeOver, CancelTakeOver }
 
 /** What the computer says before the user confirms a take over. */
 sealed interface TakeOverAdvice {
@@ -76,7 +76,7 @@ sealed interface TakeOverAdvice {
  * [session] is null until the list has it. [connectionFailure] is set while the chat can't be kept up to date.
  * [pendingAction] is on its way to the computer, and [actionFailure] is how the last one failed.
  * [asks] is what Claude waits for in this session, oldest first, and for a moment how each one ended.
- * [attachments] go with the next prompt.
+ * [attachments] go with the next prompt. [isRemoved] once the user removed the session here, so its screen can close.
  */
 data class ChatState(
     val status: ChatStatus = ChatStatus.Loading,
@@ -93,6 +93,7 @@ data class ChatState(
     val asks: List<AskCard> = emptyList(),
     val takeOverAdvice: TakeOverAdvice = TakeOverAdvice.Checking,
     val attachments: List<Attachment> = emptyList(),
+    val isRemoved: Boolean = false,
 ) {
     /** Files alone are enough for a prompt, but every one must have arrived. */
     fun canSend(text: String) =
@@ -138,6 +139,9 @@ interface ChatScreenModel {
 
     fun resume()
 
+    /** Ends the session at once and takes it off the list, here and in VS Code. Its chat stays saved. Ask the user first. */
+    fun removeSession()
+
     /** Loads [ChatState.takeOverAdvice]. Ask again when the session's state changes. */
     fun checkTakeOver()
 
@@ -163,6 +167,7 @@ private data class ChatProgress(
     val actionFailure: HostFailure? = null,
     val commands: List<SavedCommand> = emptyList(),
     val takeOverAdvice: TakeOverAdvice = TakeOverAdvice.Checking,
+    val isRemoved: Boolean = false,
 )
 
 private enum class WatchEnd { ChatReplaced, SessionGone, Failed }
@@ -249,6 +254,17 @@ class ChatViewModel(
     override fun suspendSession() = act(SessionAction.Suspend) { api.suspendSession(sessionId) }
 
     override fun resume() = act(SessionAction.Resume) { api.resume(sessionId) }
+
+    override fun removeSession() = act(SessionAction.Remove) {
+        try {
+            api.removeSession(sessionId)
+        } catch (error: HostException) {
+            // The answer to an earlier try can get lost after the computer removed it.
+            val isListed = connection.sessions.value?.any { it.hasId(sessionId) } != false
+            if (isListed || !error.failure.hasCode(HostErrorCode.NotFound)) throw error
+        }
+        progress.update { it.copy(isRemoved = true) }
+    }
 
     override fun checkTakeOver() {
         takeOverCheck?.cancel()
@@ -393,6 +409,7 @@ class ChatViewModel(
         actionFailure = progress.actionFailure,
         commands = progress.commands,
         takeOverAdvice = progress.takeOverAdvice,
+        isRemoved = progress.isRemoved,
         asks = asks.filter { (ask) -> ask.sessionId == sessionId || session?.hasId(ask.sessionId) == true },
     )
 }

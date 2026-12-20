@@ -40,6 +40,10 @@ data class SessionRow(
         get() = !isHosted && isSuspended && !isBeingTakenOver
     val canOpenTerminal: Boolean
         get() = isHosted
+
+    /** Outside the host, the computer can prove only which program runs a Claude session. */
+    val canRemove: Boolean
+        get() = !isBeingTakenOver && (isHosted || isSuspended || ai == Ai.Claude)
 }
 
 sealed interface SessionGroupKind {

@@ -295,10 +295,10 @@ describe("a take over that can't be proven", () => {
     const { procStart } = JSON.parse(fs.readFileSync(path.join(rig.home, ".claude", "sessions", `${pid}.json`), "utf8"));
     const identity: ProgramIdentity = { pid, sessionId, processStart: procStart, liveFile: path.join(rig.home, ".claude", "sessions", `${pid}.json`) };
     const refused = (reason: string): EndOutcome => ({ kind: "refused", reason }) as EndOutcome;
-    expect(await windowsPrograms.end({ ...identity, sessionId: randomUUID() }, { mustBeIdle: false })).toEqual(refused("otherChat"));
-    expect(await windowsPrograms.end({ ...identity, processStart: "1" }, { mustBeIdle: false })).toEqual(refused("otherProcess"));
+    expect(await windowsPrograms.end({ ...identity, sessionId: randomUUID() }, { mustBeIdle: false, notice: "" })).toEqual(refused("otherChat"));
+    expect(await windowsPrograms.end({ ...identity, processStart: "1" }, { mustBeIdle: false, notice: "" })).toEqual(refused("otherProcess"));
     changeLiveFile(claude, { status: "busy" });
-    expect(await windowsPrograms.end(identity, { mustBeIdle: true })).toEqual(refused("notIdle"));
+    expect(await windowsPrograms.end(identity, { mustBeIdle: true, notice: "" })).toEqual(refused("notIdle"));
     expect(claude.hasEnded()).toBe(false);
   }, TEST_LIMIT_MS);
 

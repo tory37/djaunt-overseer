@@ -6,8 +6,6 @@ import { parseObject } from "./protocol";
 const REQUEST_ENV_VAR = "OVERSEER_OUTSIDE_PROGRAM";
 const NATIVE_CODE_ENV_VAR = "OVERSEER_NATIVE_CODE";
 const SCRIPT_TIMEOUT_MS = 45_000;
-const NOTICE =
-  "[Overseer] Your phone took this session over, so it ended here. Open it again from the Overseer sidebar in VS Code, not in this terminal.";
 
 // The live file's process: a later process with the same pid has another start.
 export interface ProgramIdentity {
@@ -30,9 +28,15 @@ export type InspectOutcome = { kind: "facts"; facts: ProgramFacts } | { kind: "r
 // Forced: it did not exit when asked, so it could not clean up.
 export type EndOutcome = { kind: "ended"; isForced: boolean } | { kind: "refused"; reason: ProgramRefusal };
 
+export interface EndOptions {
+  mustBeIdle: boolean;
+  // Printed in the terminal that the program leaves.
+  notice: string;
+}
+
 export interface OutsidePrograms {
   inspect(identity: ProgramIdentity): Promise<InspectOutcome>;
-  end(identity: ProgramIdentity, options: { mustBeIdle: boolean }): Promise<EndOutcome>;
+  end(identity: ProgramIdentity, options: EndOptions): Promise<EndOutcome>;
 }
 
 // An open handle keeps Windows from giving the pid to another process between the check and the end.
@@ -212,8 +216,8 @@ export const windowsPrograms: OutsidePrograms = {
       : { kind: "refused", reason: refused as ProgramRefusal };
   },
 
-  async end(identity, { mustBeIdle }) {
-    const { refused, isForced } = await runScript({ action: "end", mustBeIdle, notice: NOTICE, ...identity });
+  async end(identity, { mustBeIdle, notice }) {
+    const { refused, isForced } = await runScript({ action: "end", mustBeIdle, notice, ...identity });
     return refused === undefined ? { kind: "ended", isForced: isForced === true } : { kind: "refused", reason: refused as ProgramRefusal };
   },
 };

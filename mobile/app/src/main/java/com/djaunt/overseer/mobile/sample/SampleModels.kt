@@ -116,6 +116,8 @@ class SampleChat(initial: ChatState = SampleData.chat) : ChatScreenModel {
 
     override fun suspendSession() = Unit
 
+    override fun removeSession() = Unit
+
     override fun resume() = Unit
 
     override fun checkTakeOver() = Unit

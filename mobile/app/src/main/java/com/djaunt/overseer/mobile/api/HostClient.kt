@@ -117,6 +117,8 @@ class HostClient(private val router: HostRouter) {
 
         override suspend fun resume(sessionId: String) = act(sessionId, "resume")
 
+        override suspend fun removeSession(sessionId: String) = act(sessionId, "remove")
+
         override suspend fun usage(): UsageReport = get<UsageAnswer>("/v1/usage").usage
 
         override suspend fun checkTakeOver(sessionId: String): TakeOverCheck = get("/v1/sessions") {

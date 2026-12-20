@@ -127,6 +127,8 @@ class FakeHostApi : HostApi {
 
     override suspend fun resume(sessionId: String) = act("resume")
 
+    override suspend fun removeSession(sessionId: String) = act("remove")
+
     override suspend fun usage(): UsageReport {
         usageChecks += 1
         return (usageAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
