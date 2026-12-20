@@ -214,6 +214,7 @@ export class PhoneService implements PhoneAccess {
       takeOverOf: (sessionId, isHosted) => this.moves.shownOnPhone(sessionId, isHosted),
       isRemoved: (sessionId) => this.removals.isRemoved(sessionId),
       groups: this.groups,
+      nowMs,
     });
     this.moves = new TakeOvers({
       host,

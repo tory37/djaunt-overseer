@@ -36,6 +36,8 @@ const ESCAPE = "\x1b";
 const EXIT_COMMAND = "/exit";
 const EXIT_PROBE_WAIT_MS = 2_000;
 const EXIT_WAIT_MS = 8_000;
+// A Claude that was just started says so in its own file only after a moment.
+const CLAUDE_START_MS = 10_000;
 const MAX_NAME_CHARS = 100;
 // Windows takes about 32,000 characters in one command line.
 const MAX_FIRST_PROMPT_CHARS = 8_000;
@@ -57,6 +59,7 @@ export interface PhoneSessionsOptions {
   takeOverOf: (sessionId: string, isHosted: boolean) => PhoneTakeOver | undefined;
   isRemoved: (sessionId: string) => boolean;
   groups: SidebarGroups;
+  nowMs: () => number;
 }
 
 export interface ResumePlan {
@@ -97,6 +100,7 @@ export function promptFrom(value: unknown, maxChars = MAX_PROMPT_CHARS): string 
 // A permit is the asking phone's. It is aborted when that phone is cut off, and nothing it asked for happens after that.
 export class PhoneSessions {
   private readonly typingBySession = new Map<HostSession, Promise<unknown>>();
+  private readonly unprovenSinceMs = new Map<string, number>();
 
   constructor(private readonly options: PhoneSessionsOptions) {}
 
@@ -180,6 +184,7 @@ export class PhoneSessions {
   async suspend(sessionId: string, permit: AbortSignal): Promise<void> {
     const hostedId = this.hostedIdOf(this.find(sessionId));
     const hostSession = this.options.host.sessionOf(hostedId);
+    hostSession.endAskedBy = "a phone";
     const isAskedToExit = await this.typeInTurn(hostSession, EXIT_COMMAND, permit, EXIT_PROBE_WAIT_MS);
     permit.throwIfAborted();
     if (isAskedToExit) {
@@ -194,7 +199,7 @@ export class PhoneSessions {
 
   private async endNow(hostSession: HostSession): Promise<void> {
     if (!hostSession.isStopping) {
-      hostSession.end();
+      hostSession.end("a phone");
     }
     await hostSession.ended;
   }
@@ -280,7 +285,7 @@ export class PhoneSessions {
       status: saved?.status ?? null,
       ai: phoneAi,
       folder: hosted?.cwd ?? saved?.folder ?? null,
-      state: this.stateOf(sessionId, saved, hosted !== undefined),
+      state: this.stateOf(sessionId, phoneAi, saved, hosted !== undefined),
       isHosted: hosted !== undefined,
       ...(hosted !== undefined && this.options.asks.isWaiting(this.options.host.sessionOf(hosted.sessionId)) ? { needsAnswer: true } : {}),
       ...(this.options.compactions.isCompacting(sessionId) ? { isCompacting: true } : {}),
@@ -290,11 +295,16 @@ export class PhoneSessions {
   }
 
   // The sidebar's states hold only while the VS Code window that sent them is open.
-  private stateOf(sessionId: string, saved: SnapshotSession | undefined, isHosted: boolean): PhoneSession["state"] {
+  private stateOf(sessionId: string, ai: PhoneAi, saved: SnapshotSession | undefined, isHosted: boolean): PhoneSession["state"] {
     const publisherPid = this.options.snapshot()?.publisherPid;
     const sidebarState = publisherPid !== undefined && isProcessAlive(publisherPid) ? saved?.state : undefined;
     const liveStatus = this.options.watch.statusOf(sessionId);
-    const isRunning = isHosted || liveStatus !== undefined || (sidebarState !== undefined && sidebarState !== "suspended");
+    const isSeen = isHosted || liveStatus !== undefined;
+    const isRunningInSidebar = sidebarState !== undefined && sidebarState !== "suspended";
+    const isRunning = isSeen || (isRunningInSidebar && this.canBeRunningUnseen(sessionId, ai));
+    if (isSeen || !isRunningInSidebar) {
+      this.unprovenSinceMs.delete(sessionId);
+    }
     if (!isRunning) {
       return "suspended";
     }
@@ -303,6 +313,17 @@ export class PhoneSessions {
     }
     const isReady = sidebarState === undefined ? this.options.watch.isReady(sessionId) : sidebarState === "ready";
     return isReady ? "ready" : "idle";
+  }
+
+  // The sidebar counts an open tab, which can outlive its Claude. Every running Claude has its own file, so without one it ended.
+  private canBeRunningUnseen(sessionId: string, ai: PhoneAi): boolean {
+    if (ai !== "claude") {
+      return true;
+    }
+    const nowMs = this.options.nowMs();
+    const sinceMs = this.unprovenSinceMs.get(sessionId) ?? nowMs;
+    this.unprovenSinceMs.set(sessionId, sinceMs);
+    return nowMs - sinceMs < CLAUDE_START_MS;
   }
 
   private hostedIdOf(session: PhoneSession): string {

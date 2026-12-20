@@ -64,6 +64,7 @@ export interface SessionHostOptions {
   claudeSettingsFor?: (folder: string) => string;
   onFinished?: (reason: HostEndReason) => void;
   onProblem?: (message: string) => void;
+  onSessionEnded?: (message: string) => void;
   onSnapshot?: (snapshot: SidebarSnapshot, publisherPid: number) => void;
 }
 
@@ -408,6 +409,7 @@ export class SessionHost {
         this.sessionByAskKey.delete(askKey);
         this.phones?.releaseAsks(session, "withdrawn");
         this.forget(session);
+        this.options.onSessionEnded?.(session.describeEnd());
         // The reply to an end request goes out first.
         setImmediate(() => this.finishWhenIdle());
       },
@@ -439,7 +441,7 @@ export class SessionHost {
 
   async endSession(sessionId: string): Promise<void> {
     const session = this.sessionOf(sessionId);
-    session.end();
+    session.end("the computer");
     await session.ended;
   }
 

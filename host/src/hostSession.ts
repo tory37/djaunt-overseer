@@ -56,6 +56,8 @@ export class HostSession {
   readonly ended: Promise<void>;
   // How often its CLI asked for something, so that a prompt being typed can stop.
   askCount = 0;
+  // Who asked it to end, such as "a phone".
+  endAskedBy: string | undefined;
   private readonly startedAtMs = Date.now();
   private readonly earlierIds = new Set<string>();
   private sessionId: string;
@@ -124,6 +126,11 @@ export class HostSession {
     };
   }
 
+  describeEnd(): string {
+    const cause = this.endAskedBy === undefined ? "without being asked" : `because ${this.endAskedBy} asked`;
+    return `session ${this.sessionId} ended ${cause}, exit code ${this.exitCode}`;
+  }
+
   get isStopping(): boolean {
     return this.isEnding || this.hasExited;
   }
@@ -137,7 +144,8 @@ export class HostSession {
     this.sessionId = newSessionId;
   }
 
-  end(): void {
+  end(askedBy?: string): void {
+    this.endAskedBy ??= askedBy;
     this.isEnding = true;
     this.tellHelper({ type: "end" });
   }
@@ -264,12 +272,14 @@ export class HostSession {
     if (this.programPid !== undefined) {
       await waitForProgramExit(this.programPid);
     }
+    // VS Code keeps a tab open when its program fails, which an end that someone asked for is not.
+    const tabExitCode = this.endAskedBy === undefined ? this.exitCode : 0;
     this.mirror.snapshot((screen) => {
       this.feeds.forEach((feed, client) => {
         if (feed.state === "lagging") {
           client.send({ type: "screen", data: screen });
         }
-        client.send({ type: "exit", exitCode: this.exitCode });
+        client.send({ type: "exit", exitCode: tabExitCode });
       });
       this.feeds.clear();
       this.mirror.dispose();

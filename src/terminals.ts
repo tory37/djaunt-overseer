@@ -45,6 +45,8 @@ const TERMINAL_ICON_COLOR_ID = "overseer.terminalIcon";
 // A terminal whose session changed under it is also here, and this entry wins over its stale env.
 const terminalTrackings = new WeakMap<vscode.Terminal, TerminalTracking>();
 const claudeAncestry = new ClaudeAncestry();
+// VS Code keeps a tab open when its program fails, and its exitStatus stays empty until the tab closes.
+const endedTerminals = new WeakSet<vscode.Terminal>();
 
 function envSessionIdOf(terminal: vscode.Terminal): string | undefined {
   const creationOptions = terminal.creationOptions as vscode.TerminalOptions;
@@ -221,7 +223,7 @@ export function nextCliAdoptionRetryMs(): number | undefined {
 }
 
 export function findSessionTerminal(sessionId: string): vscode.Terminal | undefined {
-  return vscode.window.terminals.find((terminal) => sessionIdOfTerminal(terminal) === sessionId);
+  return vscode.window.terminals.find((terminal) => !endedTerminals.has(terminal) && sessionIdOfTerminal(terminal) === sessionId);
 }
 
 export function isSessionHosted(sessionId: string): boolean {
@@ -286,8 +288,13 @@ export async function matchTerminalsToSessions(
   for (const terminal of vscode.window.terminals) {
     const tracking = terminalTrackings.get(terminal) ?? { adoptedSessionId: undefined, claudePid: undefined, isReleasable: false };
     const envSessionId = envSessionIdOf(terminal);
+    const terminalPid = await terminal.processId;
+    if (terminalPid !== undefined && !endedTerminals.has(terminal) && !isProcessAlive(terminalPid)) {
+      endedTerminals.add(terminal);
+      summary.releasedAny = true;
+    }
     const result = matchTerminal(
-      { ...tracking, terminalPid: await terminal.processId, envSessionId },
+      { ...tracking, terminalPid, envSessionId },
       envSessionId === undefined ? revivedMatchInput : matchInput,
     );
     terminalTrackings.set(terminal, result.tracking);

@@ -123,7 +123,7 @@ export class TrustQuestions {
     const decision = await held.decision;
     this.held.delete(session);
     if (decision?.kind === "deny") {
-      session.end();
+      session.end("a phone");
     } else if (decision?.kind === "allow" && !(await chooseYes(session, folder))) {
       this.askedSessions.delete(session);
       this.options.log("the trust question was allowed, but its terminal didn't take the answer");
