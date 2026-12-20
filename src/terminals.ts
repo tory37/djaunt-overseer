@@ -529,25 +529,25 @@ export async function suspendSession(sessionId: string, title: string): Promise<
     if (terminal !== undefined) {
       await suspendTerminal(terminal);
     }
+    return true;
   });
 }
 
 // Returns false, and tells the user, when the session may still be running.
-export async function killSession(sessionId: string, title: string, killUnhosted: () => void): Promise<boolean> {
-  return endIfHosted(sessionId, title, () => endHostedWithTabs(sessionId), async () => killUnhosted());
+export async function killSession(sessionId: string, title: string, killUnhosted: () => Promise<boolean>): Promise<boolean> {
+  return endIfHosted(sessionId, title, () => endHostedWithTabs(sessionId), killUnhosted);
 }
 
 async function endIfHosted(
   sessionId: string,
   title: string,
   endHosted: () => Promise<void>,
-  endUnhosted: () => Promise<void>,
+  endUnhosted: () => Promise<boolean>,
 ): Promise<boolean> {
   await hostStarts.get(sessionId);
   await refreshHostedSessions();
   if (hostedSession(sessionId) === undefined) {
-    await endUnhosted();
-    return true;
+    return endUnhosted();
   }
   try {
     await endHosted();

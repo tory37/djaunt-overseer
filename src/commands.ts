@@ -38,6 +38,7 @@ import { withoutNonClaudeSessions } from "./codexLaunch";
 import { newAgySessionCommand } from "./agyLaunch";
 import { isAgySession } from "./agyTranscript";
 import { isCodexSession } from "./codexRollout";
+import { endClaudeProcess, EndResult } from "./endClaudeProcess";
 import { LiveSession } from "./liveParse";
 import { RepoTreeNode } from "./repoTree";
 import { recentFolders } from "./recentFolders";
@@ -595,14 +596,18 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       const liveSessions = await liveMonitor.refresh();
       for (const sessionNode of selectedSessionNodes(clickedNode)) {
         const sessionId = sessionNode.pinned.sessionId;
-        const isKilled = await killSession(sessionId, pinnedSessionTitle(sessionNode.pinned), () => {
+        const title = pinnedSessionTitle(sessionNode.pinned);
+        const isKilled = await killSession(sessionId, title, async () => {
           const terminal = findSessionTerminal(sessionId);
           const liveSession = liveSessions.get(sessionId);
           if (terminal !== undefined) {
             terminal.dispose();
           } else if (liveSession?.pid !== undefined && liveSession.kind !== "background") {
-            killProcess(liveSession.pid, log);
+            const result = await endClaudeProcess(claudeHome, liveSession.pid, sessionId);
+            log.appendLine(`Claude process ${liveSession.pid}: ${result}`);
+            return showIfStillRunning(title, result);
           }
+          return true;
         });
         if (isKilled) {
           await registry.unpin(sessionId);
@@ -955,11 +960,12 @@ function isDefined<Value>(value: Value | undefined): value is Value {
   return value !== undefined;
 }
 
-function killProcess(pid: number, log: vscode.OutputChannel): void {
-  try {
-    process.kill(pid, "SIGTERM");
-    log.appendLine(`Killed Claude process ${pid}`);
-  } catch (error) {
-    log.appendLine(`Could not kill Claude process ${pid}: ${String(error)}`);
+// Returns true when the session no longer runs.
+function showIfStillRunning(title: string, result: EndResult): boolean {
+  if (result === "ended" || result === "gone") {
+    return true;
   }
+  const reason = result === "unproven" ? "Overseer can't tell which process is this session's" : "Windows or Claude didn't let Overseer end it";
+  void vscode.window.showErrorMessage(`Overseer: "${title}" may still be running. ${reason}, so end it in its own terminal.`);
+  return false;
 }
