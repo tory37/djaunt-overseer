@@ -23,12 +23,12 @@ let directory: string;
 let endpoint: HostEndpoint;
 let server: net.Server | undefined;
 
-function serveFakeHost(answer: (request: HostTestRequest) => HostMessage | undefined): Promise<void> {
+function serveFakeHost(answer: (request: HostTestRequest, socket: net.Socket) => HostMessage | undefined): Promise<void> {
   server = net.createServer((socket) => {
     socket.on("error", () => undefined);
     socket.on("data", (chunk) => {
       for (const line of chunk.toString().trim().split("\n")) {
-        const reply = answer(JSON.parse(line));
+        const reply = answer(JSON.parse(line), socket);
         if (reply !== undefined) {
           socket.write(`${JSON.stringify(reply)}\n`);
         }
@@ -112,6 +112,34 @@ describe("checkTabsAndHost", () => {
     listener.dispose();
     expect(isSessionRunningHere("a")).toBe(false);
     expect(changes).toHaveBeenCalledOnce();
+  });
+});
+
+describe("refreshHostedSessions", () => {
+  it("keeps the newer answer when an older one arrives after it", async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    createHostDir(directory);
+    writeHostEndpoint(directory, endpoint);
+    const listReplies: (() => void)[] = [];
+    let sessionsNow = [HOSTED];
+    await serveFakeHost((request, socket) => {
+      if (request.type !== "list") {
+        return answerAsHost(request);
+      }
+      const reply = { type: "reply" as const, requestId: request.requestId, sessions: sessionsNow };
+      listReplies.push(() => socket.write(`${JSON.stringify(reply)}\n`));
+      return undefined;
+    });
+    const older = refreshHostedSessions();
+    await vi.waitFor(() => expect(listReplies).toHaveLength(1));
+    sessionsNow = [];
+    const newer = refreshHostedSessions();
+    await vi.waitFor(() => expect(listReplies).toHaveLength(2));
+    listReplies[1]();
+    await newer;
+    listReplies[0]();
+    await older;
+    expect(isSessionRunningHere("a")).toBe(false);
   });
 });
 
