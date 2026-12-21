@@ -377,6 +377,21 @@ export class Phone {
     return this.sendForBytes("GET", requestPath);
   }
 
+  // A phone that goes away once the first bytes of a download arrive.
+  hangUpDuringDownload(requestPath: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const request = http.request({ host: "127.0.0.1", port: this.rig.port, method: "GET", path: requestPath, agent: false, headers: this.headers({}) }, (response) => {
+        response.once("data", () => {
+          request.destroy();
+          resolve();
+        });
+      });
+      request.on("error", () => undefined);
+      request.on("close", () => reject(new Error("The download ended before any bytes came")));
+      request.end();
+    });
+  }
+
   post(requestPath: string, body: object = {}, headerChanges?: HeaderChanges): Promise<Answer> {
     return this.send("POST", requestPath, JSON.stringify(body), headerChanges);
   }

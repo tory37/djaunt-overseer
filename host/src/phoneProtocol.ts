@@ -158,12 +158,12 @@ export interface FileReference {
   name: string;
   kind: FileKind;
   sizeBytes: number;
+  modifiedAtMs: number;
 }
 
 // A folder has sizeBytes 0 and kind "other".
 export interface FolderEntry extends FileReference {
   isFolder: boolean;
-  modifiedAtMs: number;
 }
 
 export interface FolderListing {

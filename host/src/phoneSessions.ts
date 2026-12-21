@@ -89,6 +89,11 @@ function nameFrom(value: unknown): string | undefined {
   return value;
 }
 
+// A network folder is never read: opening it would send this account's sign-in to its server.
+function localFolderOf(folder: string | undefined): string | undefined {
+  return folder !== undefined && isLocalPath(folder) ? folder : undefined;
+}
+
 export function promptFrom(value: unknown, maxChars = MAX_PROMPT_CHARS): string {
   const prompt = typeof value === "string" ? withoutKeyPresses(value).trim() : "";
   if (prompt === "" || prompt.length > maxChars) {
@@ -100,7 +105,7 @@ export function promptFrom(value: unknown, maxChars = MAX_PROMPT_CHARS): string 
 // A permit is the asking phone's. It is aborted when that phone is cut off, and nothing it asked for happens after that.
 export class PhoneSessions {
   private readonly typingBySession = new Map<HostSession, Promise<unknown>>();
-  private readonly filesBySession = new Map<string, SessionFiles>();
+  private readonly filesBySession = new Map<string, Promise<SessionFiles>>();
 
   constructor(private readonly options: PhoneSessionsOptions) {}
 
@@ -150,18 +155,30 @@ export class PhoneSessions {
     return this.options.transcripts.find(session.ai, session.sessionId);
   }
 
-  // Kept for as long as the host runs, so a file the chat named stays readable after its page was read.
+  // Kept while the host runs, so a file the chat named stays readable after its page was read. Two first reads share one.
   async filesOf(sessionId: string): Promise<SessionFiles> {
     const session = this.find(sessionId);
-    const known = this.filesBySession.get(session.sessionId);
-    if (known !== undefined && (session.folder === null || session.folder === known.folder)) {
-      return known;
+    this.forgetRemovedFiles();
+    const known = this.filesBySession.get(session.sessionId) ?? this.newFiles(session);
+    this.filesBySession.set(session.sessionId, known);
+    const files = await known;
+    if (session.folder !== null) {
+      files.folder = localFolderOf(session.folder);
     }
-    const folder = session.folder ?? (await this.transcriptFolderOf(session));
-    const files = known ?? new SessionFiles(undefined, this.options.hostFolder);
-    files.folder = folder !== undefined && isLocalPath(folder) ? folder : undefined;
-    this.filesBySession.set(session.sessionId, files);
     return files;
+  }
+
+  private forgetRemovedFiles(): void {
+    for (const sessionId of this.filesBySession.keys()) {
+      if (this.options.isRemoved(sessionId)) {
+        this.filesBySession.delete(sessionId);
+      }
+    }
+  }
+
+  private async newFiles(session: PhoneSession): Promise<SessionFiles> {
+    const folder = session.folder ?? (await this.transcriptFolderOf(session).catch(() => undefined));
+    return new SessionFiles(localFolderOf(folder), this.options.hostFolder);
   }
 
   private async transcriptFolderOf({ ai, sessionId }: PhoneSession): Promise<string | undefined> {

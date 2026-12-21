@@ -1,7 +1,8 @@
-﻿import * as fs from "fs";
+import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { chatMessagesOfLine } from "../src/chatMessages";
 import { ChatMessage } from "../src/phoneProtocol";
 import {
   contentTypeOf,
@@ -42,7 +43,8 @@ describe("mentions", () => {
   });
 
   it("never names a network path, a stream, a URL or a home path", () => {
-    for (const text of ["\\\\server\\share\\a.png", "//server/share/a.png", "C:\\a\\b.txt:hidden", "https://example.com/a.png", "~/a.png"]) {
+    const streams = ["C:\\a\\b.txt:hidden", "C:\\a\\.env::$DATA", "/c/a/b.txt:hidden", "/c/a/plain.txt::$DATA"];
+    for (const text of ["\\\\server\\share\\a.png", "//server/share/a.png", ...streams, "https://example.com/a.png", "~/a.png"]) {
       expect([text, mentionOf(text, "win32")]).toEqual([text, undefined]);
     }
     expect(mentionOf("//server/a.png", "linux")).toBeUndefined();
@@ -73,13 +75,54 @@ describe("mentions", () => {
     expect(mentionsInToolInput(input, "win32").map(({ path: mentioned }) => mentioned)).toEqual(["C:\\app\\a.ts", "b.ipynb"]);
     expect(mentionsInToolInput('{\n  "AbsolutePath": "C:\\\\app\\\\b.md",\n  "content": "cut off', "win32")).toEqual([{ isAbsolute: true, path: "C:\\app\\b.md" }]);
   });
+
+  it("reads hostile text and tool inputs in linear time", () => {
+    const size = 64 * 1024;
+    const texts: Record<string, string> = {
+      "a then )": `a${")".repeat(size)}`,
+      "[": "[".repeat(size),
+      ". then x": `${".".repeat(size)}x`,
+      "(": "(".repeat(size),
+      "](": "](".repeat(size / 2),
+      "[a](": "[a](".repeat(size / 4),
+      "<": "<".repeat(size),
+      "double quotes": '"'.repeat(size),
+      "single quotes": "'".repeat(size),
+      backslashes: "\\".repeat(size),
+      backticks: "`a".repeat(size / 2),
+      "one word": "a".repeat(size),
+      "1: line numbers": `a.ts${":1".repeat(size / 2)}`,
+      "spaced dots": ". ".repeat(size / 2),
+    };
+    const inputs: Record<string, string> = {
+      "open path fields": '"path": "'.repeat(size / 9),
+      "backslash value": `{"path": "${"\\".repeat(size)}`,
+      "path names": '"path"'.repeat(size / 6),
+      "escaped fields": '\\"file_path\\": \\"a'.repeat(size / 18),
+    };
+    const timesMs: Record<string, number> = {};
+    for (const [shape, text] of Object.entries(texts)) {
+      const startedAt = performance.now();
+      mentionsInText(text, "win32");
+      timesMs[shape] = Math.round(performance.now() - startedAt);
+    }
+    for (const [shape, input] of Object.entries(inputs)) {
+      const startedAt = performance.now();
+      mentionsInToolInput(input, "win32");
+      timesMs[`tool: ${shape}`] = Math.round(performance.now() - startedAt);
+    }
+    for (const [shape, timeMs] of Object.entries(timesMs)) {
+      expect([shape, timeMs < 500]).toEqual([shape, true]);
+    }
+  });
 });
 
 describe("refused files", () => {
   it("refuses secrets by name, without case", () => {
     const refused = [".env", ".ENV.local", "server.pem", "a.key", "c.p12", "c.pfx", "k.jks", "a.keystore", "id_rsa", "id_ed25519.pub", "id_ecdsa", "putty.ppk"];
     const alsoRefused = [".npmrc", ".netrc", ".git-credentials", "credentials.json", "my-Secret.txt", "app-service-account-1.json", "google-services.json", ".credentials.json"];
-    for (const name of [...refused, ...alsoRefused]) {
+    const revised = ["prod.env", ".envrc", ".claude.json", "auth.json", "hosts.yml", ".pypirc", ".pgpass", "vault.kdbx", "main.tfstate", "main.tfstate.backup", "known_hosts", "authorized_keys"];
+    for (const name of [...refused, ...alsoRefused, ...revised]) {
       expect([name, isRefusedName(name)]).toEqual([name, true]);
     }
     for (const name of ["env.ts", "keys.md", "readme.md", "service-account.md", "credential.ts"]) {
@@ -88,7 +131,8 @@ describe("refused files", () => {
   });
 
   it("refuses anything in a secret folder", () => {
-    for (const folder of [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".overseer-mobile", ".git", ".SSH"]) {
+    const revised = ["secrets", ".secrets", "gcloud", ".password-store"];
+    for (const folder of [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".overseer-mobile", ".git", ".SSH", ...revised]) {
       expect([folder, isRefusedPath(path.join("C:", "home", folder, "config"))]).toEqual([folder, true]);
     }
     expect(isRefusedPath(path.join("C:", "home", "app", "config"))).toBe(false);
@@ -161,6 +205,64 @@ describe("a session's files", () => {
     expect(read[2]).not.toHaveProperty("files");
   });
 
+  it("looks again in the next batch, so a new file and a new size show", async () => {
+    const [first] = await files.withFiles([assistant("later.png")]);
+    expect(first).not.toHaveProperty("files");
+    const later = writeFile(path.join(folder, "later.png"), "12");
+    const [second] = await files.withFiles([{ ...assistant("later.png"), id: "2.0" }]);
+    expect(second).toMatchObject({ files: [{ path: later, sizeBytes: 2, modifiedAtMs: Math.floor(fs.statSync(later).mtimeMs) }] });
+    fs.writeFileSync(later, "1234");
+    const [third] = await files.withFiles([{ ...assistant("later.png"), id: "3.0" }]);
+    expect(third).toMatchObject({ files: [{ sizeBytes: 4 }] });
+  });
+
+  it("gives the newest messages the lookups first, and the oldest go without files when they run out", async () => {
+    writeFile(path.join(folder, "target.png"));
+    const missingNames = (messageIndex: number): string => Array.from({ length: 39 }, (_, index) => `missing${messageIndex}-${index}.png`).join(" ");
+    const messages = Array.from({ length: 30 }, (_, index) => ({ ...assistant(`${missingNames(index)} target.png`), id: `${(index + 1) * 100}.0` }));
+    const read = await files.withFiles(messages);
+    const withFilesCount = read.filter((message) => "files" in message).length;
+    expect(read.at(-1)).toHaveProperty("files");
+    expect(read[0]).not.toHaveProperty("files");
+    expect(withFilesCount).toBeLessThan(messages.length);
+  });
+
+  it("orders folders by their place in the chat, so an older page never changes what a newer message names", async () => {
+    const [olderDir, newerDir] = [path.join(elsewhere, "older"), path.join(elsewhere, "newer")];
+    writeFile(path.join(olderDir, "a.png"));
+    writeFile(path.join(newerDir, "a.png"));
+    const newerPage = [{ ...assistant(path.join(newerDir, "x.txt")), id: "100.0" }, { ...assistant("a.png"), id: "200.0" }];
+    writeFile(path.join(newerDir, "x.txt"));
+    writeFile(path.join(olderDir, "y.txt"));
+    const before = await files.withFiles(newerPage);
+    await files.withFiles([{ ...assistant(path.join(olderDir, "y.txt")), id: "50.0" }]);
+    const [olderName] = await files.withFiles([{ ...assistant("a.png"), id: "75.0" }]);
+    const after = await files.withFiles(newerPage);
+    expect(before[1]).toMatchObject({ files: [{ path: path.join(newerDir, "a.png") }] });
+    expect(after[1]).toMatchObject({ files: [{ path: path.join(newerDir, "a.png") }] });
+    expect(olderName).toMatchObject({ files: [{ path: path.join(olderDir, "a.png") }] });
+  });
+
+  it("names files in Codex and Antigravity messages", async () => {
+    const shot = writeFile(path.join(folder, "shot.png"));
+    const notes = writeFile(path.join(folder, "notes.md"));
+    const codexCall = { type: "response_item", payload: { type: "function_call", call_id: "c1", name: "read", arguments: JSON.stringify({ path: shot }) } };
+    const codexText = { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "See notes.md" }] } };
+    const agyStep = { type: "PLANNER_RESPONSE", step_index: 1, content: "Look at shot.png", tool_calls: [{ name: "view_file", args: { AbsolutePath: notes } }] };
+    const messages = [
+      ...chatMessagesOfLine("codex", JSON.stringify(codexCall), 100),
+      ...chatMessagesOfLine("codex", JSON.stringify(codexText), 200),
+      ...chatMessagesOfLine("agy", JSON.stringify(agyStep), 300),
+    ];
+    const read = await files.withFiles(messages);
+    expect(read.map((message) => ("files" in message ? message.files?.map(({ name }) => name) : undefined))).toEqual([
+      ["shot.png"],
+      ["notes.md"],
+      ["shot.png"],
+      ["notes.md"],
+    ]);
+  });
+
   it("names at most 12 files in a message", async () => {
     const names = Array.from({ length: 15 }, (_, index) => `file${index}.txt`);
     names.forEach((name) => writeFile(path.join(folder, name)));
@@ -176,7 +278,7 @@ describe("a session's files", () => {
     const refusedNamed = writeFile(path.join(elsewhere, "id_rsa"));
     await expect(files.servableFile(named)).rejects.toMatchObject({ code: "notFound" });
     await files.withFiles([assistant(`${named} ${refusedNamed}`)]);
-    expect((await files.servableFile(inFolder)).sizeBytes).toBe(1);
+    expect((await files.servableFile(inFolder)).name).toBe("a.ts");
     expect((await files.servableFile(isWindows ? named.toUpperCase() : named)).name).toBe("shot.png");
     const refusedPaths = [unnamed, refused, refusedNamed, path.join(folder, "src"), path.join(folder, "..", "elsewhere", "other.png"), "relative.png", `\\\\server\\share\\a.png`];
     for (const requested of refusedPaths) {
@@ -219,6 +321,12 @@ describe("a session's files", () => {
     }
     const listing = await files.list(undefined);
     expect([listing.entries.length, listing.isCut, listing.entries.at(-1)?.name]).toEqual([2_000, true, "f1999.txt"]);
+  });
+
+  it("doesn't list a session folder that is inside a refused folder", async () => {
+    const hidden = path.join(workDir, "secrets", "app");
+    writeFile(path.join(hidden, "a.txt"));
+    await expect(new SessionFiles(hidden, hostFolder).list(undefined)).rejects.toMatchObject({ code: "notFound" });
   });
 
   it("answers notFound without a folder and folderMissing once it is gone", async () => {

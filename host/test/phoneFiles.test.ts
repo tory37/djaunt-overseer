@@ -1,11 +1,12 @@
-﻿import { randomUUID } from "crypto";
+import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatMessage } from "../src/phoneProtocol";
 import { Phone, PhoneRig } from "./phoneRig";
+import { waitUntil } from "./testTerminal";
 
-const MAX_SENT_FILE_BYTES = 1024;
+const MAX_SENT_FILE_BYTES = 16 * 1024 * 1024;
 const IMAGE_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x0d, 0x0a]);
 let rig: PhoneRig;
 let phone: Phone;
@@ -28,6 +29,10 @@ function fileRoute(filePath: string): string {
 
 function filesRoute(dir?: string): string {
   return `/v1/sessions/${sessionId}/files${dir === undefined ? "" : `?dir=${encodeURIComponent(dir)}`}`;
+}
+
+function modifiedAtMsOf(file: string): number {
+  return Math.floor(fs.statSync(file).mtimeMs);
 }
 
 async function readPage(): Promise<ChatMessage[]> {
@@ -54,14 +59,29 @@ describe("files in the chat", () => {
       assistantRecord([{ type: "text", text: "See notes.md and gone.png" }]),
     ]);
     const page = (await phone.get(`/v1/sessions/${sessionId}/messages`)).body;
-    expect(page.messages[0].files).toEqual([{ path: shot, name: "variant_1.png", kind: "image", sizeBytes: IMAGE_BYTES.length }]);
-    expect(page.messages[1].files).toEqual([{ path: path.join(rig.project, "notes.md"), name: "notes.md", kind: "text", sizeBytes: 7 }]);
+    expect(page.messages[0].files).toEqual([{ path: shot, name: "variant_1.png", kind: "image", sizeBytes: IMAGE_BYTES.length, modifiedAtMs: modifiedAtMsOf(shot) }]);
+    expect(page.messages[1].files).toEqual([{ path: path.join(rig.project, "notes.md"), name: "notes.md", kind: "text", sizeBytes: 7, modifiedAtMs: modifiedAtMsOf(path.join(rig.project, "notes.md")) }]);
 
     const socket = await phone.live();
     socket.send({ type: "watchChat", sessionId, after: page.after });
     rig.writeClaudeTranscript(sessionId, [assistantRecord([{ type: "text", text: "Made **variant_2.png** too." }])]);
     const { messages } = await socket.sees("messages");
-    expect(messages[0].files).toEqual([{ path: path.join(elsewhere, "frames", "variant_2.png"), name: "variant_2.png", kind: "image", sizeBytes: IMAGE_BYTES.length }]);
+    const second = path.join(elsewhere, "frames", "variant_2.png");
+    expect(messages[0].files).toEqual([{ path: second, name: "variant_2.png", kind: "image", sizeBytes: IMAGE_BYTES.length, modifiedAtMs: modifiedAtMsOf(second) }]);
+  });
+
+  it("name a file that was made between two live messages", async () => {
+    const page = (await phone.get(`/v1/sessions/${sessionId}/messages`)).body;
+    const socket = await phone.live();
+    socket.send({ type: "watchChat", sessionId, after: page.after });
+    rig.writeClaudeTranscript(sessionId, [assistantRecord([{ type: "text", text: "Making later.png" }])]);
+    await socket.sees("messages");
+    writeFile(path.join(rig.project, "later.png"), IMAGE_BYTES);
+    rig.writeClaudeTranscript(sessionId, [assistantRecord([{ type: "text", text: "Made later.png" }])]);
+    await waitUntil(() => socket.ofType("messages").length === 2, "the second message");
+    const [first, second] = socket.ofType("messages").map(({ messages }) => messages[0]);
+    expect(first).not.toHaveProperty("files");
+    expect(second.files).toMatchObject([{ name: "later.png", sizeBytes: IMAGE_BYTES.length }]);
   });
 });
 
@@ -80,6 +100,7 @@ describe("the file route", () => {
       "content-disposition": "attachment",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
+      "x-file-modified-ms": String(modifiedAtMsOf(shot)),
     });
     const notes = writeFile(path.join(rig.project, "docs", "notes.md"), "# notes");
     const notesDownload = await phone.getBytes(fileRoute(notes));
@@ -108,6 +129,33 @@ describe("the file route", () => {
     const large = writeFile(path.join(rig.project, "large.bin"), Buffer.alloc(MAX_SENT_FILE_BYTES + 1));
     expect((await phone.get(fileRoute(large))).body.error).toBe("tooLarge");
     expect((await phone.get(`/v1/sessions/${sessionId}/file`)).body.error).toBe("badRequest");
+  });
+
+  it("refuses a stream, a trailing dot or space and a short name of a refused file", async () => {
+    const plain = writeFile(path.join(rig.project, "plain.txt"), "plain");
+    writeFile(path.join(rig.project, ".env"), "KEY=1");
+    writeFile(path.join(rig.project, "server.pem"));
+    expect((await phone.get(fileRoute(plain))).status).toBe(200);
+    const tricks = [`${plain}::$DATA`, `${path.join(rig.project, ".env")}::$DATA`, `${path.join(rig.project, "server.pem")}::$DATA`];
+    const aliases = [".env.", ".env ", "ENV~1"].map((name) => `${rig.project}${path.sep}${name}`);
+    for (const filePath of [...tricks, ...aliases]) {
+      const answer = await phone.get(fileRoute(filePath));
+      expect([filePath, answer.status, answer.body.error]).toEqual([filePath, 404, "notFound"]);
+    }
+    expect((await phone.get(filesRoute(`${rig.project}::$INDEX_ALLOCATION`))).body.error).toBe("notFound");
+  });
+
+  it("closes the file when the phone goes away in the middle of it", async () => {
+    const large = writeFile(path.join(rig.project, "large.bin"), Buffer.alloc(8 * 1024 * 1024, 7));
+    const openSpy = vi.spyOn(fs.promises, "open");
+    try {
+      await phone.hangUpDuringDownload(fileRoute(large));
+      const handle = await openSpy.mock.results.find((_, index) => String(openSpy.mock.calls[index][0]) === fs.realpathSync.native(large))?.value;
+      expect(handle).toBeDefined();
+      await waitUntil(() => handle.fd === -1, "the file to close");
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 });
 

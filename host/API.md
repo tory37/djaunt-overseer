@@ -181,7 +181,7 @@ A phone can read the files a session's chat names (`files` in "Chat messages") a
 
 - Send `path` back as the host gave it, from `files` or a folder entry.
 - Allowed when the file, after links, is inside the session's folder, or the host named it in this session's `files` since it started. After a host restart, read the chat again first.
-- `Content-Type` comes from the extension: `image/png` and the other images, `text/markdown; charset=utf-8`, `text/plain; charset=utf-8` for other text, or `application/octet-stream`. With `Content-Length`, `Content-Disposition: attachment`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+- `Content-Type` comes from the extension: `image/png` and the other images, `text/markdown; charset=utf-8`, `text/plain; charset=utf-8` for other text, or `application/octet-stream`. With `Content-Length`, `Content-Disposition: attachment`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-File-Modified-Ms`: the sent file's modified time, whole milliseconds.
 - `notFound`: missing, not allowed, refused, or not a file. The phone can't tell which.
 - `tooLarge`: over 25 MB.
 - It breaks off when the phone is revoked or Overseer Mobile is turned off, and after 60 seconds in which the phone reads nothing.
@@ -198,13 +198,13 @@ A phone can read the files a session's chat names (`files` in "Chat messages") a
 - Folders first, then files, each by name without case. A folder has `sizeBytes: 0` and `kind: "other"`.
 - Links and refused files are left out. `.git` and `node_modules` are listed, but list empty when opened.
 - Up to 2,000 entries, then `isCut: true`.
-- `notFound`: the session has no folder, or `dir` is outside it, refused or not a folder. `folderMissing`: the folder is gone.
+- `notFound`: the session has no folder, the folder is inside a refused folder, or `dir` is outside it, refused or not a folder. `folderMissing`: the folder is gone.
 
 Refused files are never named, listed or sent:
 
-- By name, without case: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.ppk`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials*`, `*secret*`, `*service-account*.json`, `google-services.json`, `.credentials.json`.
-- By any folder in the path: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.overseer-mobile`, `.git`, and the host's data directory.
-- Network paths.
+- By name, without case: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.ppk`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials*`, `*secret*`, `*service-account*.json`, `google-services.json`, `.credentials.json`, `*.env`, `.envrc`, `.claude.json`, `auth.json`, `hosts.yml`, `.pypirc`, `.pgpass`, `*.kdbx`, `*.tfstate`, `*.tfstate.*`, `known_hosts`, `authorized_keys`.
+- By any folder in the path: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.overseer-mobile`, `.git`, `secrets`, `.secrets`, `gcloud`, `.password-store`, and the host's data directory.
+- Network paths, and on Windows any path with a `:` after the drive (a file's stream, such as `::$DATA`).
 
 ### Asks
 
@@ -318,14 +318,16 @@ Every message has `id` (unique in its session, and stable) and `atMs` (or `null`
 `assistant` and `toolCall` can have `files`, the files they name, missing when there are none:
 
 ```json
-"files": [{"path": "C:\\Code\\app\\frames\\variant_1.png", "name": "variant_1.png", "kind": "image", "sizeBytes": 1404823}]
+"files": [{"path": "C:\\Code\\app\\frames\\variant_1.png", "name": "variant_1.png", "kind": "image", "sizeBytes": 1404823,
+  "modifiedAtMs": 1767323041000}]
 ```
 
 - `path` is absolute, in the computer's own form. Read the file with it (see "Reading files").
 - `kind`: `image` (png, jpg, jpeg, gif, webp, bmp), `text` (source, config, logs, csv, Markdown and other text, or no extension, under 1 MB and no NUL byte in its first 8 KB), or `other`.
-- Up to 12, in the order the message names them, each once. Only files that existed when the host read the message, and are not refused.
-- From a `toolCall`: its `file_path`, `path`, `notebook_path` and `AbsolutePath`. From `assistant` text: absolute paths (also `/c/...`), paths relative to the session's folder, also in backticks and Markdown links, and file names with an extension. A relative path or a name is looked for in the session's folder, then in the 50 folders the session named last.
-- A file that changed has a new `sizeBytes`, so download it again then.
+- Up to 12, in the order the message names them, each once. Only files that existed when the host read the message, and are not refused. Each page and each live batch looks again, so a file made later shows on the next message that names it.
+- From a `toolCall`: its `file_path`, `path`, `notebook_path` and `AbsolutePath`. From `assistant` text: absolute paths (also `/c/...`), paths relative to the session's folder, also in backticks and Markdown links, and file names with an extension. A relative path or a name is looked for in the session's folder, then in the 50 folders the chat named last before that message, by absolute path. Reading an older page never changes what a newer message names.
+- A page looks up at most 500 paths, newest messages first. When that runs out, older messages on the page come without `files`; they get them when read again in a smaller page.
+- `modifiedAtMs`: whole milliseconds. A file's version is `sizeBytes` plus `modifiedAtMs`; the file request answers with the real one in `Content-Length` and `X-File-Modified-Ms`.
 
 Show a call and the result with the same `callId` as one collapsed row. A result can be on a later page than its call, and a call without one is still running or was interrupted. `isTruncated: true` means the host cut the text. `assistant` text is Markdown. Messages arrive when the AI has written them, not word by word. Skip a `kind` you don't know.
 

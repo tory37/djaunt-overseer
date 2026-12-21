@@ -35,6 +35,7 @@ const UPLOAD_STALL_LIMIT_MS = 60_000;
 const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume|remove|move|take-over|take-over\/cancel|file|files)$/;
 const MAX_SENT_FILE_BYTES = 25 * 1024 * 1024;
 const SENT_FILE_STALL_LIMIT_MS = APK_STALL_LIMIT_MS;
+const FILE_MODIFIED_HEADER = "X-File-Modified-Ms";
 const GROUP_PATH = /^\/v1\/groups\/([^/]+)\/(rename|delete)$/;
 const ASK_PATH = /^\/v1\/sessions\/([^/]+)\/asks\/([\w-]+)\/answer$/;
 const MAX_HEADER_BYTES = 8 * 1024;
@@ -511,24 +512,26 @@ export class PhoneServer {
     }
     let isStreaming = false;
     try {
-      const stats = await file.stat();
+      const stats = await file.stat({ bigint: true });
       if (!stats.isFile() || stats.dev !== servable.device || stats.ino !== servable.inode) {
         throw new PhoneError("notFound", "There is no such file");
       }
-      if (stats.size > (this.options.maxSentFileBytes ?? MAX_SENT_FILE_BYTES)) {
+      const sizeBytes = Number(stats.size);
+      if (sizeBytes > (this.options.maxSentFileBytes ?? MAX_SENT_FILE_BYTES)) {
         throw new PhoneError("tooLarge", "The file is too large to send to a phone");
       }
       permit.throwIfAborted();
       response.setTimeout(SENT_FILE_STALL_LIMIT_MS);
       response.writeHead(200, {
-        "Content-Type": contentTypeOf(servable.name, await fileKindOf(servable.realPath, stats.size)),
-        "Content-Length": stats.size,
+        "Content-Type": contentTypeOf(servable.name, await fileKindOf(servable.realPath, sizeBytes)),
+        "Content-Length": sizeBytes,
         "Content-Disposition": "attachment",
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        [FILE_MODIFIED_HEADER]: String(stats.mtimeMs),
       });
       isStreaming = true;
-      await pipeline(file.createReadStream({ start: 0, end: Math.max(stats.size - 1, 0) }), response, { signal: permit });
+      await pipeline(file.createReadStream({ start: 0, end: Math.max(sizeBytes - 1, 0) }), response, { signal: permit });
     } catch (error) {
       if (!isStreaming) {
         throw error;
