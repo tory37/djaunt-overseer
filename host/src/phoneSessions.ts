@@ -163,6 +163,9 @@ export class PhoneSessions {
   async prompt(sessionId: string, value: unknown, permit: AbortSignal): Promise<void> {
     const prompt = promptFrom(value);
     const hostSession = this.hostSessionOf(sessionId);
+    if (await this.isAskingInTerminal(sessionId)) {
+      throw new PhoneError("notAtPrompt", "Claude is asking something in its terminal. Answer it there first.");
+    }
     const isSent = await this.typeInTurn(hostSession, prompt, permit);
     permit.throwIfAborted();
     if (!isSent && this.options.asks.isWaiting(hostSession)) {
@@ -183,7 +186,8 @@ export class PhoneSessions {
     hostSession.endAskedBy = "a phone";
     let isAskedToExit = false;
     try {
-      isAskedToExit = await this.typeInTurn(hostSession, EXIT_COMMAND, permit, EXIT_PROBE_WAIT_MS);
+      // /exit typed into a question would answer it, so the session is ended without it.
+      isAskedToExit = !(await this.isAskingInTerminal(sessionId)) && await this.typeInTurn(hostSession, EXIT_COMMAND, permit, EXIT_PROBE_WAIT_MS);
     } finally {
       // A phone that is cut off can leave the session running.
       if (!isAskedToExit || permit.aborted) {
@@ -360,6 +364,11 @@ export class PhoneSessions {
       throw new PhoneError("folderNotMade", "The computer couldn't make that folder");
     }
     return folder;
+  }
+
+  private async isAskingInTerminal(sessionId: string): Promise<boolean> {
+    await this.options.watch.check();
+    return this.options.watch.isAsking(sessionId);
   }
 
   // An Enter typed after Claude asks something could answer it, so a new question stops the typing.
