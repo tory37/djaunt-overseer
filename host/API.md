@@ -71,6 +71,8 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `GET /v1/start-options` | | `{folders, projects, places, ais, commands}` |
 | `POST /v1/sessions` | `{requestId, folder or newFolder, cli, name?, prompt?, groupId?}` | `{sessionId}` |
 | `GET /v1/sessions/:id/messages?before=&limit=` | | `{messages, before, after}` |
+| `GET /v1/sessions/:id/file?path=` | | The file's bytes (see "Reading files") |
+| `GET /v1/sessions/:id/files?dir=` | | `{folder, dir, parent, entries, isCut}` |
 | `POST /v1/sessions/:id/prompt` | `{requestId, text}` | `{}` |
 | `POST /v1/sessions/:id/stop` | | `{}` |
 | `POST /v1/sessions/:id/suspend` | | `{}`, up to about 25 seconds later |
@@ -170,6 +172,39 @@ Up to 100,000 characters. Control characters are removed. It replaces a draft in
 - Sending a file again saves a second copy, which does no harm. An upload that broke off leaves nothing behind.
 - The files are kept for 30 days, in `uploads` in the host's data directory. Nothing opens or runs them by itself.
 - A host that doesn't know this request answers `notFound`: Overseer on the computer needs an update.
+
+### Reading files
+
+A phone can read the files a session's chat names (`files` in "Chat messages") and browse the session's folder. Nothing is ever written or deleted.
+
+`GET .../file?path=<absolute path>` sends one file:
+
+- Send `path` back as the host gave it, from `files` or a folder entry.
+- Allowed when the file, after links, is inside the session's folder, or the host named it in this session's `files` since it started. After a host restart, read the chat again first.
+- `Content-Type` comes from the extension: `image/png` and the other images, `text/markdown; charset=utf-8`, `text/plain; charset=utf-8` for other text, or `application/octet-stream`. With `Content-Length`, `Content-Disposition: attachment`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+- `notFound`: missing, not allowed, refused, or not a file. The phone can't tell which.
+- `tooLarge`: over 25 MB.
+- It breaks off when the phone is revoked or Overseer Mobile is turned off, and after 60 seconds in which the phone reads nothing.
+
+`GET .../files?dir=<absolute path>` lists a folder. Without `dir`, the session's folder.
+
+```json
+{"folder": "C:\\Code\\app", "dir": "C:\\Code\\app\\src", "parent": "C:\\Code\\app", "isCut": false,
+ "entries": [{"name": "main.ts", "path": "C:\\Code\\app\\src\\main.ts", "isFolder": false, "sizeBytes": 812,
+ "modifiedAtMs": 1767323041000, "kind": "text"}]}
+```
+
+- `dir` must be inside the session's folder, after links. `parent` is `null` at the session's folder.
+- Folders first, then files, each by name without case. A folder has `sizeBytes: 0` and `kind: "other"`.
+- Links and refused files are left out. `.git` and `node_modules` are listed, but list empty when opened.
+- Up to 2,000 entries, then `isCut: true`.
+- `notFound`: the session has no folder, or `dir` is outside it, refused or not a folder. `folderMissing`: the folder is gone.
+
+Refused files are never named, listed or sent:
+
+- By name, without case: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.ppk`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials*`, `*secret*`, `*service-account*.json`, `google-services.json`, `.credentials.json`.
+- By any folder in the path: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.overseer-mobile`, `.git`, and the host's data directory.
+- Network paths.
 
 ### Asks
 
@@ -280,6 +315,18 @@ Every message has `id` (unique in its session, and stable) and `atMs` (or `null`
 | `toolCall` | `callId`, `name`, `summary` (one line), `input` |
 | `toolResult` | `callId`, `text`, `isError` |
 
+`assistant` and `toolCall` can have `files`, the files they name, missing when there are none:
+
+```json
+"files": [{"path": "C:\\Code\\app\\frames\\variant_1.png", "name": "variant_1.png", "kind": "image", "sizeBytes": 1404823}]
+```
+
+- `path` is absolute, in the computer's own form. Read the file with it (see "Reading files").
+- `kind`: `image` (png, jpg, jpeg, gif, webp, bmp), `text` (source, config, logs, csv, Markdown and other text, or no extension, under 1 MB and no NUL byte in its first 8 KB), or `other`.
+- Up to 12, in the order the message names them, each once. Only files that existed when the host read the message, and are not refused.
+- From a `toolCall`: its `file_path`, `path`, `notebook_path` and `AbsolutePath`. From `assistant` text: absolute paths (also `/c/...`), paths relative to the session's folder, also in backticks and Markdown links, and file names with an extension. A relative path or a name is looked for in the session's folder, then in the 50 folders the session named last.
+- A file that changed has a new `sizeBytes`, so download it again then.
+
 Show a call and the result with the same `callId` as one collapsed row. A result can be on a later page than its call, and a call without one is still running or was interrupted. `isTruncated: true` means the host cut the text. `assistant` text is Markdown. Messages arrive when the AI has written them, not word by word. Skip a `kind` you don't know.
 
 Loading a chat without gaps or repeats:
@@ -329,4 +376,4 @@ The host pings every 20 seconds and drops a connection that doesn't answer. Clos
 
 ## Limits
 
-Per phone: bursts of 60 requests, then 20 a second, and bursts of 300 live messages, then 100 a second. A body is up to 512 KB (a file: 50 MB), a live message up to 256 KB.
+Per phone: bursts of 60 requests, then 20 a second, and bursts of 300 live messages, then 100 a second. A body is up to 512 KB (a file: 50 MB), a live message up to 256 KB. A file sent to the phone is up to 25 MB.

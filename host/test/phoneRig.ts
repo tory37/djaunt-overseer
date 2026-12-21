@@ -34,6 +34,12 @@ export interface Answer {
   body: any;
 }
 
+export interface BytesAnswer {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  bytes: Buffer;
+}
+
 export interface CliNote {
   trust?: string;
   cli: string;
@@ -113,6 +119,7 @@ export class PhoneRig {
   cliLookup: Promise<void> = Promise.resolve();
   programs: OutsidePrograms = windowsPrograms;
   takeOverWaitLimitMs = 60_000;
+  maxSentFileBytes: number | undefined;
   private readonly outsideTerminals: pty.IPty[] = [];
   host!: SessionHost;
   phones!: PhoneService;
@@ -136,8 +143,8 @@ export class PhoneRig {
     return path.join(this.workDir, "sign-in.log");
   }
 
-  static async start(): Promise<PhoneRig> {
-    const rig = new PhoneRig(await freePort());
+  static async start(changes: Partial<Pick<PhoneRig, "maxSentFileBytes">> = {}): Promise<PhoneRig> {
+    const rig = Object.assign(new PhoneRig(await freePort()), changes);
     rig.setTailscale({});
     await rig.startHost();
     return rig;
@@ -190,6 +197,7 @@ export class PhoneRig {
       takeOverCheckMs: 50,
       takeOverWaitLimitMs: this.takeOverWaitLimitMs,
       takeOverStartLimitMs: 10_000,
+      maxSentFileBytes: this.maxSentFileBytes,
       nowMs: () => Date.now() + this.clockOffsetMs,
       log: (line) => this.logLines.push(line),
     });
@@ -339,7 +347,13 @@ export class LiveSocket {
 export class Phone {
   constructor(private readonly rig: PhoneRig, readonly token: string | undefined, readonly phoneId = "") {}
 
-  send(method: string, requestPath: string, content?: string, headerChanges: HeaderChanges = {}): Promise<Answer> {
+  async send(method: string, requestPath: string, content?: string, headerChanges: HeaderChanges = {}): Promise<Answer> {
+    const { status, headers, bytes } = await this.sendForBytes(method, requestPath, content, headerChanges);
+    const text = bytes.toString("utf8");
+    return { status, headers, text, body: text.startsWith("{") ? JSON.parse(text) : undefined };
+  }
+
+  private sendForBytes(method: string, requestPath: string, content?: string, headerChanges: HeaderChanges = {}): Promise<BytesAnswer> {
     const contentHeaders = content === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(content)) };
     const headers = this.headers({ ...contentHeaders, ...headerChanges });
     return new Promise((resolve, reject) => {
@@ -347,10 +361,7 @@ export class Phone {
         const chunks: Buffer[] = [];
         response.on("data", (chunk: Buffer) => chunks.push(chunk));
         response.on("error", reject);
-        response.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
-          resolve({ status: response.statusCode ?? 0, headers: response.headers, text, body: text.startsWith("{") ? JSON.parse(text) : undefined });
-        });
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, bytes: Buffer.concat(chunks) }));
       });
       request.on("error", reject);
       request.end(content);
@@ -359,6 +370,11 @@ export class Phone {
 
   get(requestPath: string, headerChanges?: HeaderChanges): Promise<Answer> {
     return this.send("GET", requestPath, undefined, headerChanges);
+  }
+
+  // A download, whose bytes must not go through text.
+  getBytes(requestPath: string): Promise<BytesAnswer> {
+    return this.sendForBytes("GET", requestPath);
   }
 
   post(requestPath: string, body: object = {}, headerChanges?: HeaderChanges): Promise<Answer> {
