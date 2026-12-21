@@ -84,6 +84,34 @@ class MessagesTest {
     }
 
     @Test
+    fun filesAMessageNamesAreReadAndAnOlderMessageHasNone() {
+        val image = """{"path":"C:\\Code\\app\\shot.png","name":"shot.png","kind":"image","sizeBytes":12}"""
+        val laterKind = """{"path":"/home/me/app/model.glb","name":"model.glb","kind":"model","sizeBytes":3}"""
+        val messages = HostJson.decodeFromString<List<ChatMessage>>(
+            """[{"id":"1.0","atMs":1,"kind":"assistant","text":"See shot.png","files":[$image]},""" +
+                """{"id":"2.0","atMs":1,"kind":"toolCall","callId":"c","name":"Read","summary":"model","input":"{}","files":[$laterKind]},""" +
+                """{"id":"3.0","atMs":1,"kind":"assistant","text":"Older"}]""",
+        )
+        assertEquals(listOf(FileReference("C:\\Code\\app\\shot.png", "shot.png", FileKind.Image, 12)), (messages[0] as ChatMessage.Assistant).files)
+        assertEquals(FileKind.Other, (messages[1] as ChatMessage.ToolCall).files.single().kind)
+        val older = messages[2] as ChatMessage.Assistant
+        assertEquals(emptyList<FileReference>(), older.files)
+        assertFalse(HostJson.encodeToString<ChatMessage>(older).contains("files"))
+    }
+
+    @Test
+    fun aFolderListingIsRead() {
+        val listing = HostJson.decodeFromString<FolderListing>(
+            """{"folder":"C:\\app","dir":"C:\\app\\src","parent":"C:\\app","isCut":true,"entries":[""" +
+                """{"name":"lib","path":"C:\\app\\src\\lib","isFolder":true,"sizeBytes":0,"modifiedAtMs":5,"kind":"other"},""" +
+                """{"name":"a.ts","path":"C:\\app\\src\\a.ts","isFolder":false,"sizeBytes":9,"modifiedAtMs":6,"kind":"text"}]}""",
+        )
+        assertEquals("C:\\app", listing.parent)
+        assertEquals(FileReference("C:\\app\\src\\a.ts", "a.ts", FileKind.Text, 9), listing.entries[1].asReference())
+        assertEquals(true, listing.isCut && listing.entries[0].isFolder)
+    }
+
+    @Test
     fun anAskOrOutcomeOfANewerHostStaysUnanswerable() {
         val ask = """{"askId":"a","sessionId":"s","kind":"survey","askedAtMs":1,"folder":"f","agentName":null}"""
         assertEquals(PhoneAsk.Unknown("a", "s", 1, "f"), HostJson.decodeFromString<PhoneAsk>(ask))

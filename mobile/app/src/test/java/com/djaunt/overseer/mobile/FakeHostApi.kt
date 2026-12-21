@@ -6,6 +6,7 @@ import com.djaunt.overseer.mobile.api.AppRelease
 import com.djaunt.overseer.mobile.api.CancelTakeOverRequest
 import com.djaunt.overseer.mobile.api.ChatMessage
 import com.djaunt.overseer.mobile.api.ChatPage
+import com.djaunt.overseer.mobile.api.FolderListing
 import com.djaunt.overseer.mobile.api.GroupNameRequest
 import com.djaunt.overseer.mobile.api.GroupOrderRequest
 import com.djaunt.overseer.mobile.api.HostApi
@@ -28,6 +29,7 @@ import com.djaunt.overseer.mobile.api.StartRequest
 import com.djaunt.overseer.mobile.api.TakeOverCheck
 import com.djaunt.overseer.mobile.api.TakeOverRequest
 import com.djaunt.overseer.mobile.api.UsageReport
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.awaitCancellation
@@ -88,6 +90,13 @@ class FakeHostApi : HostApi {
     var releaseChecks = 0
     val usageAnswers = ArrayDeque<Result<UsageReport>>()
     var usageChecks = 0
+    val listings = mutableMapOf<String?, ArrayDeque<Result<FolderListing>>>()
+    val listedDirs = mutableListOf<String?>()
+    /** The bytes of each file the computer has, by path. */
+    val files = mutableMapOf<String, Result<ByteArray>>()
+    val downloads = mutableListOf<String>()
+
+    fun addListing(dir: String?, listing: Result<FolderListing>) = listings.getOrPut(dir) { ArrayDeque() }.addLast(listing)
 
     fun addPage(before: String?, page: ChatPage) = pages.getOrPut(before) { ArrayDeque() }.addLast(Result.success(page))
 
@@ -182,6 +191,16 @@ class FakeHostApi : HostApi {
         val bytes = apk.getOrThrow()
         output.write(bytes)
         onProgress(bytes.size.toLong())
+    }
+
+    override suspend fun listFiles(sessionId: String, dir: String?): FolderListing {
+        listedDirs += dir
+        return (listings[dir]?.removeFirstOrNull() ?: unanswered()).getOrThrow()
+    }
+
+    override suspend fun downloadFile(sessionId: String, path: String, into: File) {
+        downloads += path
+        into.writeBytes((files[path] ?: unanswered()).getOrThrow())
     }
 
     override fun live(): Flow<LiveSignal> = flow {

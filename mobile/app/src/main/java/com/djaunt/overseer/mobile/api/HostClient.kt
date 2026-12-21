@@ -1,5 +1,6 @@
 package com.djaunt.overseer.mobile.api
 
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -158,6 +159,16 @@ class HostClient(private val router: HostRouter) {
 
         override suspend fun downloadApp(output: OutputStream, onProgress: (Long) -> Unit) =
             http.exchange(request("/v1/app/apk").build()) { it.copyTo(output, onProgress) }
+
+        override suspend fun listFiles(sessionId: String, dir: String?): FolderListing = get("/v1/sessions") {
+            addPathSegment(sessionId).addPathSegment("files")
+            dir?.let { addQueryParameter("dir", it) }
+        }
+
+        override suspend fun downloadFile(sessionId: String, path: String, into: File) = repeatWhileUnanswered(READ_ATTEMPTS) {
+            val request = request("/v1/sessions") { addPathSegment(sessionId).addPathSegment("file").addQueryParameter("path", path) }
+            http.exchange(request.build()) { response -> into.outputStream().use { response.copyTo(it) {} } }
+        }
 
         override fun live(): Flow<LiveSignal> = callbackFlow {
             val socket = liveHttp.newWebSocket(request("/v1/live").build(), object : WebSocketListener() {

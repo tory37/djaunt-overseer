@@ -10,6 +10,7 @@ import com.djaunt.overseer.mobile.api.HostClient
 import com.djaunt.overseer.mobile.api.HostRouter
 import com.djaunt.overseer.mobile.api.TailscaleWatch
 import com.djaunt.overseer.mobile.connection.AskDesk
+import com.djaunt.overseer.mobile.connection.FileCache
 import com.djaunt.overseer.mobile.connection.FileTray
 import com.djaunt.overseer.mobile.connection.HostConnection
 import com.djaunt.overseer.mobile.connection.OutboxFile
@@ -31,6 +32,7 @@ import com.djaunt.overseer.mobile.screens.GroupsViewModel
 import com.djaunt.overseer.mobile.screens.NewSessionViewModel
 import com.djaunt.overseer.mobile.screens.PairingViewModel
 import com.djaunt.overseer.mobile.screens.PcListViewModel
+import com.djaunt.overseer.mobile.screens.SessionFilesViewModel
 import com.djaunt.overseer.mobile.screens.SessionListViewModel
 import com.djaunt.overseer.mobile.screens.TerminalViewModel
 import com.djaunt.overseer.mobile.screens.UsageViewModel
@@ -66,6 +68,7 @@ class AppContainer(context: Context) {
 
     private val askDesk = AskDesk(scope, connection, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
     private val fileTray = FileTray(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
+    private val fileCache = FileCache(File(context.cacheDir, "files"))
 
     private val noticeShade = NoticeShade(context)
     private val _tappedSession = MutableStateFlow<TappedSession?>(null)
@@ -117,6 +120,8 @@ class AppContainer(context: Context) {
     fun claudeSignIn(): ClaudeSignInViewModel? = selectedApi()?.let { ClaudeSignInViewModel(it) }
 
     fun terminal(sessionId: String): TerminalViewModel? = selectedApi()?.let { TerminalViewModel(sessionId, it, connection) }
+
+    fun sessionFiles(sessionId: String): SessionFilesViewModel? = selectedApi()?.let { SessionFilesViewModel(sessionId, it, fileCache) }
 
     fun usage(): UsageViewModel? = selectedApi()?.let { UsageViewModel(it, connection) }
 

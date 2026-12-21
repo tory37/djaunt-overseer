@@ -2,6 +2,7 @@ package com.djaunt.overseer.mobile.api
 
 import com.djaunt.overseer.mobile.localClient
 import com.djaunt.overseer.mobile.testHost
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -11,6 +12,7 @@ import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -71,6 +73,40 @@ class HostClientTest {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
         assertEquals(HostFailure.Unreachable, failureOf { api.stop("s") })
         assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun aFolderIsListedByItsPathOnTheComputer() = runBlocking<Unit> {
+        val listing = """{"folder":"C:\\app","dir":"C:\\app\\src","parent":"C:\\app","entries":[],"isCut":false}"""
+        answer(200, listing)
+        answer(200, listing)
+        assertEquals("C:\\app\\src", api.listFiles("s 1", dir = "C:\\app\\src").dir)
+        val listed = server.takeRequest().requestUrl!!
+        assertEquals("/v1/sessions/s%201/files" to "C:\\app\\src", listed.encodedPath to listed.queryParameter("dir"))
+        api.listFiles("s 1", dir = null)
+        assertEquals("/v1/sessions/s%201/files", server.takeRequest().path)
+    }
+
+    @Test
+    fun aFileIsDownloadedIntoTheGivenFile() = runBlocking<Unit> {
+        val into = File.createTempFile("download", ".part").apply { deleteOnExit() }
+        val bytes = ByteArray(200_000) { (it % 251).toByte() }
+        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "image/png").setBody(Buffer().write(bytes)))
+        api.downloadFile("s", "C:\\app\\shot one.png", into)
+        val asked = server.takeRequest().requestUrl!!
+        assertEquals("/v1/sessions/s/file" to "C:\\app\\shot one.png", asked.encodedPath to asked.queryParameter("path"))
+        assertTrue(bytes.contentEquals(into.readBytes()))
+    }
+
+    @Test
+    fun aMissingOrTooLargeFileSaysSo() {
+        val into = File.createTempFile("download", ".part").apply { deleteOnExit() }
+        answer(404, """{"error":"notFound","message":"That file isn't there."}""")
+        answer(413, """{"error":"tooLarge","message":"That file is over 25 MB."}""")
+        answer(404, """{"error":"notFound","message":"That folder isn't there."}""")
+        assertEquals(HostFailure.Refused(HostErrorCode.NotFound, "That file isn't there."), failureOf { api.downloadFile("s", "C:\\a", into) })
+        assertEquals(HostFailure.Refused(HostErrorCode.TooLarge, "That file is over 25 MB."), failureOf { api.downloadFile("s", "C:\\b", into) })
+        assertEquals(HostFailure.Refused(HostErrorCode.NotFound, "That folder isn't there."), failureOf { api.listFiles("s", "C:\\c") })
     }
 
     @Test

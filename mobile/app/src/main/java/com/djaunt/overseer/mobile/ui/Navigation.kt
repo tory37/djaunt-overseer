@@ -31,7 +31,11 @@ import com.djaunt.overseer.mobile.theme.OverseerTheme
 import com.djaunt.overseer.mobile.update.*
 import kotlinx.coroutines.launch
 
-enum class Page { Home, Search, Chat, Terminal, Create, Settings, Usage, SignIn, Pair }
+enum class Page { Home, Search, Chat, Terminal, Create, Settings, Usage, SignIn, Pair, File, Files }
+
+/** Full-screen pages of the open session. Moving among them and its chat keeps the chat's models. */
+private val SESSION_CHILDREN = setOf(Page.Terminal, Page.File, Page.Files)
+private val SESSION_PAGES = SESSION_CHILDREN + Page.Chat
 
 class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
@@ -49,6 +53,7 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
     private var usageOrigin = Page.Home
     private var signInOrigin = Page.Settings
     val signingInFromChat get() = signInOrigin == Page.Chat
+    private var fileOrigin = Page.Chat
     private var usagePc: String? = null
     private val drafts = mutableStateMapOf<Pair<String, String>, String>()
     internal val usageOwner = object : ViewModelStoreOwner {
@@ -70,7 +75,8 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
     fun go(next: Page) {
         if (next == Page.SignIn) signInOrigin = if (page == Page.Chat) Page.Chat else Page.Settings
         if (next == Page.Usage) usageOrigin = if (page == Page.Settings) Page.Settings else Page.Home
-        if (next != Page.Terminal && !(page == Page.Terminal && next == Page.Chat)) {
+        if (next == Page.File) fileOrigin = if (page == Page.Files) Page.Files else Page.Chat
+        if (next !in SESSION_CHILDREN && !(page in SESSION_CHILDREN && next == Page.Chat)) {
             viewModelStore.clear()
             entry++
         }
@@ -96,14 +102,15 @@ class PhoneNavigation : ViewModel(), ViewModelStoreOwner {
 
     /** Opens a session from outside the app's pages, such as from its notification. */
     fun openTapped(tapped: TappedSession) {
-        val isShown = page == Page.Chat || page == Page.Terminal
+        val isShown = page in SESSION_PAGES
         if (!isShown || tapped.isOtherPc || session != tapped.sessionId) chat(tapped.sessionId)
     }
 
     fun back() = go(when (page) {
         Page.Usage -> usageOrigin
         Page.SignIn -> signInOrigin
-        Page.Terminal -> Page.Chat
+        Page.Terminal, Page.Files -> Page.Chat
+        Page.File -> fileOrigin
         Page.Chat -> if (fromSearch) Page.Search else Page.Home
         else -> Page.Home
     })
@@ -139,6 +146,7 @@ class Models(
     val create: () -> NewSessionScreenModel?,
     val usage: () -> UsageScreenModel?,
     val signIn: () -> ClaudeSignInScreenModel? = { null },
+    val files: (String) -> SessionFilesScreenModel? = { null },
 )
 
 @Composable
@@ -198,8 +206,9 @@ private fun Unlocked(
     val openUsage = { nav.go(Page.Usage) }
     val openSignIn = { nav.go(Page.SignIn) }
     val id = nav.session
-    val inSession = page == Page.Chat || page == Page.Terminal
+    val inSession = page in SESSION_PAGES
     val chat = if (canConnect && inSession) remember(pc.id, id, nav.entry, isOnline) { models.chat(id) } else null
+    val files = if (canConnect && inSession) remember(pc.id, id, nav.entry) { models.files(id) } else null
     val chatState = chat?.state?.collectAsStateWithLifecycle()?.value
     val waiting = chatState?.session?.needsAnswer == true || chatState?.openAsks?.isNotEmpty() == true ||
         chatState?.outgoing?.any { (it.status as? SendStatus.Failed)?.needsTerminal == true } == true
@@ -265,11 +274,24 @@ private fun Unlocked(
                 }
                 Page.Chat -> if (chat == null || pc == null) Repair(back, pair) else Column {
                     val row = chatState?.session
-                    Header(row?.title ?: "Chat", back, sub = { row?.let { Metadata(it, waiting) } }, menu = { actions = true })
-                    ChatBody(chat, nav.draft(pc.id), { nav.edit(pc.id, it) }, actions, { actions = false },
-                        { nav.go(Page.Terminal) }, pair, models.updates::checkNow, back, name,
-                        requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts, nav.viewModelScope, openSignIn, groups = models.groups)
+                    Header(row?.title ?: "Chat", back, sub = { row?.let { Metadata(it, waiting) } }, menu = { actions = true }) {
+                        if (files != null && row?.folderName != null) Tool("folder", "Files") { nav.go(Page.Files) }
+                    }
+                    val chips = files?.let { model ->
+                        remember(model) { FileChipActions({ model.open(it); nav.go(Page.File) }, model::localCopy) }
+                    }
+                    CompositionLocalProvider(LocalFileChips provides chips) {
+                        ChatBody(chat, nav.draft(pc.id), { nav.edit(pc.id, it) }, actions, { actions = false },
+                            { nav.go(Page.Terminal) }, pair, models.updates::checkNow, back, name,
+                            requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts, nav.viewModelScope, openSignIn,
+                            groups = models.groups)
+                    }
                 }
+                Page.File -> if (files == null) Repair(back, pair) else FileViewer(files, back, pair, models.updates::checkNow)
+                Page.Files -> if (files == null) Repair(back, pair) else FileBrowser(files, back, {
+                    files.open(it)
+                    nav.go(Page.File)
+                }, pair, models.updates::checkNow)
                 Page.Terminal -> {
                     val terminal = if (canConnect) remember(pc.id, id, nav.entry, isOnline) { models.terminal(id) } else null
                     if (terminal == null) Repair(back, pair) else Column {

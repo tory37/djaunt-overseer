@@ -2,6 +2,10 @@ package com.djaunt.overseer.mobile.sample
 
 import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.AskOutcome
+import com.djaunt.overseer.mobile.api.FileReference
+import com.djaunt.overseer.mobile.api.FolderListing
+import com.djaunt.overseer.mobile.api.HostException
+import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.QuestionAnswer
 import com.djaunt.overseer.mobile.api.TakeOverStage
@@ -19,7 +23,12 @@ import com.djaunt.overseer.mobile.notices.NotificationsScreenModel
 import com.djaunt.overseer.mobile.notices.NotificationsState
 import com.djaunt.overseer.mobile.screens.SignInState
 import com.djaunt.overseer.mobile.api.PhoneGroup
+import com.djaunt.overseer.mobile.screens.FileContent
+import com.djaunt.overseer.mobile.screens.FileViewerState
 import com.djaunt.overseer.mobile.screens.FolderDraft
+import com.djaunt.overseer.mobile.screens.FolderState
+import com.djaunt.overseer.mobile.screens.SessionFilesScreenModel
+import com.djaunt.overseer.mobile.screens.downloadedCopy
 import com.djaunt.overseer.mobile.screens.GroupEditStatus
 import com.djaunt.overseer.mobile.screens.GroupsScreenModel
 import com.djaunt.overseer.mobile.screens.GroupsState
@@ -42,6 +51,7 @@ import com.djaunt.overseer.mobile.screens.UsageScreenModel
 import com.djaunt.overseer.mobile.screens.UsageState
 import com.djaunt.overseer.mobile.update.UpdateScreenModel
 import com.djaunt.overseer.mobile.update.UpdateState
+import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -215,6 +225,42 @@ class SampleTerminal(initial: TerminalStatus = TerminalStatus.Attached) : Termin
     override fun type(text: String) = true
 
     override fun detach() = Unit
+}
+
+/** Opening a file shows its entry in [contents], or keeps loading. [listings] are the folders it can enter, by path. */
+class SampleSessionFiles(
+    initialFolder: FolderState = SampleData.filesFolder,
+    initialViewer: FileViewerState = FileViewerState(),
+    private val contents: Map<String, FileContent> = emptyMap(),
+    private val listings: Map<String, FolderListing> = mapOf(SampleData.folderListingNested.dir to SampleData.folderListingNested),
+) : SessionFilesScreenModel {
+    override val folder = MutableStateFlow(initialFolder)
+    override val viewer = MutableStateFlow(initialViewer)
+    private val firstListing = initialFolder.listing
+
+    override fun showFolder(dir: String?) = folder.update { shown ->
+        val listing = if (dir == null || dir == firstListing?.dir) firstListing else listings[dir]
+        shown.copy(listing = listing ?: shown.listing, filter = "")
+    }
+
+    override fun reloadFolder() = Unit
+
+    override fun goUp(): Boolean {
+        val parent = folder.value.listing?.parent ?: return false
+        showFolder(parent)
+        return true
+    }
+
+    override fun filter(text: String) = folder.update { it.copy(filter = text) }
+
+    override fun open(file: FileReference) {
+        viewer.value = FileViewerState(file, contents[file.path] ?: FileContent.Loading)
+    }
+
+    override fun retryFile() = Unit
+
+    override suspend fun localCopy(file: FileReference): File =
+        contents[file.path]?.downloadedCopy ?: throw HostException(HostFailure.Unreachable)
 }
 
 class SampleUsage(initial: UsageState = SampleData.usage) : UsageScreenModel {

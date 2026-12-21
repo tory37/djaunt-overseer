@@ -407,6 +407,29 @@ data class UsageReport(val readAtMs: Long, val ais: List<AiUsage>)
 @Serializable
 data class UsageAnswer(val usage: UsageReport)
 
+@Serializable(with = FileKind.Serializer::class)
+enum class FileKind(override val wireName: String) : WireNamed {
+    Image("image"),
+    Text("text"),
+    Other("other");
+
+    object Serializer : WireNameSerializer<FileKind>("FileKind", { entries }, { Other })
+}
+
+/** A file on the computer that a message names. [path] is in the computer's own form: send it back as it is. */
+@Serializable
+data class FileReference(val path: String, val name: String, val kind: FileKind, val sizeBytes: Long)
+
+/** One folder of a session, read only. [parent] is null at the session's own [folder]. */
+@Serializable
+data class FolderListing(val folder: String, val dir: String, val parent: String?, val entries: List<FolderEntry>, val isCut: Boolean)
+
+/** A folder has 0 [sizeBytes] and the [kind] Other. */
+@Serializable
+data class FolderEntry(val name: String, val path: String, val isFolder: Boolean, val sizeBytes: Long, val modifiedAtMs: Long, val kind: FileKind) {
+    fun asReference() = FileReference(path, name, kind, sizeBytes)
+}
+
 @Serializable
 @JsonClassDiscriminator("kind")
 sealed interface ChatMessage {
@@ -419,7 +442,14 @@ sealed interface ChatMessage {
 
     @Serializable
     @SerialName("assistant")
-    data class Assistant(override val id: String, override val atMs: Long?, val text: String, val isTruncated: Boolean = false, val needsSignIn: Boolean = false) : ChatMessage
+    data class Assistant(
+        override val id: String,
+        override val atMs: Long?,
+        val text: String,
+        val isTruncated: Boolean = false,
+        val needsSignIn: Boolean = false,
+        val files: List<FileReference> = emptyList(),
+    ) : ChatMessage
 
     @Serializable
     @SerialName("notice")
@@ -435,6 +465,7 @@ sealed interface ChatMessage {
         val summary: String,
         val input: String,
         val isTruncated: Boolean = false,
+        val files: List<FileReference> = emptyList(),
     ) : ChatMessage
 
     @Serializable

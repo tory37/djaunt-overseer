@@ -2,6 +2,7 @@ package com.djaunt.overseer.mobile.screens
 
 import com.djaunt.overseer.mobile.api.ChatMessage
 import com.djaunt.overseer.mobile.api.ChatPage
+import com.djaunt.overseer.mobile.api.FileReference
 
 /** The loaded part of one chat. [after] is where the next live messages start, so a reconnect misses and repeats nothing. */
 data class ChatFeed(val messages: List<ChatMessage>, val before: String?, val after: String) {
@@ -39,6 +40,7 @@ sealed interface ChatItem {
     data class FromAi(
         override val key: String, override val atMs: Long?, val markdown: String, val isTruncated: Boolean,
         val needsSignIn: Boolean = false,
+        val files: List<FileReference> = emptyList(),
     ) : ChatItem
 
     data class Notice(override val key: String, override val atMs: Long?, val text: String, val isTruncated: Boolean) : ChatItem
@@ -53,6 +55,7 @@ sealed interface ChatItem {
         val output: String?,
         val status: ToolStatus,
         val isTruncated: Boolean,
+        val files: List<FileReference> = emptyList(),
     ) : ChatItem
 }
 
@@ -62,7 +65,7 @@ fun chatItemsOf(messages: List<ChatMessage>): List<ChatItem> {
     return messages.mapNotNull { message ->
         when (message) {
             is ChatMessage.User -> ChatItem.FromUser(message.id, message.atMs, message.text, message.isTruncated)
-            is ChatMessage.Assistant -> ChatItem.FromAi(message.id, message.atMs, message.text, message.isTruncated, message.needsSignIn)
+            is ChatMessage.Assistant -> ChatItem.FromAi(message.id, message.atMs, message.text, message.isTruncated, message.needsSignIn, message.files)
             is ChatMessage.Notice -> ChatItem.Notice(message.id, message.atMs, message.text, message.isTruncated)
             is ChatMessage.ToolCall -> toolUseOf(message, resultByCallId[message.callId])
             is ChatMessage.ToolResult -> if (message.callId in callIds) null else toolUseOf(message)
@@ -80,6 +83,7 @@ private fun toolUseOf(call: ChatMessage.ToolCall, result: ChatMessage.ToolResult
     output = result?.text,
     status = result?.let(::statusOf) ?: ToolStatus.Unfinished,
     isTruncated = call.isTruncated || result?.isTruncated == true,
+    files = call.files,
 )
 
 private fun toolUseOf(result: ChatMessage.ToolResult) = ChatItem.ToolUse(

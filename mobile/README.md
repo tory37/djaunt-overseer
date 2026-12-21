@@ -62,6 +62,7 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | Chat | `ChatScreenModel`, `screens/Chat.kt` | `chat(sessionId)` | `status`, `session`, `items`, `outgoing`, `hasOlder`, `isLoadingOlder`, `didOlderFail`, `connectionFailure`, `pendingAction`, `actionFailure`, `commands`, `asks`, `takeOverAdvice` | `loadOlder`, `sendPrompt`, `retryPrompt`, `discardPrompt`, `allow`, `deny`, `answerQuestions`, `dismissAsk`, `stop`, `suspendSession`, `resume`, `checkTakeOver`, `takeOver`, `cancelTakeOver`, `dismissActionFailure`, `loadCommands`, `retryConnection` | `SampleChat` |
 | New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `projects`, `places`, `newFolder`, `groups`, `groupId`, `ais`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `makeFolderIn`, `setFolderName`, `chooseGroup`, `chooseAi`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
 | Sign in to Claude | `ClaudeSignInScreenModel`, `screens/ClaudeSignIn.kt` | `claudeSignIn()` | `GettingLink`, `NeedsCode`, `Checking`, `Done`, `Failed` | `start`, `submit` | `SampleClaudeSignIn` |
+| Session files | `SessionFilesScreenModel`, `screens/SessionFiles.kt` | `sessionFiles(sessionId)` | `folder: StateFlow<FolderState>` (`listing`, `isLoading`, `failure`, `filter`, `shownEntries`), `viewer: StateFlow<FileViewerState>` (`file`, `content`) | `showFolder(dir)`, `reloadFolder`, `goUp`, `filter`, `open(file)`, `retryFile`, `localCopy(file)` | `SampleSessionFiles` |
 | Terminal | `TerminalScreenModel`, `screens/Terminal.kt` | `terminal(sessionId)` | `status: StateFlow<TerminalStatus>`, `output: Flow<TerminalOutput>` | `attach(cols, rows)`, `resize`, `type`, `press(TerminalKey)`, `detach` | `SampleTerminal` |
 | Usage limits | `UsageScreenModel`, `screens/Usage.kt` | `usage()` | `status`, `cards: List<UsageCard>`, `isRefreshing`, `refreshFailure` | `refresh`, `dismissRefreshFailure` | `SampleUsage` |
 | Updates | `UpdateScreenModel`, `update/AppUpdater.kt` | `updater` | `installedVersionName`, `available`, `isOffered`, `isChecking`, `checkResult`, `install` | `checkNow`, `dismissCheckResult`, `notNow`, `install`, `cancelDownload` | `SampleUpdates` |
@@ -69,7 +70,7 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | App lock | `AppLockScreenModel`, `lock/AppLock.kt` | `appLock` | `isEnabled`, `gate`, `canAsk` | `setEnabled`, `unlock(ownerCheck)` | `SampleAppLock` |
 | Theme | `ThemeChoice`, `theme/ThemeChoice.kt` | `theme` | `current: StateFlow<OverseerTheme>` | `choose(theme)` | none: use `OverseerTheme` |
 
-`chat`, `newSession`, `claudeSignIn`, `terminal` and `usage` return null when the selected computer has to be paired again. Check `PcListState.selected` and its `needsPairing` first. Create them in a view model store because they start work at once.
+`chat`, `newSession`, `claudeSignIn`, `terminal`, `sessionFiles` and `usage` return null when the selected computer has to be paired again. Check `PcListState.selected` and its `needsPairing` first. Create them in a view model store because they start work at once.
 
 ## What each state means
 
@@ -160,6 +161,22 @@ Home groups sessions that need an answer under **Needs you**. The helmet faces f
 - Leaving and reopening the session keeps its files in memory. An ask, a read-only session or a suspended session hides the composer. Drafts and the tray do not survive process death. A prompt on its way does (`OutboxFile`): it comes back as failed, and only the user sends it again.
 
 `AttachmentUiTest` exercises the controls and picker results with sample models. `PhoneTest` records the sheet, uploads and failures across six themes, plus single and multiple ready files in Comic. On a phone, check both system pickers, multi-select, URI access after unlocking and rotating, upload and retry against a paired PC, TalkBack, and the keyboard in both orientations at 200% text.
+
+### Files on the PC
+
+Read only. An AI message or tool call can carry `files` (`FileReference`: path on the PC, name, `kind`, size). `ui/FileChips.kt` shows them as chips below it: a small thumbnail for an image, a glyph for the rest. **Files** (the folder button in the chat header) browses the session's folder.
+
+| Page | Samples, and what to show |
+| --- | --- |
+| Viewer (`Page.File`) | `viewerMarkdown`, `viewerLog`, `viewerOther`, `viewerLoading`, `viewerUnreachable`: an image with pinch zoom, pan and double tap; Markdown; other text in a code pane that scrolls both ways, with a note past 1 MB; for any other file its name, size and Share. A failure shows `Problem` with Retry. |
+| Browser (`Page.Files`) | `filesFolder`, `filesFolderCut`, `filesFolderLoading`, `filesFolderUnreachable`: folders first, a name filter, size and age per row, and a note when the PC cut the list at 2,000 |
+
+- `FileCache` keeps downloads in `cacheDir/files`, named by a hash of session and path, at most 100 MB, the least recently used dropped first. A copy whose size differs from the chat's is downloaded again.
+- Images decode off the main thread with `inSampleSize`, never at full size: 2,048 px in the viewer, the chip's size for a thumbnail.
+- Share copies the file under its own name to `cacheDir/shared` and offers it through the `FileProvider` (`res/xml/shared_files.xml`), which serves nothing else.
+- The viewer and browser keep the chat's view models, as the terminal does. Back in the browser goes up a folder, then back to the chat. Back in the viewer returns to where it was opened.
+
+`FilesUiTest` covers chips, the viewer and the browser with sample models. `PhoneTest` records `*-file-*.png` and `*-files*.png` in Comic and Parchment, portrait, landscape and at 200% text. On a phone, check pinch zoom, the share sheet with a few target apps, a large image over Tailscale, and TalkBack on the chips.
 
 ### Usage limits
 
