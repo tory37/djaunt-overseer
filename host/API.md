@@ -204,7 +204,7 @@ Refused files are never named, listed or sent:
 
 - By name, without case: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.ppk`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials*` and `*secret*` (except source code: kt, java, ts, tsx, js, jsx, py, rs, go, cs, cpp, c, h, swift, rb, php, dart, gd), `*service-account*.json`, `google-services.json`, `.credentials.json`, `*.env`, `.envrc`, `.claude.json`, `auth.json`, `hosts.yml`, `.pypirc`, `.pgpass`, `*.kdbx`, `*.tfstate`, `*.tfstate.*`, `known_hosts`, `authorized_keys`.
 - By any folder in the path: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.overseer-mobile`, `.git`, `secrets`, `.secrets`, `gcloud`, `.password-store`, and the host's data directory.
-- Network paths, and on Windows any path with a `:` after the drive (a file's stream, such as `::$DATA`).
+- Network paths, also when a link leads to one, and on Windows any path with a `:` after the drive (a file's stream, such as `::$DATA`).
 
 ### Asks
 

@@ -82,6 +82,10 @@ function taggedText(text: string, tag: string): string | undefined {
 
 function claudeUserMessages(recordedText: string): Draft[] {
   const text = recordedText.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "");
+  // Checked first: output can hold any text, and a command inside it is not the user's.
+  if (CLAUDE_NOTICE_TEXT.test(text)) {
+    return textMessage("notice", taggedText(text, "summary") ?? withoutTags(text));
+  }
   const commandName = taggedText(text, "command-name");
   if (commandName !== undefined) {
     return textMessage("user", `${commandName} ${taggedText(text, "command-args") ?? ""}`);
@@ -89,9 +93,6 @@ function claudeUserMessages(recordedText: string): Draft[] {
   const shellInput = taggedText(text, "bash-input");
   if (shellInput !== undefined) {
     return textMessage("user", `! ${shellInput}`);
-  }
-  if (CLAUDE_NOTICE_TEXT.test(text)) {
-    return textMessage("notice", taggedText(text, "summary") ?? withoutTags(text));
   }
   return textMessage(text.startsWith(CLAUDE_INTERRUPTION) ? "notice" : "user", text);
 }

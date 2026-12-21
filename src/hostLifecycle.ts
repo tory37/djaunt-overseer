@@ -95,7 +95,9 @@ export class HostLifecycle {
   }
 
   async revokePhone(phoneId: string): Promise<void> {
-    await this.ask({ type: "revokePhone", phoneId });
+    if ((await this.ask({ type: "revokePhone", phoneId })) === undefined) {
+      throw new Error("The host is not running, so the phone was not removed. Try again once it runs.");
+    }
   }
 
   private underLock(isWanted: () => boolean, work: (isTurningOn: boolean) => Promise<void>): Promise<SetupOutcome> {

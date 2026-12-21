@@ -71,7 +71,9 @@ const BARE_NAME = /^[\w@+-][\w.@+()-]*$/;
 const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]/;
 const GIT_BASH_ABSOLUTE = /^\/([A-Za-z])(?:\/(.*))?$/;
 
-const realPathOf = promisify(fs.realpath.native);
+const MAX_LINKS_FOLLOWED = 40;
+
+const nativeRealPath = promisify(fs.realpath.native);
 
 export type PathMention = { isAbsolute: boolean; path: string };
 
@@ -357,11 +359,44 @@ function comparePositions(one: TranscriptPosition, other: TranscriptPosition): n
   return one.endOffsetBytes - other.endOffsetBytes || one.index - other.index;
 }
 
+// Follows links one at a time, so a link to a network folder is refused before Windows contacts its server.
+export async function pathWithoutLinks(filePath: string, resolvedByKey = new Map<string, string>(), links = { left: MAX_LINKS_FOLLOWED }): Promise<string> {
+  if (!isLocalPath(filePath)) {
+    throw new Error("The path leads to a network folder");
+  }
+  const parent = path.dirname(filePath);
+  if (parent === filePath) {
+    return filePath;
+  }
+  const key = pathKey(filePath);
+  const known = resolvedByKey.get(key);
+  if (known !== undefined) {
+    return known;
+  }
+  const realParent = await pathWithoutLinks(parent, resolvedByKey, links);
+  let resolved = path.join(realParent, path.basename(filePath));
+  if ((await fs.promises.lstat(resolved)).isSymbolicLink()) {
+    links.left -= 1;
+    if (links.left < 0) {
+      throw new Error("The path has too many links");
+    }
+    const target = path.resolve(realParent, await fs.promises.readlink(resolved));
+    resolved = await pathWithoutLinks(target, resolvedByKey, links);
+  }
+  resolvedByKey.set(key, resolved);
+  return resolved;
+}
+
+async function realPathOf(filePath: string, resolvedByKey?: Map<string, string>): Promise<string> {
+  return nativeRealPath(await pathWithoutLinks(path.resolve(filePath), resolvedByKey));
+}
+
 // One batch of messages looks a path up once, and at most MAX_LOOKUPS_PER_BATCH paths. The next batch looks again, so it sees new files.
 // A folder's names are read once, so a bare name that isn't there costs nothing more. What is already known stays usable once the lookups run out.
 class BatchLookups {
   private readonly foundByKey = new Map<string, FoundPath | undefined>();
   private readonly namesByFolderKey = new Map<string, Map<string, string> | undefined>();
+  private readonly resolvedByKey = new Map<string, string>();
   private lookupsLeft = MAX_LOOKUPS_PER_BATCH;
 
   async find(filePath: string): Promise<FoundPath | undefined> {
@@ -372,7 +407,7 @@ class BatchLookups {
     if (!this.take()) {
       return undefined;
     }
-    const found = await lookUp(filePath);
+    const found = await lookUp(filePath, this.resolvedByKey);
     this.foundByKey.set(key, found);
     return found;
   }
@@ -386,7 +421,9 @@ class BatchLookups {
     if (!this.take()) {
       return undefined;
     }
-    const names = isLocalPath(folder) ? await fs.promises.readdir(folder).catch(() => undefined) : undefined;
+    const names = await pathWithoutLinks(folder, this.resolvedByKey)
+      .then((realFolder) => fs.promises.readdir(realFolder))
+      .catch(() => undefined);
     const isReadable = names !== undefined && names.length <= MAX_NAMES_PER_READ_FOLDER;
     const nameByKey = isReadable ? new Map(names.map((name) => [pathKey(name), name])) : undefined;
     this.namesByFolderKey.set(key, nameByKey);
@@ -402,12 +439,12 @@ class BatchLookups {
   }
 }
 
-async function lookUp(filePath: string): Promise<FoundPath | undefined> {
+async function lookUp(filePath: string, resolvedByKey: Map<string, string>): Promise<FoundPath | undefined> {
   if (!isLocalPath(filePath) || hasStreamColon(filePath)) {
     return undefined;
   }
   try {
-    const realPath = await realPathOf(filePath);
+    const realPath = await realPathOf(filePath, resolvedByKey);
     const stats = await fs.promises.stat(realPath);
     return { realPath, isFile: stats.isFile(), isFolder: stats.isDirectory(), sizeBytes: stats.size, modifiedAtMs: Math.floor(stats.mtimeMs) };
   } catch {

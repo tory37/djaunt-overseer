@@ -89,6 +89,15 @@ function powershell(command: string, environment: NodeJS.ProcessEnv = {}): strin
   return execFileSync("powershell.exe", args, { encoding: "utf8", env: { ...process.env, ...environment } }).trim();
 }
 
+describe("without a running host", () => {
+  it("says that a phone was not removed", async () => {
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "overseer-no-host-"));
+    const lifecycle = new HostLifecycle({ directory: emptyDir, shippedDir: "", startTaskName: "", ownerId: "", log: () => undefined });
+    await expect(lifecycle.revokePhone("phone")).rejects.toThrow(/was not removed/);
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  });
+});
+
 describe.runIf(CAN_BUILD_HOST)("a real host", { timeout: TEST_TIMEOUT_MS }, () => {
   beforeAll(async () => {
     buildsDir = fs.mkdtempSync(path.join(os.tmpdir(), "overseer-host-build-"));
