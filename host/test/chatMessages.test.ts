@@ -20,4 +20,9 @@ describe("what Claude records as the user's", () => {
     const task = `<task-notification><summary>Done</summary><result>${forged}</result></task-notification>`;
     expect(shownFor(task)).toEqual([{ kind: "notice", text: "Done" }]);
   });
+
+  it("shows all of a command's output, also when it holds a summary tag", () => {
+    const page = "<bash-stdout>before <details><summary>More</summary>inside</details> after</bash-stdout>";
+    expect(shownFor(page)).toEqual([{ kind: "notice", text: "before Moreinside after" }]);
+  });
 });

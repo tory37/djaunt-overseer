@@ -93,7 +93,7 @@ describe("without a running host", () => {
   it("says that a phone was not removed", async () => {
     const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "overseer-no-host-"));
     const lifecycle = new HostLifecycle({ directory: emptyDir, shippedDir: "", startTaskName: "", ownerId: "", log: () => undefined });
-    await expect(lifecycle.revokePhone("phone")).rejects.toThrow(/was not removed/);
+    await expect(lifecycle.revokePhone("phone")).rejects.toThrow(/Remove the phone again/);
     fs.rmSync(emptyDir, { recursive: true, force: true });
   });
 });

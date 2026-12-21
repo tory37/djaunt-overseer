@@ -96,7 +96,7 @@ export class HostLifecycle {
 
   async revokePhone(phoneId: string): Promise<void> {
     if ((await this.ask({ type: "revokePhone", phoneId })) === undefined) {
-      throw new Error("The host is not running, so the phone was not removed. Try again once it runs.");
+      throw new Error("The host is not running. Remove the phone again once it runs.");
     }
   }
 

@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { findProjectFolders } from "../src/projectFolders";
 import { pathWithoutLinks, SessionFiles } from "../src/sessionFiles";
 
 const ROOT = path.resolve(path.sep, "links");
@@ -44,6 +45,37 @@ describe("links on the way to a file", () => {
     pretendLinks({ [inRoot("a")]: "b", [inRoot("b")]: inRoot("c"), [inRoot("loop")]: inRoot("loop") });
     expect(await pathWithoutLinks(inRoot("a", "x.png"))).toBe(inRoot("c", "x.png"));
     await expect(pathWithoutLinks(inRoot("loop"))).rejects.toThrow(/too many links/);
+  });
+
+  it.runIf(process.platform === "win32")("are checked for every way a phone reaches a file", async () => {
+    const workDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "overseer-links-")));
+    try {
+      const docs = path.join(workDir, "docs");
+      const linked = path.join(docs, "a.png");
+      fs.mkdirSync(docs);
+      fs.writeFileSync(linked, "x");
+      const files = new SessionFiles(workDir, path.join(workDir, "host"));
+      expect((await files.servableFile(linked)).name).toBe("a.png");
+      pretendLinks({ [docs]: "\\\\server\\share" });
+      await expect(files.servableFile(linked)).rejects.toMatchObject({ code: "notFound" });
+      await expect(files.list(docs)).rejects.toMatchObject({ code: "notFound" });
+      const [message] = await files.withFiles([{ id: "1.0", atMs: null, kind: "assistant", text: `see ${linked} and docs/a.png` }]);
+      expect(message).not.toHaveProperty("files");
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it("never follows a repository's .git", async () => {
+    const mainFolder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "overseer-links-")));
+    try {
+      const gitDir = path.join(mainFolder, "Apps", "shop", ".git");
+      fs.mkdirSync(path.dirname(gitDir), { recursive: true });
+      fs.symlinkSync(path.join(mainFolder, "gone"), gitDir, "junction");
+      expect((await findProjectFolders([mainFolder])).projects).toEqual([path.join(mainFolder, "Apps", "shop")]);
+    } finally {
+      fs.rmSync(mainFolder, { recursive: true, force: true });
+    }
   });
 
   it("still finds a file through a real link", async () => {
