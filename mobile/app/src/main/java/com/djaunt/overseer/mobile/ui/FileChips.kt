@@ -35,8 +35,8 @@ import java.io.File
 
 private val THUMBNAIL_SIZE = 28.dp
 
-/** What the chat's file chips can do: open a file in the viewer, and get a copy of an image for its thumbnail. */
-internal class FileChipActions(val open: (FileReference) -> Unit, val localCopy: suspend (FileReference) -> File)
+/** What the chat's file chips can do: open a file in the viewer, and get a copy of an image for its thumbnail when that is cheap. */
+internal class FileChipActions(val open: (FileReference) -> Unit, val thumbnailCopy: suspend (FileReference) -> File?)
 
 /** Null where nothing can open a file, such as a preview: the chips then only name their files. */
 internal val LocalFileChips = staticCompositionLocalOf<FileChipActions?> { null }
@@ -78,7 +78,7 @@ private fun Thumbnail(file: FileReference, actions: FileChipActions) {
     val sizePx = with(LocalDensity.current) { THUMBNAIL_SIZE.roundToPx() }
     val thumbnail by produceState<ImageBitmap?>(null, file, actions) {
         value = try {
-            decodeSampled(actions.localCopy(file), sizePx)
+            actions.thumbnailCopy(file)?.let { decodeSampled(it, sizePx) }
         } catch (_: HostException) {
             null
         }

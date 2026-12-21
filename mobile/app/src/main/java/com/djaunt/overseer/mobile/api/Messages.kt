@@ -416,9 +416,15 @@ enum class FileKind(override val wireName: String) : WireNamed {
     object Serializer : WireNameSerializer<FileKind>("FileKind", { entries }, { Other })
 }
 
-/** A file on the computer that a message names. [path] is in the computer's own form: send it back as it is. */
+/** A file on the computer that a message names. [path] is in the computer's own form: send it back as it is. [modifiedAtMs] can be unknown. */
 @Serializable
-data class FileReference(val path: String, val name: String, val kind: FileKind, val sizeBytes: Long)
+data class FileReference(val path: String, val name: String, val kind: FileKind, val sizeBytes: Long, val modifiedAtMs: Long? = null) {
+    val version: FileVersion
+        get() = FileVersion(sizeBytes, modifiedAtMs)
+}
+
+/** What tells two states of a file apart. An older host doesn't say when it changed. */
+data class FileVersion(val sizeBytes: Long, val modifiedAtMs: Long?)
 
 /** One folder of a session, read only. [parent] is null at the session's own [folder]. */
 @Serializable
@@ -427,7 +433,7 @@ data class FolderListing(val folder: String, val dir: String, val parent: String
 /** A folder has 0 [sizeBytes] and the [kind] Other. */
 @Serializable
 data class FolderEntry(val name: String, val path: String, val isFolder: Boolean, val sizeBytes: Long, val modifiedAtMs: Long, val kind: FileKind) {
-    fun asReference() = FileReference(path, name, kind, sizeBytes)
+    fun asReference() = FileReference(path, name, kind, sizeBytes, modifiedAtMs)
 }
 
 @Serializable

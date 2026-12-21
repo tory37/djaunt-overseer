@@ -46,6 +46,8 @@ import com.djaunt.overseer.mobile.screens.PcRow
 import com.djaunt.overseer.mobile.screens.SessionListState
 import com.djaunt.overseer.mobile.screens.SessionListStatus
 import com.djaunt.overseer.mobile.screens.SignInState
+import com.djaunt.overseer.mobile.screens.TextLook
+import com.djaunt.overseer.mobile.screens.displayLinesOf
 import com.djaunt.overseer.mobile.screens.TakeOverAdvice
 import com.djaunt.overseer.mobile.screens.ToolStatus
 import com.djaunt.overseer.mobile.screens.UsageCard
@@ -396,8 +398,8 @@ object SampleData {
     val fileLogText = (1..80).joinToString("\n") { "[refunds] attempt $it\tstatus=timeout\tnext=${it * 4}s\tid=rf_0${it}a9c2e7b41d" }
     val viewerLoading = FileViewerState(fileImage, FileContent.Loading)
     val viewerUnreachable = FileViewerState(fileImage, FileContent.Failed(HostFailure.Unreachable))
-    val viewerMarkdown = FileViewerState(fileMarkdown, FileContent.Text(File(fileMarkdown.name), fileMarkdownText, fileMarkdown.sizeBytes, isMarkdown = true))
-    val viewerLog = FileViewerState(fileLog, FileContent.Text(File(fileLog.name), fileLogText, fileLog.sizeBytes, isMarkdown = false))
+    val viewerMarkdown = FileViewerState(fileMarkdown, FileContent.Text(File(fileMarkdown.name), fileMarkdownText, emptyList(), fileMarkdown.sizeBytes, TextLook.Markdown))
+    val viewerLog = FileViewerState(fileLog, FileContent.Text(File(fileLog.name), fileLogText, displayLinesOf(fileLogText), fileLog.sizeBytes, TextLook.Plain))
     val viewerOther = FileViewerState(fileOther, FileContent.Other(File(fileOther.name), fileOther.sizeBytes))
 
     private fun folderEntry(

@@ -278,7 +278,7 @@ private fun Unlocked(
                         if (files != null && row?.folderName != null) Tool("folder", "Files") { nav.go(Page.Files) }
                     }
                     val chips = files?.let { model ->
-                        remember(model) { FileChipActions({ model.open(it); nav.go(Page.File) }, model::localCopy) }
+                        remember(model) { FileChipActions({ model.open(it); nav.go(Page.File) }, model::thumbnailCopy) }
                     }
                     CompositionLocalProvider(LocalFileChips provides chips) {
                         ChatBody(chat, nav.draft(pc.id), { nav.edit(pc.id, it) }, actions, { actions = false },

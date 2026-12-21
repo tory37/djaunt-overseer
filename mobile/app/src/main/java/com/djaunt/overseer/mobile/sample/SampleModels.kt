@@ -261,6 +261,14 @@ class SampleSessionFiles(
 
     override suspend fun localCopy(file: FileReference): File =
         contents[file.path]?.downloadedCopy ?: throw HostException(HostFailure.Unreachable)
+
+    override suspend fun thumbnailCopy(file: FileReference): File? = contents[file.path]?.downloadedCopy
+
+    /** Hands over the copy itself, or fails as a full phone when [isStorageFull]. */
+    override suspend fun shareableCopy(localFile: File, name: String): File =
+        if (isStorageFull) throw HostException(HostFailure.PhoneStorageFull) else localFile
+
+    var isStorageFull = false
 }
 
 class SampleUsage(initial: UsageState = SampleData.usage) : UsageScreenModel {

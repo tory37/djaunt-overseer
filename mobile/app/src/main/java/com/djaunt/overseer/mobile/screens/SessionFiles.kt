@@ -20,11 +20,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 const val MAX_TEXT_BYTES = 1024 * 1024
+// Longer Markdown takes seconds to lay out on a phone, so it shows as plain text.
+const val MAX_MARKDOWN_CHARS = 50_000
+const val MAX_THUMBNAIL_BYTES = 5L * 1024 * 1024
+const val THUMBNAIL_DOWNLOADS_AT_ONCE = 2
+// Wider lines continue on the next row, so the text never outgrows what a layout can measure.
+private const val MAX_LINE_CHARS = 1000
+private const val TAB_WIDTH = 4
 private val MARKDOWN_EXTENSIONS = setOf("md", "markdown")
-private val PHONE_STORAGE_FAILURE = HostFailure.Refused(HostErrorCode.Unknown, "This phone couldn’t save the file. Free some space, then try again.")
+// What a computer without the files routes answers for any request it doesn't know.
+private const val UNKNOWN_REQUEST_MESSAGE = "There is no such request"
 
 data class FolderState(
     val listing: FolderListing? = null,
@@ -39,6 +49,14 @@ data class FolderState(
         }
 }
 
+enum class TextLook {
+    Plain,
+    Markdown,
+
+    /** Markdown over [MAX_MARKDOWN_CHARS], shown as plain text. */
+    LongMarkdown,
+}
+
 sealed interface FileContent {
     data object Loading : FileContent
 
@@ -46,8 +64,8 @@ sealed interface FileContent {
 
     data class Image(val localFile: File) : FileContent
 
-    /** With [isCut], [text] holds only the first [MAX_TEXT_BYTES] of the [sizeBytes]. */
-    data class Text(val localFile: File, val text: String, val sizeBytes: Long, val isMarkdown: Boolean) : FileContent {
+    /** With [isCut], [text] holds only the first [MAX_TEXT_BYTES] of the [sizeBytes]. [lines] are ready to show, except for Markdown. */
+    data class Text(val localFile: File, val text: String, val lines: List<String>, val sizeBytes: Long, val look: TextLook) : FileContent {
         val isCut: Boolean
             get() = sizeBytes > MAX_TEXT_BYTES
     }
@@ -87,12 +105,20 @@ interface SessionFilesScreenModel {
 
     /** The file on this phone, downloaded when its copy is missing or old. Throws [HostException]. */
     suspend fun localCopy(file: FileReference): File
+
+    /** An image for a chip, or null when fetching it by itself would cost too much: over 5 MB, or not cached on a metered network. */
+    suspend fun thumbnailCopy(file: FileReference): File?
+
+    /** A copy to hand to another app. Throws [HostException]. */
+    suspend fun shareableCopy(localFile: File, name: String): File
 }
 
 class SessionFilesViewModel(
     private val sessionId: String,
     private val api: HostApi,
     private val cache: FileCache,
+    private val isUnmetered: () -> Boolean,
+    private val thumbnailDownloads: Semaphore = Semaphore(THUMBNAIL_DOWNLOADS_AT_ONCE),
     private val diskDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel(), SessionFilesScreenModel {
     private val folderState = MutableStateFlow(FolderState())
@@ -114,7 +140,7 @@ class SessionFilesViewModel(
                 val listing = api.listFiles(sessionId, dir)
                 folderState.update { it.copy(listing = listing, isLoading = false) }
             } catch (error: HostException) {
-                folderState.update { it.copy(isLoading = false, failure = error.failure) }
+                folderState.update { it.copy(isLoading = false, failure = folderFailureOf(error.failure)) }
             }
         }
     }
@@ -140,7 +166,7 @@ class SessionFilesViewModel(
             } catch (error: HostException) {
                 FileContent.Failed(error.failure)
             } catch (_: IOException) {
-                FileContent.Failed(PHONE_STORAGE_FAILURE)
+                FileContent.Failed(HostFailure.PhoneStorageFull)
             }
             viewerState.value = FileViewerState(file, content)
         }
@@ -151,9 +177,36 @@ class SessionFilesViewModel(
     }
 
     override suspend fun localCopy(file: FileReference): File = try {
-        cache.copyOf(sessionId, file.path, file.sizeBytes) { api.downloadFile(sessionId, file.path, it) }
+        cache.copyOf(sessionId, file.path, file.version) { api.downloadFile(sessionId, file.path, it) }
     } catch (error: IOException) {
-        throw HostException(PHONE_STORAGE_FAILURE, error)
+        throw HostException(HostFailure.PhoneStorageFull, error)
+    }
+
+    override suspend fun thumbnailCopy(file: FileReference): File? {
+        if (file.kind != FileKind.Image || file.sizeBytes > MAX_THUMBNAIL_BYTES) return null
+        return try {
+            when {
+                cache.hasCopy(sessionId, file.path, file.version) -> localCopy(file)
+                isUnmetered() -> thumbnailDownloads.withPermit { localCopy(file) }
+                else -> null
+            }
+        } catch (_: HostException) {
+            null
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    override suspend fun shareableCopy(localFile: File, name: String): File = try {
+        cache.shareableCopyOf(localFile, name)
+    } catch (error: IOException) {
+        throw HostException(HostFailure.PhoneStorageFull, error)
+    }
+
+    /** Only the first listing can tell a computer without these routes, which answers every unknown request the same way. */
+    private fun folderFailureOf(failure: HostFailure): HostFailure {
+        val isUnknownRequest = failure is HostFailure.Refused && failure.code == HostErrorCode.NotFound && failure.message == UNKNOWN_REQUEST_MESSAGE
+        return if (isUnknownRequest && folderState.value.listing == null) HostFailure.HostTooOld else failure
     }
 
     private suspend fun contentOf(file: FileReference, localFile: File): FileContent = when (file.kind) {
@@ -167,7 +220,25 @@ private fun textOf(file: FileReference, localFile: File): FileContent.Text {
     val bytes = readStart(localFile, MAX_TEXT_BYTES)
     val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
     val isMarkdown = file.name.substringAfterLast('.', "").lowercase() in MARKDOWN_EXTENSIONS
-    return FileContent.Text(localFile, text, localFile.length(), isMarkdown)
+    val look = when {
+        !isMarkdown -> TextLook.Plain
+        text.length <= MAX_MARKDOWN_CHARS -> TextLook.Markdown
+        else -> TextLook.LongMarkdown
+    }
+    val lines = if (look == TextLook.Markdown) emptyList() else displayLinesOf(text)
+    return FileContent.Text(localFile, text, lines, localFile.length(), look)
+}
+
+fun displayLinesOf(text: String): List<String> =
+    text.lines().flatMap { line -> withTabsExpanded(line).chunked(MAX_LINE_CHARS).ifEmpty { listOf("") } }
+
+private fun withTabsExpanded(line: String): String {
+    if ('\t' !in line) return line
+    val expanded = StringBuilder()
+    for (char in line) {
+        if (char == '\t') repeat(TAB_WIDTH - expanded.length % TAB_WIDTH) { expanded.append(' ') } else expanded.append(char)
+    }
+    return expanded.toString()
 }
 
 private fun readStart(file: File, maxBytes: Int): ByteArray = file.inputStream().use { input ->

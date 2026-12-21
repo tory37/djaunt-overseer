@@ -67,8 +67,8 @@ interface HostApi {
     /** A [dir] of null is the session's own folder. */
     suspend fun listFiles(sessionId: String, dir: String?): FolderListing
 
-    /** Writes the file into [into], which it replaces. */
-    suspend fun downloadFile(sessionId: String, path: String, into: File)
+    /** Writes the file into [into], which it replaces. Answers when the file was last changed, if the computer says. */
+    suspend fun downloadFile(sessionId: String, path: String, into: File): Long?
 
     /** Opens the live connection while collected. It never completes: it throws [HostException] when the connection ends. */
     fun live(): Flow<LiveSignal>

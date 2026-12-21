@@ -3,10 +3,12 @@ package com.djaunt.overseer.mobile.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -28,8 +30,11 @@ import com.djaunt.overseer.mobile.sample.SampleSessionFiles
 import com.djaunt.overseer.mobile.screens.FileContent
 import com.djaunt.overseer.mobile.screens.FileViewerState
 import com.djaunt.overseer.mobile.screens.FolderState
+import com.djaunt.overseer.mobile.screens.TextLook
+import com.djaunt.overseer.mobile.screens.displayLinesOf
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -49,8 +54,8 @@ class FilesUiTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private fun png(name: String): File = folder.newFile(name).apply {
-        val bitmap = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(40, 120, 200)) }
+    private fun png(name: String, width: Int = 640, height: Int = 480): File = folder.newFile(name).apply {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(40, 120, 200)) }
         outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -75,7 +80,7 @@ class FilesUiTest {
         val files = SampleSessionFiles(contents = mapOf(image.path to FileContent.Image(png("thumb.png"))))
         compose.setContent {
             PhoneTheme(OverseerTheme.Comic) {
-                CompositionLocalProvider(LocalFileChips provides FileChipActions({ opened += it }, files::localCopy)) {
+                CompositionLocalProvider(LocalFileChips provides FileChipActions({ opened += it }, files::thumbnailCopy)) {
                     Column { ChatHistory(chat.state.collectAsStateWithLifecycle().value, chat, {}, Modifier.fillMaxWidth()) }
                 }
             }
@@ -117,6 +122,37 @@ class FilesUiTest {
         val short = SampleData.viewerLog.copy(content = (SampleData.viewerLog.content as FileContent.Text).copy(sizeBytes = 2_000))
         showViewer(short)
         compose.onNodeWithText("Showing the first", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun longMarkdownSaysWhyItIsPlainText() {
+        val text = SampleData.viewerLog.content as FileContent.Text
+        showViewer(SampleData.viewerMarkdown.copy(content = text.copy(sizeBytes = 2_000, look = TextLook.LongMarkdown)))
+        compose.onNodeWithText("so it shows as plain text", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("file-text").assertIsDisplayed()
+    }
+
+    @Test
+    fun aShareThePhoneCantSaveSaysSoInsteadOfCrashing() {
+        val viewer = FileViewerState(SampleData.fileImage, FileContent.Image(png("flow.png")))
+        val files = SampleSessionFiles(initialViewer = viewer).apply { isStorageFull = true }
+        compose.setContent {
+            PhoneTheme(OverseerTheme.Comic) { FileViewer(files, {}, {}, {}) }
+        }
+        compose.onNodeWithContentDescription("Share").performClick()
+        compose.onNodeWithText("This phone couldn’t save the file", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aTallScreenshotDecodesAtFullSizeInTiles() = runBlocking {
+        val rows = List(6) { Rect(0, it * TILE_SIDE, 1080, minOf((it + 1) * TILE_SIDE, 12_000)) }
+        assertEquals(ImagePlan(1, rows), imagePlanOf(1080, 12_000))
+        val wide = imagePlanOf(30_000, 1080)
+        assertEquals(2 to 8, wide.sampleSize to wide.tiles.size)
+        val tall = decodeTiles(png("tall.png", 1080, 5000))!!
+        assertEquals(listOf(1080 to 2048, 1080 to 2048, 1080 to 904), tall.tiles.map { it.bitmap.width to it.bitmap.height })
+        val small = decodeTiles(png("small.png"))!!
+        assertEquals(Color.rgb(40, 120, 200), small.tiles.single().bitmap.asAndroidBitmap().getPixel(320, 240))
     }
 
     @Test

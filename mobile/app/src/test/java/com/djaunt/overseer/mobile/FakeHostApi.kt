@@ -94,6 +94,8 @@ class FakeHostApi : HostApi {
     val listedDirs = mutableListOf<String?>()
     /** The bytes of each file the computer has, by path. */
     val files = mutableMapOf<String, Result<ByteArray>>()
+    /** When each file last changed, as the computer answers it. A missing one is an older computer that doesn't say. */
+    val filesModifiedAtMs = mutableMapOf<String, Long>()
     val downloads = mutableListOf<String>()
 
     fun addListing(dir: String?, listing: Result<FolderListing>) = listings.getOrPut(dir) { ArrayDeque() }.addLast(listing)
@@ -198,9 +200,10 @@ class FakeHostApi : HostApi {
         return (listings[dir]?.removeFirstOrNull() ?: unanswered()).getOrThrow()
     }
 
-    override suspend fun downloadFile(sessionId: String, path: String, into: File) {
+    override suspend fun downloadFile(sessionId: String, path: String, into: File): Long? {
         downloads += path
         into.writeBytes((files[path] ?: unanswered()).getOrThrow())
+        return filesModifiedAtMs[path]
     }
 
     override fun live(): Flow<LiveSignal> = flow {

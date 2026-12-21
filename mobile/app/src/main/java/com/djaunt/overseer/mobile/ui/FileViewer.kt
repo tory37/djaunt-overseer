@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
 import android.webkit.MimeTypeMap
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -41,10 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -56,22 +57,19 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.djaunt.overseer.mobile.api.FileReference
+import com.djaunt.overseer.mobile.api.HostException
+import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.screens.FileContent
+import com.djaunt.overseer.mobile.screens.MAX_MARKDOWN_CHARS
 import com.djaunt.overseer.mobile.screens.SessionFilesScreenModel
+import com.djaunt.overseer.mobile.screens.TextLook
 import com.djaunt.overseer.mobile.screens.downloadedCopy
 import java.io.File
-import kotlinx.coroutines.Dispatchers
+import kotlin.math.ceil
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-private const val MAX_IMAGE_SIDE_PX = 2048
 private const val MAX_ZOOM = 8f
 private const val DOUBLE_TAP_ZOOM = 2.5f
-// Wider lines continue on the next row, so the text never outgrows what a layout can measure.
-private const val MAX_LINE_CHARS = 1000
-private const val TAB_WIDTH = 4
-private const val SHARED_DIR = "shared"
-private val UNSAFE_NAME_CHARACTERS = Regex("""[\\/:*?"<>|\u0000-\u001f]""")
 
 @Composable
 internal fun FileViewer(model: SessionFilesScreenModel, back: () -> Unit, pair: () -> Unit, update: () -> Unit) {
@@ -80,9 +78,19 @@ internal fun FileViewer(model: SessionFilesScreenModel, back: () -> Unit, pair: 
     val content = state.content
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var shareFailure by remember(file) { mutableStateOf<HostFailure?>(null) }
     val downloaded = content.downloadedCopy
     val share: (() -> Unit)? = if (file != null && downloaded != null) {
-        { scope.launch { shareFile(context, downloaded, file.name) } }
+        {
+            scope.launch {
+                shareFailure = null
+                try {
+                    shareFile(context, model.shareableCopy(downloaded, file.name), file.name)
+                } catch (error: HostException) {
+                    shareFailure = error.failure
+                }
+            }
+        }
     } else null
     Column {
         Header(file?.name ?: "File", back, sub = {
@@ -90,6 +98,7 @@ internal fun FileViewer(model: SessionFilesScreenModel, back: () -> Unit, pair: 
         }) {
             if (share != null) Tool("share", "Share", share)
         }
+        shareFailure?.let { Text(it.messageForUser(), Modifier.padding(16.dp, 8.dp), color = palette.warn, style = type.label) }
         Box(Modifier.weight(1f).fillMaxWidth().background(palette.bg)) {
             when (content) {
                 FileContent.Loading -> Text("Loading file…", Modifier.padding(16.dp), color = palette.muted)
@@ -97,7 +106,7 @@ internal fun FileViewer(model: SessionFilesScreenModel, back: () -> Unit, pair: 
                     Problem(content.failure, model::retryFile, pair, update)
                 }
                 is FileContent.Image -> ZoomableImage(content.localFile, file?.name.orEmpty())
-                is FileContent.Text -> if (content.isMarkdown) MarkdownFile(content) else TextFile(content, file?.name.orEmpty())
+                is FileContent.Text -> if (content.look == TextLook.Markdown) MarkdownFile(content) else TextFile(content, file?.name.orEmpty())
                 is FileContent.Other -> OtherFile(file, content.sizeBytes, share)
             }
         }
@@ -106,7 +115,7 @@ internal fun FileViewer(model: SessionFilesScreenModel, back: () -> Unit, pair: 
 
 @Composable
 private fun ZoomableImage(localFile: File, name: String) {
-    val decoded by produceState<Result<ImageBitmap?>?>(null, localFile) { value = runCatching { decodeSampled(localFile, MAX_IMAGE_SIDE_PX) } }
+    val decoded by produceState<Result<TiledImage?>?>(null, localFile) { value = runCatching { decodeTiles(localFile) } }
     val image = decoded?.getOrNull()
     when {
         decoded == null -> Text("Loading file…", Modifier.padding(16.dp), color = palette.muted)
@@ -124,8 +133,7 @@ private fun ZoomableImage(localFile: File, name: String) {
                 scale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
                 offset = inBounds(offset + pan, scale)
             }
-            Image(
-                image, name,
+            Canvas(
                 Modifier.fillMaxSize().clipToBounds().onSizeChanged { area = it }.testTag("file-image")
                     .pointerInput(localFile) {
                         detectTapGestures(onDoubleTap = {
@@ -140,18 +148,41 @@ private fun ZoomableImage(localFile: File, name: String) {
                         translationX = offset.x
                         translationY = offset.y
                     },
-                contentScale = ContentScale.Fit,
-            )
+                contentDescription = name,
+            ) { drawFitted(image) }
         }
+    }
+}
+
+/** Draws every tile where it sits in the picture, the whole picture fitted inside and centered. */
+private fun DrawScope.drawFitted(image: TiledImage) {
+    val fit = minOf(size.width / image.width, size.height / image.height)
+    val origin = Offset((size.width - image.width * fit) / 2, (size.height - image.height * fit) / 2)
+    for (tile in image.tiles) {
+        val left = (origin.x + tile.area.left * fit).toInt()
+        val top = (origin.y + tile.area.top * fit).toInt()
+        val right = ceil(origin.x + tile.area.right * fit).toInt()
+        val bottom = ceil(origin.y + tile.area.bottom * fit).toInt()
+        drawImage(
+            tile.bitmap,
+            srcSize = IntSize(tile.bitmap.width, tile.bitmap.height),
+            dstOffset = IntOffset(left, top),
+            dstSize = IntSize(right - left, bottom - top),
+            filterQuality = FilterQuality.High,
+        )
     }
 }
 
 @Composable
 private fun CutNote(content: FileContent.Text) {
-    if (!content.isCut) return
     val context = LocalContext.current
-    val fullSize = Formatter.formatShortFileSize(context, content.sizeBytes)
-    Text("Showing the first 1 MB of $fullSize. Share the file to see all of it.", color = palette.warn, style = type.label)
+    if (content.isCut) {
+        val fullSize = Formatter.formatShortFileSize(context, content.sizeBytes)
+        Text("Showing the first 1 MB of $fullSize. Share the file to see all of it.", color = palette.warn, style = type.label)
+    }
+    if (content.look == TextLook.LongMarkdown) {
+        Text("Over ${MAX_MARKDOWN_CHARS / 1000}k characters, so it shows as plain text.", color = palette.muted, style = type.label)
+    }
 }
 
 @Composable
@@ -164,7 +195,7 @@ private fun MarkdownFile(content: FileContent.Text) {
 
 @Composable
 private fun TextFile(content: FileContent.Text, name: String) {
-    val lines = remember(content.text) { displayLinesOf(content.text) }
+    val lines = content.lines
     val codeStyle = type.code
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -201,28 +232,9 @@ private fun OtherFile(file: FileReference?, sizeBytes: Long, share: (() -> Unit)
     }
 }
 
-internal fun displayLinesOf(text: String): List<String> =
-    text.lines().flatMap { line -> withTabsExpanded(line).chunked(MAX_LINE_CHARS).ifEmpty { listOf("") } }
-
-private fun withTabsExpanded(line: String): String {
-    if ('\t' !in line) return line
-    val expanded = StringBuilder()
-    for (char in line) {
-        if (char == '\t') repeat(TAB_WIDTH - expanded.length % TAB_WIDTH) { expanded.append(' ') } else expanded.append(char)
-    }
-    return expanded.toString()
-}
-
 internal fun folderOf(path: String): String = path.substring(0, maxOf(path.lastIndexOf('\\'), path.lastIndexOf('/'), 0))
 
-/** Shares a copy under the file's own name, so the app that gets it sees that name. */
-private suspend fun shareFile(context: Context, downloaded: File, name: String) {
-    val safeName = name.replace(UNSAFE_NAME_CHARACTERS, "_").ifBlank { "file" }
-    val shared = withContext(Dispatchers.IO) {
-        val sharedRoot = File(context.cacheDir, SHARED_DIR)
-        sharedRoot.listFiles()?.filter { it.name != downloaded.name }?.forEach { it.deleteRecursively() }
-        File(sharedRoot, "${downloaded.name}/$safeName").also { downloaded.copyTo(it, overwrite = true) }
-    }
+private fun shareFile(context: Context, shared: File, name: String) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", shared)
     val extension = name.substringAfterLast('.', "").lowercase()
     val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"

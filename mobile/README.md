@@ -164,16 +164,20 @@ Home groups sessions that need an answer under **Needs you**. The helmet faces f
 
 ### Files on the PC
 
-Read only. An AI message or tool call can carry `files` (`FileReference`: path on the PC, name, `kind`, size). `ui/FileChips.kt` shows them as chips below it: a small thumbnail for an image, a glyph for the rest. **Files** (the folder button in the chat header) browses the session's folder.
+Read only. An AI message or tool call can carry `files` (`FileReference`: path on the PC, name, `kind`, size, and `modifiedAtMs` when the PC says). `ui/FileChips.kt` shows them as chips below it: a small thumbnail for an image, a glyph for the rest. **Files** (the folder button in the chat header) browses the session's folder.
 
 | Page | Samples, and what to show |
 | --- | --- |
-| Viewer (`Page.File`) | `viewerMarkdown`, `viewerLog`, `viewerOther`, `viewerLoading`, `viewerUnreachable`: an image with pinch zoom, pan and double tap; Markdown; other text in a code pane that scrolls both ways, with a note past 1 MB; for any other file its name, size and Share. A failure shows `Problem` with Retry. |
+| Viewer (`Page.File`) | `viewerMarkdown`, `viewerLog`, `viewerOther`, `viewerLoading`, `viewerUnreachable`: an image with pinch zoom, pan and double tap; Markdown (over 50k characters it shows as plain text, with a note); other text in a code pane that scrolls both ways, with a note past 1 MB; for any other file its name, size and Share. A failure shows `Problem` with Retry. |
 | Browser (`Page.Files`) | `filesFolder`, `filesFolderCut`, `filesFolderLoading`, `filesFolderUnreachable`: folders first, a name filter, size and age per row, and a note when the PC cut the list at 2,000 |
 
-- `FileCache` keeps downloads in `cacheDir/files`, named by a hash of session and path, at most 100 MB, the least recently used dropped first. A copy whose size differs from the chat's is downloaded again.
-- Images decode off the main thread with `inSampleSize`, never at full size: 2,048 px in the viewer, the chip's size for a thumbnail.
-- Share copies the file under its own name to `cacheDir/shared` and offers it through the `FileProvider` (`res/xml/shared_files.xml`), which serves nothing else.
+- `FileCache` keeps downloads in `cacheDir/files`, named by a hash of session and path, at most 100 MB, the least recently used dropped first. A version is size plus `modifiedAtMs` (the PC answers the real one in `X-File-Modified-Ms`). Each copy keeps the set of versions known to give it, in `<hash>.versions`, so a file changed after its message downloads once, not on every show. An unknown time matches any, so an older PC goes by size alone.
+- Downloads land in a uniquely named `.part` file. Startup removes leftovers, and unpairing a PC empties the cache. File downloads have their own OkHttp dispatcher, so they never hold up a prompt, an answer or Stop. A failed write shows `PhoneStorageFull` and is not tried again.
+- Thumbnails: a chip loads its image only when it is at most 5 MB and already cached or the phone's own network (under the VPN) is unmetered, at most 2 at once. Otherwise it shows the image glyph. The viewer always loads.
+- The viewer decodes images off the main thread in tiles of at most 2,048 px, at full size up to 16 million pixels (64 MB): a 1080 x 12000 screenshot takes 52 MB. Bigger pictures halve until they fit. The chip decodes at its own size.
+- Text and its display lines are prepared off the main thread.
+- Share copies the file under its own name, cut to 255 bytes with the extension kept, to `cacheDir/shared` and offers it through the `FileProvider` (`res/xml/shared_files.xml`), which serves nothing else. A copy that fails says so.
+- A PC without these routes answers the first listing with an unknown-request 404, which the browser shows as the PC's Overseer being too old.
 - The viewer and browser keep the chat's view models, as the terminal does. Back in the browser goes up a folder, then back to the chat. Back in the viewer returns to where it was opened.
 
 `FilesUiTest` covers chips, the viewer and the browser with sample models. `PhoneTest` records `*-file-*.png` and `*-files*.png` in Comic and Parchment, portrait, landscape and at 200% text. On a phone, check pinch zoom, the share sheet with a few target apps, a large image over Tailscale, and TalkBack on the chips.

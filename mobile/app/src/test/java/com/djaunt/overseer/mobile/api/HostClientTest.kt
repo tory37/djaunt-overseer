@@ -3,18 +3,26 @@ package com.djaunt.overseer.mobile.api
 import com.djaunt.overseer.mobile.localClient
 import com.djaunt.overseer.mobile.testHost
 import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -91,11 +99,43 @@ class HostClientTest {
     fun aFileIsDownloadedIntoTheGivenFile() = runBlocking<Unit> {
         val into = File.createTempFile("download", ".part").apply { deleteOnExit() }
         val bytes = ByteArray(200_000) { (it % 251).toByte() }
-        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "image/png").setBody(Buffer().write(bytes)))
-        api.downloadFile("s", "C:\\app\\shot one.png", into)
+        server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setHeader("X-File-Modified-Ms", "1700000000123").setBody(Buffer().write(bytes)))
+        server.enqueue(MockResponse().setBody("older computer"))
+        assertEquals(1_700_000_000_123L, api.downloadFile("s", "C:\\app\\shot one.png", into))
         val asked = server.takeRequest().requestUrl!!
         assertEquals("/v1/sessions/s/file" to "C:\\app\\shot one.png", asked.encodedPath to asked.queryParameter("path"))
         assertTrue(bytes.contentEquals(into.readBytes()))
+        assertNull(api.downloadFile("s", "C:\\app\\notes.txt", into))
+    }
+
+    @Test
+    fun aFileThePhoneCantSaveSaysSoWithoutDownloadingAgain() {
+        val notAFile = File.createTempFile("download", "").apply { delete(); mkdir(); deleteOnExit() }
+        answer(200, "text")
+        answer(200, "text")
+        assertEquals(HostFailure.PhoneStorageFull, failureOf { api.downloadFile("s", "C:\\a.txt", notAFile) })
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun slowFileDownloadsNeverHoldUpOtherRequests() = runBlocking<Unit> {
+        val requestsPerHost = okhttp3.Dispatcher().maxRequestsPerHost
+        val heldDownloads = requestsPerHost + 1
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) =
+                if (request.path!!.startsWith("/v1/sessions/s/file")) MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+                else MockResponse().setBody("""{"messages":[],"before":null,"after":"start"}""")
+        }
+        val into = File.createTempFile("download", ".part").apply { deleteOnExit() }
+        val downloads = CoroutineScope(Dispatchers.IO).launch {
+            repeat(heldDownloads) { launch { runCatching { api.downloadFile("s", "C:\\big$it.png", into) } } }
+        }
+        try {
+            repeat(requestsPerHost) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+            assertEquals("start", withTimeout(5_000) { api.messages("s", before = null).after })
+        } finally {
+            downloads.cancel()
+        }
     }
 
     @Test

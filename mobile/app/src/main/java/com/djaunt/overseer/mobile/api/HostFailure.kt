@@ -19,6 +19,9 @@ sealed interface HostFailure {
 
     data object FileTooLarge : HostFailure
 
+    /** The phone couldn't write a file from the computer, such as when its storage is full. */
+    data object PhoneStorageFull : HostFailure
+
     /** [message] is written by the host, to be shown. */
     data class Refused(val code: HostErrorCode, val message: String) : HostFailure
 }

@@ -107,7 +107,7 @@ class MessagesTest {
                 """{"name":"a.ts","path":"C:\\app\\src\\a.ts","isFolder":false,"sizeBytes":9,"modifiedAtMs":6,"kind":"text"}]}""",
         )
         assertEquals("C:\\app", listing.parent)
-        assertEquals(FileReference("C:\\app\\src\\a.ts", "a.ts", FileKind.Text, 9), listing.entries[1].asReference())
+        assertEquals(FileReference("C:\\app\\src\\a.ts", "a.ts", FileKind.Text, 9, modifiedAtMs = 6), listing.entries[1].asReference())
         assertEquals(true, listing.isCut && listing.entries[0].isFolder)
     }
 
