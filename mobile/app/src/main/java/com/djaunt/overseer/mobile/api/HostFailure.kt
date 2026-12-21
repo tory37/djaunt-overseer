@@ -1,7 +1,7 @@
 package com.djaunt.overseer.mobile.api
 
 sealed interface HostFailure {
-    /** No VPN runs on the phone, so nothing was sent. */
+    /** No VPN carries this app, so nothing was sent. */
     data object TailscaleOff : HostFailure
 
     /** No answer: the computer is off or asleep, or Overseer Mobile is off. A request that changes something may still have run. */

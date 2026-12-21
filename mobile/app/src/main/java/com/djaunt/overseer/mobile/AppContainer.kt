@@ -59,7 +59,8 @@ class AppContainer(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val tailscale = TailscaleWatch(context)
-    private val client = HostClient(HostRouter(isTailscaleOn = { tailscale.isOn.value }))
+    private val router = HostRouter(tailscale.vpn)
+    private val client = HostClient(router)
     private val store = PairedPcStore(File(context.noBackupFilesDir, "paired-pcs.json"), TokenCipher())
     private val isInFront = MutableStateFlow(false)
 
@@ -67,12 +68,12 @@ class AppContainer(context: Context) {
     val appLock = AppLock(preferences, canAskOwner = { canAskPhoneOwner(context) })
 
     private val isUsable = combine(isInFront, appLock.state) { isInFront, lock -> isInFront && lock.gate == LockGate.Open }
-    private val connection = HostConnection(store, ::apiOf, isUsable, tailscale.isOn, scope)
+    private val fileCache = FileCache(File(context.cacheDir, "files"), File(context.cacheDir, "shared")).also { scope.launch { it.sweep() } }
+    private val connection = HostConnection(store, ::apiOf, isUsable, tailscale.isOn, onRevoked = fileCache::clear, scope)
     private val outbox = PromptOutbox(scope, OutboxFile(File(context.noBackupFilesDir, "outbox.json")), apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) }, ::isWorking)
 
     private val askDesk = AskDesk(scope, connection, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
     private val fileTray = FileTray(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
-    private val fileCache = FileCache(File(context.cacheDir, "files"), File(context.cacheDir, "shared")).also { scope.launch { it.sweep() } }
     private val unmetered = UnmeteredCheck(context)
     private val thumbnailDownloads = Semaphore(THUMBNAIL_DOWNLOADS_AT_ONCE)
 
@@ -89,6 +90,10 @@ class AppContainer(context: Context) {
         selectedApi = { store.state.value.selected?.let(::apiOf) },
         scope = scope,
     )
+
+    init {
+        scope.launch(Dispatchers.IO) { tailscale.vpn.collect { router.socketFactory.closeStranded() } }
+    }
 
     /** Call once, when the app starts. */
     fun followAppLifecycle() = ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

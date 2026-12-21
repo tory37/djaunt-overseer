@@ -68,7 +68,8 @@ class HostConnection(
     private val store: PairedPcStore,
     private val apiOf: (PairedPc) -> HostApi?,
     private val isActive: Flow<Boolean>,
-    private val isTailscaleOn: StateFlow<Boolean>,
+    private val isTailscaleOn: Flow<Boolean>,
+    private val onRevoked: suspend () -> Unit,
     scope: CoroutineScope,
     private val delays: ReconnectDelays = ReconnectDelays(),
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -149,6 +150,8 @@ class HostConnection(
         while (true) {
             val failure = followOnce(api) { failuresInARow = 0 }
             if (failure == HostFailure.Revoked) {
+                // Before the token goes: if Android ends the app in between, the next start finds out again.
+                onRevoked()
                 store.forgetToken(pc.id)
                 return
             }

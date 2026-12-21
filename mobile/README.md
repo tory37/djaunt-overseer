@@ -40,7 +40,7 @@ A debug build never has notifications, because its package name isn't in the Fir
 - `MainActivity` applies edge-to-edge insets and the selected theme. `ui/Navigation.kt` gates the entire interface, including dialogs and the helmet, behind the app lock. Android handles owner verification.
 - `PhoneNavigation` uses Android's back dispatcher and an entry-scoped view model store. Opening the terminal keeps the chat. Leaving the session clears its live subscription. Drafts live in memory per PC and session until sent, unpaired or the process exits.
 - `ui/Home.kt`, `Forms.kt` and `Preferences.kt` draw the session list, pairing, session creation, settings and update screens. `Controls.kt` maps the design tokens to Compose. The bundled fonts come from the repository's WOFF2 files, converted to TTF. Licenses are in `app/src/main/assets/licenses`.
-- `ChatHistory.kt` uses stable message keys and a bounded cache of CommonMark trees. `Markdown.kt` draws text, tables and code in Compose. Remote images are never fetched.
+- `ChatHistory.kt` uses stable message keys and a bounded cache of CommonMark trees. `Markdown.kt` draws text, tables and code in Compose. A message nested over 16 levels deep (quotes, lists and styles together) or with a table over 50 columns wide shows as its plain source, because drawing it could crash the app. Remote images are never fetched.
 - `Chomper.kt` animates the flat helmet on the chat divider while the AI works. Two helmets squeeze the line during compaction. Reduced motion keeps them still.
 - `TerminalPage.kt` serves only the bundled terminal assets. Web messages carry terminal data. The assets include xterm.js 6.0.0, addon-fit 0.11.0 and addon-unicode11 0.9.0 with their licenses. Keep the xterm and Unicode versions in sync with the host.
 - `Artwork.kt` places a single transparent helmet over the active slot. Gradle's `copyHelmet` task stages the repository model as `helmet.glb`. The two ES 3.0 passes live in `app/src/main/assets/helmet`. The fallback and adaptive icon use the flat artwork.
@@ -78,9 +78,9 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 
 | Failure | Tell the user | Then |
 | --- | --- | --- |
-| `TailscaleOff` | The phone has no VPN running, so Tailscale is probably off. | Reconnects by itself when a VPN starts. |
+| `TailscaleOff` | No VPN with a Tailscale address carries this app: Tailscale is off, or its split tunneling leaves this app out. | Reconnects by itself when a VPN starts. |
 | `Unreachable` | The computer doesn't answer. | Tries again by itself, 1 to 30 seconds apart. |
-| `Revoked` | This phone was removed on the computer. | Pair again. |
+| `Revoked` | This phone was removed on the computer. The app forgets its token and empties the file cache, and keeps unsent prompts and drafts. | Pair again. |
 | `AppTooOld` | Update the app. | `updater.checkNow()` still works. |
 | `HostTooOld` | Update Overseer on the computer. | `retry()` after that. |
 | `Refused(code, message)` | `message` is written for the user. | |
@@ -172,7 +172,7 @@ Read only. An AI message or tool call can carry `files` (`FileReference`: path o
 | Browser (`Page.Files`) | `filesFolder`, `filesFolderCut`, `filesFolderLoading`, `filesFolderUnreachable`: folders first, a name filter, size and age per row, and a note when the PC cut the list at 2,000 |
 
 - `FileCache` keeps downloads in `cacheDir/files`, named by a hash of session and path, at most 100 MB, the least recently used dropped first. A version is size plus `modifiedAtMs` (the PC answers the real one in `X-File-Modified-Ms`). Each copy keeps the set of versions known to give it, in `<hash>.versions`, so a file changed after its message downloads once, not on every show. An unknown time matches any, so an older PC goes by size alone.
-- Downloads land in a uniquely named `.part` file. Startup removes leftovers and shared copies over 24 hours old (another app may still read a newer one), and unpairing a PC empties the cache. File downloads have their own OkHttp dispatcher, so they never hold up a prompt, an answer or Stop. A failed write shows `PhoneStorageFull` and is not tried again.
+- Downloads land in a uniquely named `.part` file. Startup removes leftovers and shared copies over 24 hours old (another app may still read a newer one), and unpairing a PC, or a PC that removed this phone, empties the cache. A download that still runs then fails. File downloads have their own OkHttp dispatcher, so they never hold up a prompt, an answer or Stop. A failed write shows `PhoneStorageFull` and is not tried again.
 - Thumbnails: a chip loads its image only when it is at most 5 MB and already cached or the phone's own network (under the VPN) is unmetered, at most 2 at once, the network checked again after the wait. Carrier-only networks such as IMS don't count. Otherwise it shows the image glyph. The viewer always loads.
 - The viewer decodes images off the main thread in tiles of at most 2,048 px, at full size up to 16 million pixels (64 MB): a 1080 x 12000 screenshot takes 52 MB. Bigger pictures halve until they fit. The chip decodes at its own size. Both turn a photo upright by its EXIF orientation.
 - Text and its display lines are prepared off the main thread.
@@ -218,4 +218,5 @@ Open **Usage** from the meters below the Home header or from **Settings → Usag
 
 - **QR scanner:** CameraX and ZXing read the code on the phone. Google's scanner needs Play services and a download, and shows its own screen.
 - **Bare Tailscale address:** Android allows plain HTTP by name only, never by address range. `HostRouter` therefore dials an address under a made-up `ts.net` name, and only an address in Tailscale's own ranges. Plain HTTP to any other host stays blocked.
+- **Only inside the VPN:** every connection to a computer goes through `VpnSocketFactory`, bound to the VPN network that carries this app, and names are looked up on that network. Android sends even a bound socket over Wi-Fi or mobile data when the VPN has no route, so the app checks the VPN's routes first and the phone's own address after connecting, before it sends anything. No route means `Unreachable`. When the VPN is replaced, open connections end and new ones start on the new VPN.
 - **Repeats:** a prompt, a new session, a take over or an answer to an ask keeps its request id until the host answers, so it runs once. Stop, suspend and resume are never repeated by themselves.

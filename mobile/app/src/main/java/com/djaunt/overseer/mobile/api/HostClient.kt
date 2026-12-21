@@ -54,6 +54,7 @@ class HostClient(private val router: HostRouter) {
     // connection can be dead already, which would fail a request that must not be repeated.
     private val http = OkHttpClient.Builder()
         .dns(router.dns)
+        .socketFactory(router.socketFactory)
         .proxy(Proxy.NO_PROXY)
         .followRedirects(false)
         .retryOnConnectionFailure(false)

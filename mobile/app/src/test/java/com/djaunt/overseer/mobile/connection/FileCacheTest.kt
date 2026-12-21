@@ -4,6 +4,7 @@ import com.djaunt.overseer.mobile.api.FileVersion
 import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -149,6 +150,21 @@ class FileCacheTest {
         assertTrue(copy.isFile)
         cache.clear()
         assertFalse(copy.exists())
+    }
+
+    @Test
+    fun aDownloadThatRunsDuringAClearLeavesNothing() = runBlocking {
+        val cache = cache()
+        val result = runCatching {
+            cache.copyOf("session", "C:\\app\\a.txt", FileVersion(5, 1_000)) { part ->
+                cache.clear()
+                part.parentFile!!.mkdirs()
+                part.writeText("a.txt")
+                1_000
+            }
+        }
+        assertTrue(result.exceptionOrNull() is IOException)
+        assertEquals(emptyList<String>(), folder.root.resolve("files").list().orEmpty().toList())
     }
 
     @Test

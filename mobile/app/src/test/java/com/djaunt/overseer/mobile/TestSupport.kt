@@ -3,14 +3,18 @@ package com.djaunt.overseer.mobile
 import com.djaunt.overseer.mobile.api.HostAddress
 import com.djaunt.overseer.mobile.api.HostClient
 import com.djaunt.overseer.mobile.api.HostRouter
+import com.djaunt.overseer.mobile.api.VpnNetwork
 import com.djaunt.overseer.mobile.pairing.TokenCipher
 import java.net.InetAddress
+import java.net.Socket
+import java.net.UnknownHostException
 import java.util.concurrent.Executors
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -26,7 +30,27 @@ const val PC_ADDRESS = "100.101.102.103"
 fun testHost(port: Int = 47653) = HostAddress(PC_NAME, PC_ADDRESS, port)
 
 /** Sends everything to this computer, as the fake Tailscale does. */
-fun localClient() = HostClient(HostRouter(isTailscaleOn = { true }, lookUp = { listOf(InetAddress.getByName("127.0.0.1")) }, isAllowed = { true }))
+fun localClient() = HostClient(HostRouter(MutableStateFlow(FakeVpn()), isAllowed = { true }))
+
+/** By default every name is this computer, and everything goes. */
+class FakeVpn(
+    override val id: Long = 1,
+    private val ownAddress: String = "127.0.0.1",
+    private val hasRoute: (InetAddress) -> Boolean = { true },
+    private val answer: (String) -> List<String> = { listOf("127.0.0.1") },
+) : VpnNetwork {
+    val boundSockets = mutableListOf<Socket>()
+
+    override fun lookUp(name: String) = answer(name).map { InetAddress.getByName(it) }.ifEmpty { throw UnknownHostException(name) }
+
+    override fun hasRouteTo(address: InetAddress) = hasRoute(address)
+
+    override fun isOwnAddress(address: InetAddress) = address.hostAddress == ownAddress
+
+    override fun bind(socket: Socket) {
+        boundSockets += socket
+    }
+}
 
 fun testCipher(keyByte: Byte = 1) = TokenCipher { SecretKeySpec(ByteArray(32) { keyByte }, "AES") }
 
