@@ -65,6 +65,8 @@ export interface SessionHostOptions {
   onFinished?: (reason: HostEndReason) => void;
   onProblem?: (message: string) => void;
   onSessionEnded?: (message: string) => void;
+  // What happened to a question Claude asked. Never its content.
+  onAskNote?: (message: string) => void;
   onSnapshot?: (snapshot: SidebarSnapshot, publisherPid: number) => void;
 }
 
@@ -90,6 +92,10 @@ class SocketClient implements SessionClient {
   backlogBytes(): number {
     return this.socket.writableLength;
   }
+}
+
+export function askKindName(content: AskContent): string {
+  return content.kind === "question" ? "question" : "permission request";
 }
 
 export class SessionHost {
@@ -309,6 +315,9 @@ export class SessionHost {
     const isAtDesk = session !== undefined && this.isInFront(session);
     const held = session === undefined || isAtDesk || this.isDraining ? undefined : this.phones?.holdAsk(session, content);
     if (held === undefined) {
+      const reason = session === undefined ? "its session is unknown" : isAtDesk ? "its tab is in front" : this.isDraining ? "the host is turning off" : "no phone can be reached";
+      const sessionId = session?.describe()?.sessionId ?? "?";
+      this.options.onAskNote?.(`session ${sessionId}: a ${askKindName(content)} was left to the terminal: ${reason}`);
       client.send({ type: "reply", requestId });
       return;
     }

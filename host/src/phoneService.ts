@@ -27,7 +27,7 @@ import { CompactionWatch, ContextReader } from "./sessionActivity";
 import { SessionRemovals } from "./sessionRemovals";
 import { SidebarGroups } from "./sidebarGroups";
 import { AskContent, GroupEdit, HostedSession, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
-import { PhoneAccess, SessionHost } from "./sessionHost";
+import { askKindName, PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
 import { TakeOvers } from "./takeOvers";
 import { TrustQuestions } from "./trustQuestions";
@@ -166,15 +166,15 @@ export class PhoneService implements PhoneAccess {
       isPhoneConnected: () => this.link !== undefined && this.phones.count > 0 && (this.server?.liveCount ?? 0) > 0,
       canNotifyPhone: () => this.link?.state.kind === "open" && this.notices.canReachPhone,
       notifyPhones: (sessionId) => this.notify("needsAnswer", sessionId),
-      sessionIdOf: (session) => {
-        const hosted = session.describe();
-        return hosted === undefined ? "" : this.watch.currentIdOf(hosted);
-      },
+      sessionIdOf: (session) => this.phoneIdOf(session),
       onChange: () => {
         this.server?.push({ type: "asks", asks: this.asks.list() });
         this.pushSessions();
       },
-      onClosed: (closed) => this.server?.push({ type: "askClosed", ...closed }),
+      onClosed: (closed, content) => {
+        this.server?.push({ type: "askClosed", ...closed });
+        this.options.log(`session ${closed.sessionId || "?"}: the ${askKindName(content)} closed: ${closed.outcome}`);
+      },
     });
     this.trustQuestions = new TrustQuestions({
       hostedSessions: () => host.hostedSessions(),
@@ -326,7 +326,16 @@ export class PhoneService implements PhoneAccess {
   }
 
   holdAsk(session: HostSession, content: AskContent): HeldAsk | undefined {
-    return this.asks.hold(session, content);
+    const held = this.asks.hold(session, content);
+    if (held !== undefined) {
+      this.options.log(`session ${this.phoneIdOf(session) || "?"}: a ${askKindName(content)} was held for the phones`);
+    }
+    return held;
+  }
+
+  private phoneIdOf(session: HostSession): string {
+    const hosted = session.describe();
+    return hosted === undefined ? "" : this.watch.currentIdOf(hosted);
   }
 
   releaseAsks(session: HostSession, outcome: AskOutcome): void {

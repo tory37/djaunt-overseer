@@ -63,6 +63,7 @@ export async function serve(directory: string, hostScript: string, buildDir: str
     onFinished: (reason) => void stop(reason),
     onProblem: log,
     onSessionEnded: log,
+    onAskNote: log,
     onSnapshot: (snapshot, publisherPid) => phones.publish(snapshot, publisherPid),
   });
   const phones = new PhoneService({ ...phoneServiceOptions(), directory, host, log });

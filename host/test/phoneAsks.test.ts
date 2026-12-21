@@ -155,6 +155,8 @@ describe("a permission request", () => {
     expect((await phone.post(`/v1/sessions/${ask.sessionId}/suspend`)).status).toBe(200);
     expect(await live.sees("askClosed")).toMatchObject({ outcome: "withdrawn" });
     expect(rig.notes().some(({ decidedBy }) => decidedBy === "hook")).toBe(false);
+    expect(rig.logLines).toContain(`session ${ask.sessionId}: a permission request was held for the phones`);
+    expect(rig.logLines).toContain(`session ${ask.sessionId}: the permission request closed: withdrawn`);
   });
 });
 
