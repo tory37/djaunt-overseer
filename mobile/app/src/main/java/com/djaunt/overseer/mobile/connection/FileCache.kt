@@ -14,6 +14,8 @@ import kotlinx.coroutines.withContext
 const val MAX_FILE_CACHE_BYTES = 100L * 1024 * 1024
 private const val PART_SUFFIX = ".part"
 private const val VERSIONS_SUFFIX = ".versions"
+// The app a file was shared with can still be reading it long after the share sheet closes.
+private const val SHARED_COPY_LIFETIME_MS = 24L * 60 * 60 * 1000
 private const val UNKNOWN_TIME = "-"
 private const val MAX_NAME_BYTES = 255
 // Longer endings are more likely part of the name than a type, and would leave too little of the name.
@@ -63,14 +65,18 @@ class FileCache(
 
     /** A copy under the file's own [name], so the app that gets it sees that name. */
     suspend fun shareableCopyOf(copy: File, name: String): File = withContext(diskDispatcher) {
-        sharedDir.listFiles()?.filter { it.name != copy.name }?.forEach { it.deleteRecursively() }
-        File(sharedDir, "${copy.name}/${shareableNameOf(name)}").also { copy.copyTo(it, overwrite = true) }
+        dropOldSharedCopies()
+        val folder = File(sharedDir, copy.name)
+        File(folder, shareableNameOf(name)).also {
+            copy.copyTo(it, overwrite = true)
+            folder.setLastModified(now())
+        }
     }
 
-    /** Removes what an earlier run left: unfinished downloads, and copies shared then. */
+    /** Removes what an earlier run left: unfinished downloads, and copies shared long enough ago that no app still reads them. */
     suspend fun sweep() = withContext(diskDispatcher) {
         dir.listFiles { file -> file.name.endsWith(PART_SUFFIX) }?.forEach { it.delete() }
-        sharedDir.deleteRecursively()
+        dropOldSharedCopies()
     }
 
     suspend fun clear() = withContext(diskDispatcher) {
@@ -78,6 +84,10 @@ class FileCache(
             dir.deleteRecursively()
             sharedDir.deleteRecursively()
         }
+    }
+
+    private fun dropOldSharedCopies() {
+        sharedDir.listFiles()?.filter { now() - it.lastModified() > SHARED_COPY_LIFETIME_MS }?.forEach { it.deleteRecursively() }
     }
 
     /** Answers the versions known to give the copy now, its real one first. An unchanged file keeps the copy and what it knew. */

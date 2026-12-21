@@ -64,8 +64,18 @@ sealed interface FileContent {
 
     data class Image(val localFile: File) : FileContent
 
-    /** With [isCut], [text] holds only the first [MAX_TEXT_BYTES] of the [sizeBytes]. [lines] are ready to show, except for Markdown. */
-    data class Text(val localFile: File, val text: String, val lines: List<String>, val sizeBytes: Long, val look: TextLook) : FileContent {
+    /**
+     * With [isCut], [text] holds only the first [MAX_TEXT_BYTES] of the [sizeBytes]. [lines] are ready to show, except for Markdown, and
+     * [lineWidths] holds each different width among them, so the pane fits the widest without reading every line again.
+     */
+    data class Text(
+        val localFile: File,
+        val text: String,
+        val lines: List<String>,
+        val sizeBytes: Long,
+        val look: TextLook,
+        val lineWidths: Set<LineWidth> = lineWidthsOf(lines),
+    ) : FileContent {
         val isCut: Boolean
             get() = sizeBytes > MAX_TEXT_BYTES
     }
@@ -80,6 +90,24 @@ val FileContent.downloadedCopy: File?
         is FileContent.Other -> localFile
         FileContent.Loading, is FileContent.Failed -> null
     }
+
+/** A line's width in characters: [wideChars] such as Chinese, Japanese, Korean and emoji take about two narrow ones. */
+data class LineWidth(val narrowChars: Int, val wideChars: Int)
+
+fun lineWidthsOf(lines: List<String>): Set<LineWidth> = lines.mapTo(HashSet()) { line ->
+    var wideChars = 0
+    var narrowChars = 0
+    line.codePoints().forEach { if (isWide(it)) wideChars++ else narrowChars++ }
+    LineWidth(narrowChars, wideChars)
+}
+
+// Unicode's East Asian Wide and Fullwidth blocks, and the emoji blocks.
+private val WIDE_CODE_POINTS = listOf(
+    0x1100..0x115F, 0x2E80..0x303E, 0x3041..0x33FF, 0x3400..0x4DBF, 0x4E00..0x9FFF, 0xA000..0xA4CF, 0xAC00..0xD7A3,
+    0xF900..0xFAFF, 0xFE30..0xFE4F, 0xFF00..0xFF60, 0xFFE0..0xFFE6, 0x1F300..0x1F64F, 0x1F900..0x1F9FF, 0x20000..0x3FFFD,
+)
+
+private fun isWide(codePoint: Int) = codePoint >= WIDE_CODE_POINTS.first().first && WIDE_CODE_POINTS.any { codePoint in it }
 
 data class FileViewerState(val file: FileReference? = null, val content: FileContent = FileContent.Loading)
 
@@ -187,7 +215,8 @@ class SessionFilesViewModel(
         return try {
             when {
                 cache.hasCopy(sessionId, file.path, file.version) -> localCopy(file)
-                isUnmetered() -> thumbnailDownloads.withPermit { localCopy(file) }
+                // Asked again after the wait, so thumbnails in line stop once the phone leaves Wi-Fi.
+                isUnmetered() -> thumbnailDownloads.withPermit { if (isUnmetered()) localCopy(file) else null }
                 else -> null
             }
         } catch (_: HostException) {

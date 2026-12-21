@@ -66,10 +66,14 @@ import com.djaunt.overseer.mobile.screens.TextLook
 import com.djaunt.overseer.mobile.screens.downloadedCopy
 import java.io.File
 import kotlin.math.ceil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private const val MAX_ZOOM = 8f
 private const val DOUBLE_TAP_ZOOM = 2.5f
+private const val NARROW_SAMPLE = "0"
+// One of each kind of wide character: the widest sets the width, so a line of any of them fits whatever font draws it.
+private val WIDE_SAMPLES = listOf("国", "あ", "한", "Ｗ", "😀")
 
 @Composable
 internal fun FileViewer(model: SessionFilesScreenModel, back: () -> Unit, pair: () -> Unit, update: () -> Unit) {
@@ -115,7 +119,16 @@ internal fun FileViewer(model: SessionFilesScreenModel, back: () -> Unit, pair: 
 
 @Composable
 private fun ZoomableImage(localFile: File, name: String) {
-    val decoded by produceState<Result<TiledImage?>?>(null, localFile) { value = runCatching { decodeTiles(localFile) } }
+    val decoded by produceState<Result<TiledImage?>?>(null, localFile) {
+        // A decoder can fail in any way, even out of memory, but leaving the viewer must still stop the decode.
+        value = try {
+            Result.success(decodeTiles(localFile))
+        } catch (stopped: CancellationException) {
+            throw stopped
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
+    }
     val image = decoded?.getOrNull()
     when {
         decoded == null -> Text("Loading file…", Modifier.padding(16.dp), color = palette.muted)
@@ -199,10 +212,11 @@ private fun TextFile(content: FileContent.Text, name: String) {
     val codeStyle = type.code
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val linesWidth = remember(lines, codeStyle, density) {
-        val longestLine = lines.maxOfOrNull { it.length } ?: 0
-        val charWidthPx = measurer.measure("0", codeStyle).size.width
-        with(density) { (longestLine * charWidthPx).toDp() } + 24.dp
+    val linesWidth = remember(content.lineWidths, codeStyle, density) {
+        val narrowPx = measurer.measure(NARROW_SAMPLE, codeStyle).size.width
+        val widePx = WIDE_SAMPLES.maxOf { measurer.measure(it, codeStyle).size.width }
+        val widestPx = content.lineWidths.maxOfOrNull { it.narrowChars * narrowPx + it.wideChars * widePx } ?: 0
+        with(density) { widestPx.toDp() } + 24.dp
     }
     Column(Modifier.fillMaxSize().padding(16.dp), Arrangement.spacedBy(12.dp)) {
         CutNote(content)

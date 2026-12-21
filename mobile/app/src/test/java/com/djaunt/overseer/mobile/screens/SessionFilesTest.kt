@@ -11,7 +11,9 @@ import com.djaunt.overseer.mobile.connection.FileCache
 import com.djaunt.overseer.mobile.refused
 import com.djaunt.overseer.mobile.sample.SampleData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -34,9 +36,9 @@ class SessionFilesTest {
 
     private var isUnmetered = true
 
-    private fun files() = SessionFilesViewModel(
+    private fun files(thumbnailDownloads: Semaphore = Semaphore(THUMBNAIL_DOWNLOADS_AT_ONCE)) = SessionFilesViewModel(
         "session", api, FileCache(folder.root.resolve("files"), folder.root.resolve("shared"), diskDispatcher = Dispatchers.Unconfined),
-        isUnmetered = { isUnmetered }, diskDispatcher = Dispatchers.Unconfined,
+        isUnmetered = { isUnmetered }, thumbnailDownloads, diskDispatcher = Dispatchers.Unconfined,
     )
 
     @Test
@@ -117,6 +119,24 @@ class SessionFilesTest {
         assertNull(files.thumbnailCopy(large))
         assertNull(files.thumbnailCopy(SampleData.fileMarkdown))
         assertEquals(listOf(small.path), api.downloads)
+    }
+
+    @Test
+    fun aThumbnailWaitingInLineStopsWhenThePhoneLeavesWiFi() = runBlocking {
+        val image = SampleData.fileImage
+        api.files[image.path] = Result.success(ByteArray(image.sizeBytes.toInt()))
+        val thumbnailDownloads = Semaphore(1).apply { acquire() }
+        val files = files(thumbnailDownloads)
+        val thumbnail = async(Dispatchers.Unconfined) { files.thumbnailCopy(image) }
+        isUnmetered = false
+        thumbnailDownloads.release()
+        assertNull(thumbnail.await())
+        assertEquals(emptyList<String>(), api.downloads)
+    }
+
+    @Test
+    fun wideCharactersCountApartSoTheTextPaneFitsThem() {
+        assertEquals(setOf(LineWidth(2, 0), LineWidth(1, 3)), lineWidthsOf(listOf("ab", "a国한😀", "cd")))
     }
 
     @Test

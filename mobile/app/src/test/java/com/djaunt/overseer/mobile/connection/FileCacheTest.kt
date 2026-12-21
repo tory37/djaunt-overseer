@@ -131,14 +131,21 @@ class FileCacheTest {
     }
 
     @Test
-    fun unfinishedDownloadsAndSharedCopiesAreSweptAndClearEmptiesAll() = runBlocking {
+    fun unfinishedDownloadsAndDaysOldSharedCopiesAreSweptAndClearEmptiesAll() = runBlocking {
         val cache = cache()
         val copy = cache.get("C:\\app\\a.txt", sizeBytes = 12)
+        val other = cache.get("C:\\app\\b.txt", sizeBytes = 12)
         val left = folder.root.resolve("files/${copy.name}12345.part").apply { writeText("half") }
         val shared = cache.shareableCopyOf(copy, "a.txt")
         assertEquals("C:\\app\\a.txt", shared.readText())
         cache.sweep()
-        assertFalse(left.exists() || shared.exists())
+        clockMs += 60_000
+        val sharedNext = cache.shareableCopyOf(other, "b.txt")
+        assertFalse(left.exists())
+        assertTrue("Another app may still read a copy shared today", shared.isFile)
+        clockMs += 25L * 60 * 60 * 1000
+        cache.sweep()
+        assertFalse(shared.exists() || sharedNext.exists())
         assertTrue(copy.isFile)
         cache.clear()
         assertFalse(copy.exists())

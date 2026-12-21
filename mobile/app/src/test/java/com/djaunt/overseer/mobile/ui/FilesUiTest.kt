@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.media.ExifInterface
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
@@ -153,6 +154,24 @@ class FilesUiTest {
         assertEquals(listOf(1080 to 2048, 1080 to 2048, 1080 to 904), tall.tiles.map { it.bitmap.width to it.bitmap.height })
         val small = decodeTiles(png("small.png"))!!
         assertEquals(Color.rgb(40, 120, 200), small.tiles.single().bitmap.asAndroidBitmap().getPixel(320, 240))
+    }
+
+    @Test
+    fun aPhotoTurnedByItsExifShowsUprightInTheChipAndTheViewer() = runBlocking {
+        fun turnedJpeg(name: String, width: Int, height: Int) = folder.newFile(name).apply {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(40, 120, 200)) }
+            outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            ExifInterface(path).apply { setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString()) }.saveAttributes()
+        }
+        val photo = turnedJpeg("photo.jpg", 640, 480)
+        assertEquals(480 to 640, decodeSampled(photo, 1000)!!.let { it.width to it.height })
+        val whole = decodeTiles(photo)!!
+        assertEquals(480 to 640, whole.width to whole.height)
+        assertEquals(480 to 640, whole.tiles.single().bitmap.let { it.width to it.height })
+        val wide = decodeTiles(turnedJpeg("wide.jpg", 5000, 1080))!!
+        assertEquals(1080 to 5000, wide.width to wide.height)
+        assertEquals(Rect(0, 0, 1080, 2048), wide.tiles.first().area)
+        assertEquals(listOf(1080 to 2048, 1080 to 2048, 1080 to 904), wide.tiles.map { it.bitmap.width to it.bitmap.height })
     }
 
     @Test
