@@ -74,6 +74,7 @@ export interface PhoneServiceOptions {
   takeOverStartLimitMs: number;
   claudeSignInProgram: () => Promise<SignInProgram>;
   pushSender?: PushSender;
+  maxSentFileBytes?: number;
   finishedRestMs: number;
   nowMs: () => number;
   log: (message: string) => void;
@@ -214,6 +215,7 @@ export class PhoneService implements PhoneAccess {
       takeOverOf: (sessionId, isHosted) => this.moves.shownOnPhone(sessionId, isHosted),
       isRemoved: (sessionId) => this.removals.isRemoved(sessionId),
       groups: this.groups,
+      hostFolder: directory,
     });
     this.moves = new TakeOvers({
       host,
@@ -437,6 +439,7 @@ export class PhoneService implements PhoneAccess {
       groups: this.groups,
       onGroupsChanged: () => this.pushSessions(),
       uploads: this.uploads,
+      maxSentFileBytes: this.options.maxSentFileBytes,
       notices: this.notices,
       signIn: this.signIn,
       identity: () => this.link?.identity,

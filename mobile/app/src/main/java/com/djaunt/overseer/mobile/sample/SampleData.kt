@@ -7,6 +7,10 @@ import com.djaunt.overseer.mobile.api.AskOutcome
 import com.djaunt.overseer.mobile.api.AskQuestion
 import com.djaunt.overseer.mobile.api.BackgroundWork
 import com.djaunt.overseer.mobile.api.ContextUse
+import com.djaunt.overseer.mobile.api.FileKind
+import com.djaunt.overseer.mobile.api.FileReference
+import com.djaunt.overseer.mobile.api.FolderEntry
+import com.djaunt.overseer.mobile.api.FolderListing
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PhoneAsk
@@ -31,7 +35,10 @@ import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.screens.ChatItem
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.ChatStatus
+import com.djaunt.overseer.mobile.screens.FileContent
+import com.djaunt.overseer.mobile.screens.FileViewerState
 import com.djaunt.overseer.mobile.screens.FolderDraft
+import com.djaunt.overseer.mobile.screens.FolderState
 import com.djaunt.overseer.mobile.screens.NewSessionState
 import com.djaunt.overseer.mobile.screens.OptionsStatus
 import com.djaunt.overseer.mobile.screens.PcListState
@@ -39,6 +46,8 @@ import com.djaunt.overseer.mobile.screens.PcRow
 import com.djaunt.overseer.mobile.screens.SessionListState
 import com.djaunt.overseer.mobile.screens.SessionListStatus
 import com.djaunt.overseer.mobile.screens.SignInState
+import com.djaunt.overseer.mobile.screens.TextLook
+import com.djaunt.overseer.mobile.screens.displayLinesOf
 import com.djaunt.overseer.mobile.screens.TakeOverAdvice
 import com.djaunt.overseer.mobile.screens.ToolStatus
 import com.djaunt.overseer.mobile.screens.UsageCard
@@ -51,6 +60,7 @@ import com.djaunt.overseer.mobile.screens.sessionGroupsOf
 import com.djaunt.overseer.mobile.screens.sessionRowOf
 import com.djaunt.overseer.mobile.update.AvailableUpdate
 import com.djaunt.overseer.mobile.update.UpdateState
+import java.io.File
 
 private const val SAMPLE_TIME_MS = 1_767_323_041_000
 private const val MINUTE_MS = 60_000L
@@ -326,6 +336,82 @@ object SampleData {
     private fun unavailable(failure: HostFailure) = sessionList.copy(
         status = SessionListStatus.Unavailable(failure, isRetrying = false),
         lastOnlineAtMs = SAMPLE_TIME_MS,
+    )
+
+    private const val FILES_FOLDER = "C:\\Code\\payments-api"
+    val fileImage = FileReference("$FILES_FOLDER\\.agents\\output\\refund-flow.png", "refund-flow.png", FileKind.Image, 1_404_823)
+    val fileMarkdown = FileReference("$FILES_FOLDER\\docs\\retry-policy.md", "retry-policy.md", FileKind.Text, 2_310)
+    val fileLog = FileReference("$FILES_FOLDER\\logs\\refund-tests.log", "refund-tests.log", FileKind.Text, 3_400_000)
+    val fileOther = FileReference("$FILES_FOLDER\\exports\\ledger.sqlite", "ledger.sqlite", FileKind.Other, 8_912_896)
+
+    val chatWithFiles = chat.copy(
+        hasOlder = false,
+        items = refundChat.map { item ->
+            when (item.key) {
+                "2.0" -> (item as ChatItem.FromAi).copy(files = listOf(fileImage, fileMarkdown, fileOther))
+                "3.0" -> (item as ChatItem.ToolUse).copy(files = listOf(fileLog))
+                else -> item
+            }
+        },
+    )
+
+    val folderListing = FolderListing(
+        folder = FILES_FOLDER,
+        dir = FILES_FOLDER,
+        parent = null,
+        entries = listOf(
+            folderEntry(".agents", isFolder = true, ageMinutes = 12),
+            folderEntry("docs", isFolder = true, ageMinutes = 95),
+            folderEntry("src", isFolder = true, ageMinutes = 3),
+            folderEntry("package.json", sizeBytes = 1_812, ageMinutes = 2_880),
+            folderEntry("README.md", sizeBytes = 4_096, ageMinutes = 600),
+            folderEntry("refund-flow.png", FileKind.Image, 1_404_823, ageMinutes = 12),
+            folderEntry("ledger.sqlite", FileKind.Other, 8_912_896, ageMinutes = 45),
+        ),
+        isCut = false,
+    )
+    val folderListingNested = FolderListing(
+        folder = FILES_FOLDER,
+        dir = "$FILES_FOLDER\\src",
+        parent = FILES_FOLDER,
+        entries = listOf(
+            folderEntry("refundRetry.ts", sizeBytes = 3_210, ageMinutes = 3, dir = "$FILES_FOLDER\\src"),
+            folderEntry("refundRetry.test.ts", sizeBytes = 5_402, ageMinutes = 3, dir = "$FILES_FOLDER\\src"),
+        ),
+        isCut = false,
+    )
+    val filesFolder = FolderState(folderListing)
+    val filesFolderCut = FolderState(folderListing.copy(isCut = true))
+    val filesFolderLoading = FolderState(isLoading = true)
+    val filesFolderUnreachable = FolderState(failure = HostFailure.Unreachable)
+
+    val fileMarkdownText = """
+        # Refund retry policy
+
+        Declined refunds **stop** at once. Timeouts retry up to five times.
+
+        | Try | Wait |
+        |---|---|
+        | 1 | 1 s |
+        | 5 | 256 s |
+    """.trimIndent()
+    val fileLogText = (1..80).joinToString("\n") { "[refunds] attempt $it\tstatus=timeout\tnext=${it * 4}s\tid=rf_0${it}a9c2e7b41d" }
+    val viewerLoading = FileViewerState(fileImage, FileContent.Loading)
+    val viewerUnreachable = FileViewerState(fileImage, FileContent.Failed(HostFailure.Unreachable))
+    val viewerMarkdown = FileViewerState(fileMarkdown, FileContent.Text(File(fileMarkdown.name), fileMarkdownText, emptyList(), fileMarkdown.sizeBytes, TextLook.Markdown))
+    val viewerLog = FileViewerState(fileLog, FileContent.Text(File(fileLog.name), fileLogText, displayLinesOf(fileLogText), fileLog.sizeBytes, TextLook.Plain))
+    val viewerOther = FileViewerState(fileOther, FileContent.Other(File(fileOther.name), fileOther.sizeBytes))
+
+    private fun folderEntry(
+        name: String,
+        kind: FileKind = FileKind.Text,
+        sizeBytes: Long = 0,
+        ageMinutes: Long,
+        isFolder: Boolean = false,
+        dir: String = FILES_FOLDER,
+    ) = FolderEntry(
+        name, "$dir\\$name", isFolder, if (isFolder) 0 else sizeBytes, SAMPLE_TIME_MS - ageMinutes * MINUTE_MS,
+        if (isFolder) FileKind.Other else kind,
     )
 
     private fun session(

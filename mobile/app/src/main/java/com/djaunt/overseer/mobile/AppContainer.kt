@@ -9,7 +9,9 @@ import com.djaunt.overseer.mobile.api.HostApi
 import com.djaunt.overseer.mobile.api.HostClient
 import com.djaunt.overseer.mobile.api.HostRouter
 import com.djaunt.overseer.mobile.api.TailscaleWatch
+import com.djaunt.overseer.mobile.api.UnmeteredCheck
 import com.djaunt.overseer.mobile.connection.AskDesk
+import com.djaunt.overseer.mobile.connection.FileCache
 import com.djaunt.overseer.mobile.connection.FileTray
 import com.djaunt.overseer.mobile.connection.HostConnection
 import com.djaunt.overseer.mobile.connection.OutboxFile
@@ -31,6 +33,8 @@ import com.djaunt.overseer.mobile.screens.GroupsViewModel
 import com.djaunt.overseer.mobile.screens.NewSessionViewModel
 import com.djaunt.overseer.mobile.screens.PairingViewModel
 import com.djaunt.overseer.mobile.screens.PcListViewModel
+import com.djaunt.overseer.mobile.screens.SessionFilesViewModel
+import com.djaunt.overseer.mobile.screens.THUMBNAIL_DOWNLOADS_AT_ONCE
 import com.djaunt.overseer.mobile.screens.SessionListViewModel
 import com.djaunt.overseer.mobile.screens.TerminalViewModel
 import com.djaunt.overseer.mobile.screens.UsageViewModel
@@ -44,6 +48,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 
 /** A session to show because the user tapped its notification. [isOtherPc]: its computer wasn't the selected one until now. */
 data class TappedSession(val sessionId: String, val isOtherPc: Boolean)
@@ -66,6 +72,9 @@ class AppContainer(context: Context) {
 
     private val askDesk = AskDesk(scope, connection, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
     private val fileTray = FileTray(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
+    private val fileCache = FileCache(File(context.cacheDir, "files"), File(context.cacheDir, "shared")).also { scope.launch { it.sweep() } }
+    private val unmetered = UnmeteredCheck(context)
+    private val thumbnailDownloads = Semaphore(THUMBNAIL_DOWNLOADS_AT_ONCE)
 
     private val noticeShade = NoticeShade(context)
     private val _tappedSession = MutableStateFlow<TappedSession?>(null)
@@ -118,6 +127,8 @@ class AppContainer(context: Context) {
 
     fun terminal(sessionId: String): TerminalViewModel? = selectedApi()?.let { TerminalViewModel(sessionId, it, connection) }
 
+    fun sessionFiles(sessionId: String): SessionFilesViewModel? = selectedApi()?.let { SessionFilesViewModel(sessionId, it, fileCache, unmetered::isUnmetered, thumbnailDownloads) }
+
     fun usage(): UsageViewModel? = selectedApi()?.let { UsageViewModel(it, connection) }
 
     /** A computer that was unpaired here, or that missed that they were turned off, may still send some. */
@@ -150,6 +161,7 @@ class AppContainer(context: Context) {
     private fun unpair(pcId: String) {
         val api = pcWithId(pcId)?.let(::apiOf)
         store.unpair(pcId)
+        scope.launch { fileCache.clear() }
         outbox.forget(pcId)
         notifications.onUnpaired(pcId, api)
     }

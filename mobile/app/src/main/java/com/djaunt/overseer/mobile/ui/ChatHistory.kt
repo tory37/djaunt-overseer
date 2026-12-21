@@ -166,12 +166,16 @@ private fun Message(item: ChatItem, ai: String, documents: MarkdownDocuments) {
                 Spacer(Modifier.height(16.dp))
                 Markdown(item.markdown, documents)
                 Truncated(item.isTruncated)
+                FileChips(item.files, Modifier.padding(top = 12.dp))
             }
             is ChatItem.Notice -> {
                 Text(item.text, style = type.control, color = palette.muted)
                 Truncated(item.isTruncated)
             }
-            is ChatItem.ToolUse -> ToolCall(item)
+            is ChatItem.ToolUse -> {
+                ToolCall(item)
+                FileChips(item.files, Modifier.padding(top = 8.dp))
+            }
         }
     }
 }

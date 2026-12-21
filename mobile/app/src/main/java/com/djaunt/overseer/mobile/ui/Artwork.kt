@@ -116,6 +116,7 @@ fun Header(
     sub: (@Composable () -> Unit)? = null,
     menu: (() -> Unit)? = null,
     showHead: Boolean = true,
+    tools: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = palette
     val dotted = comic
@@ -145,6 +146,7 @@ fun Header(
                 Text(if (comic) label.uppercase() else label,
                     Modifier.weight(1f).heightIn(max = 104.dp).verticalScroll(rememberScrollState()).semantics { heading() },
                     style = type.row)
+                tools()
                 Tool("more", "Session actions", menu)
             }
             Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -160,6 +162,7 @@ fun Header(
             if (!compact) sub?.invoke()
         }
         if (showHead) Slot(Modifier.size(80.dp, if (compact) 48.dp else 64.dp))
+        tools()
         if (menu != null) Tool("more", "Session actions", menu)
     }
     HeaderEdge()

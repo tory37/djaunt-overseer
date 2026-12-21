@@ -151,14 +151,38 @@ export type PhoneAsk = { askId: string; sessionId: string; askedAtMs: number } &
 // movedToTerminal and expired leave the question open in the terminal. withdrawn: Claude no longer asks.
 export type AskOutcome = "allowed" | "denied" | "answered" | "movedToTerminal" | "expired" | "withdrawn";
 
+export type FileKind = "image" | "text" | "other";
+
+export interface FileReference {
+  path: string;
+  name: string;
+  kind: FileKind;
+  sizeBytes: number;
+  modifiedAtMs: number;
+}
+
+// A folder has sizeBytes 0 and kind "other".
+export interface FolderEntry extends FileReference {
+  isFolder: boolean;
+}
+
+export interface FolderListing {
+  folder: string;
+  dir: string;
+  parent: string | null;
+  entries: FolderEntry[];
+  isCut: boolean;
+}
+
 interface MessageBase {
   id: string;
   atMs: number | null;
 }
 
+// Of the text kinds, only assistant messages get files.
 export type ChatMessage =
-  | (MessageBase & { kind: "user" | "assistant" | "notice"; text: string; isTruncated?: true; needsSignIn?: true })
-  | (MessageBase & { kind: "toolCall"; callId: string; name: string; summary: string; input: string; isTruncated?: true })
+  | (MessageBase & { kind: "user" | "assistant" | "notice"; text: string; isTruncated?: true; needsSignIn?: true; files?: FileReference[] })
+  | (MessageBase & { kind: "toolCall"; callId: string; name: string; summary: string; input: string; isTruncated?: true; files?: FileReference[] })
   | (MessageBase & { kind: "toolResult"; callId: string; text: string; isError: boolean; isTruncated?: true });
 
 export interface ChatPage {

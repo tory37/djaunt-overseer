@@ -32,6 +32,7 @@ import com.djaunt.overseer.mobile.theme.OverseerTheme
 import com.djaunt.overseer.mobile.update.*
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -61,8 +62,20 @@ class PhoneTest {
     private val create = SampleNewSession()
     private val signIn = SampleClaudeSignIn()
     private val groups = SampleGroups()
+    private val shotImage = File.createTempFile("refund-flow", ".png").apply {
+        deleteOnExit()
+        PhoneTest::class.java.getResourceAsStream("/head.png")!!.use { input -> outputStream().use { input.copyTo(it) } }
+    }
+    private val files = SampleSessionFiles(
+        contents = mapOf(
+            SampleData.fileImage.path to FileContent.Image(shotImage),
+            SampleData.fileMarkdown.path to SampleData.viewerMarkdown.content,
+            SampleData.fileLog.path to SampleData.viewerLog.content,
+            SampleData.fileOther.path to SampleData.viewerOther.content,
+        ),
+    )
     private val models = Models(SamplePcList(), sessions, groups, pairing, lock, update, notifications,
-        { chat }, { SampleTerminal() }, { create }, { usage }, { signIn })
+        { chat }, { SampleTerminal() }, { create }, { usage }, { signIn }, { files })
     private var theme by mutableStateOf(OverseerTheme.Comic)
     private var scale by mutableFloatStateOf(1f)
     private var helmetPose: HelmetPose? = null
@@ -717,6 +730,82 @@ class PhoneTest {
         compose.onNodeWithText("Cancel").assertDoesNotExist()
     }
 
+    private fun openChip(file: FileReference) {
+        compose.onNodeWithTag("history").performScrollToNode(hasText(file.name))
+        compose.onNode(hasText(file.name) and hasClickAction()).performClick()
+    }
+
+    private fun fileScreens(suffix: String) {
+        chat.state.value = SampleData.chatWithFiles
+        show()
+        for (design in listOf(OverseerTheme.Comic, OverseerTheme.Parchment)) {
+            compose.runOnIdle {
+                theme = design
+                nav.chat("1")
+            }
+            compose.onNodeWithTag("history").performScrollToNode(hasText(SampleData.fileImage.name))
+            shot("chat-files$suffix")
+            openChip(SampleData.fileImage)
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("file-image").fetchSemanticsNodes().isNotEmpty() }
+            shot("file-image$suffix")
+            back()
+            for ((file, name) in listOf(SampleData.fileMarkdown to "markdown", SampleData.fileLog to "text", SampleData.fileOther to "other")) {
+                openChip(file)
+                shot("file-$name$suffix")
+                back()
+            }
+            shot("file-failed$suffix") {
+                nav.go(Page.File)
+                files.viewer.value = SampleData.viewerUnreachable
+            }
+            back()
+            icon("Files")
+            shot("files$suffix")
+            tap("src")
+            shot("files-folder$suffix")
+            back()
+            compose.onNode(hasSetTextAction()).performTextInput("re")
+            shot("files-filter$suffix")
+            compose.runOnIdle { files.filter("") }
+            shot("files-cut$suffix") { files.folder.value = SampleData.filesFolderCut }
+            compose.onNodeWithTag("files").performScrollToNode(hasText("over 2,000", substring = true))
+            shot("files-cut-end$suffix")
+            shot("files-failed$suffix") { files.folder.value = SampleData.filesFolderUnreachable }
+            compose.runOnIdle { files.folder.value = SampleData.filesFolder }
+            back()
+            assertEquals(Page.Chat, nav.page)
+        }
+    }
+
+    @Test fun fileScreensPortrait() = fileScreens("")
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun fileScreensDoubleText() {
+        scale = 2f
+        fileScreens("-large")
+    }
+
+    @Test @Config(qualifiers = "w915dp-h412dp-land-mdpi")
+    fun fileScreensLandscape() = fileScreens("-landscape")
+
+    @Test fun aFileOpenedFromTheBrowserGoesBackToIt() {
+        chat.state.value = SampleData.chatWithFiles
+        show()
+        compose.runOnIdle { nav.chat("1") }
+        icon("Files")
+        tap("src")
+        tap("refundRetry.ts")
+        compose.onNodeWithText("Loading file…").assertIsDisplayed()
+        assertEquals(Page.File, nav.page)
+        back()
+        assertEquals(Page.Files, nav.page)
+        compose.onNodeWithText("refundRetry.test.ts").assertIsDisplayed()
+        back()
+        compose.onNodeWithText("README.md").assertIsDisplayed()
+        back()
+        assertEquals(Page.Chat, nav.page)
+    }
+
     @Test fun backClosesTerminalThenChatAndKeepsDraft() {
         show()
         tap(ready.session!!.title)
@@ -757,6 +846,16 @@ class PhoneTest {
             val first = requireNotNull(nav.model("a") { Subscription() })
             nav.go(Page.Terminal)
             nav.back()
+            assertEquals(first, nav.model("a") { Subscription() })
+            assertEquals(false, first.closed)
+            nav.go(Page.Files)
+            nav.go(Page.File)
+            nav.back()
+            assertEquals(Page.Files, nav.page)
+            nav.back()
+            nav.go(Page.File)
+            nav.back()
+            assertEquals(Page.Chat, nav.page)
             assertEquals(first, nav.model("a") { Subscription() })
             assertEquals(false, first.closed)
             nav.back()

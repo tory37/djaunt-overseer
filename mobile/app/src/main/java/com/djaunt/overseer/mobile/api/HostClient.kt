@@ -1,5 +1,6 @@
 package com.djaunt.overseer.mobile.api
 
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -17,6 +18,7 @@ import kotlinx.serialization.encodeToString
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -40,6 +42,7 @@ private const val TRANSFER_BUFFER_BYTES = 64 * 1024
 // A phone connection can stand still for a while in the middle of a file.
 private const val UPLOAD_STALL_SECONDS = 60L
 private const val MAX_UPLOAD_BYTES = 50L * 1024 * 1024
+private const val FILE_MODIFIED_HEADER = "X-File-Modified-Ms"
 private const val NORMAL_CLOSURE = 1000
 private const val REVOKED_CLOSE_CODE = 4001
 
@@ -64,6 +67,8 @@ class HostClient(private val router: HostRouter) {
         .readTimeout(UPLOAD_STALL_SECONDS, TimeUnit.SECONDS)
         .build()
     private val liveHttp = http.newBuilder().pingInterval(PING_SECONDS, TimeUnit.SECONDS).build()
+    // Its own dispatcher, so files that download slowly never hold up a prompt, an answer or Stop.
+    private val fileHttp = http.newBuilder().dispatcher(Dispatcher()).build()
 
     suspend fun pair(host: HostAddress, secret: String, phoneName: String): PairAnswer {
         val request = request(host, token = null, "/v1/pair").post(bodyOf(PairRequest(secret, phoneName))).build()
@@ -159,6 +164,19 @@ class HostClient(private val router: HostRouter) {
         override suspend fun downloadApp(output: OutputStream, onProgress: (Long) -> Unit) =
             http.exchange(request("/v1/app/apk").build()) { it.copyTo(output, onProgress) }
 
+        override suspend fun listFiles(sessionId: String, dir: String?): FolderListing = get("/v1/sessions") {
+            addPathSegment(sessionId).addPathSegment("files")
+            dir?.let { addQueryParameter("dir", it) }
+        }
+
+        override suspend fun downloadFile(sessionId: String, path: String, into: File): Long? = repeatWhileUnanswered(READ_ATTEMPTS) {
+            val request = request("/v1/sessions") { addPathSegment(sessionId).addPathSegment("file").addQueryParameter("path", path) }
+            fileHttp.exchange(request.build()) { response ->
+                response.saveTo(into)
+                response.header(FILE_MODIFIED_HEADER)?.toLongOrNull()
+            }
+        }
+
         override fun live(): Flow<LiveSignal> = callbackFlow {
             val socket = liveHttp.newWebSocket(request("/v1/live").build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -204,7 +222,7 @@ class HostClient(private val router: HostRouter) {
 private inline fun <reified T> bodyOf(content: T): RequestBody = HostJson.encodeToString(content).toRequestBody(JSON_TYPE)
 
 /** Why a file couldn't leave the phone, as an IOException because OkHttp ends the request cleanly only for those. */
-private class UploadStopped(val failure: HostFailure, cause: Exception? = null) : IOException(cause)
+private class TransferStopped(val failure: HostFailure, cause: Exception? = null) : IOException(cause)
 
 /** Its length is never promised: the app that holds the file can be wrong about it. */
 private class FileBody(private val open: () -> InputStream, private val onProgress: (Long) -> Unit) : RequestBody() {
@@ -222,7 +240,7 @@ private class FileBody(private val open: () -> InputStream, private val onProgre
                 }
                 sentBytes += readBytes
                 if (sentBytes > MAX_UPLOAD_BYTES) {
-                    throw UploadStopped(HostFailure.FileTooLarge)
+                    throw TransferStopped(HostFailure.FileTooLarge)
                 }
                 sink.write(buffer, 0, readBytes)
                 sink.flush()
@@ -235,7 +253,7 @@ private class FileBody(private val open: () -> InputStream, private val onProgre
     private fun <T> readingFile(read: () -> T): T = try {
         read()
     } catch (error: Exception) {
-        throw UploadStopped(HostFailure.FileUnreadable, error)
+        throw TransferStopped(HostFailure.FileUnreadable, error)
     }
 }
 
@@ -260,6 +278,27 @@ private fun Response.copyTo(output: OutputStream, onProgress: (Long) -> Unit) {
     }
 }
 
+/** A write that fails is the phone's own storage, not the connection, so it isn't tried again. */
+private fun Response.saveTo(file: File) {
+    val input = body!!.byteStream()
+    val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
+    savingFile { file.outputStream() }.use { output ->
+        while (true) {
+            val readBytes = input.read(buffer)
+            if (readBytes < 0) {
+                return
+            }
+            savingFile { output.write(buffer, 0, readBytes) }
+        }
+    }
+}
+
+private fun <T> savingFile(save: () -> T): T = try {
+    save()
+} catch (error: IOException) {
+    throw TransferStopped(HostFailure.PhoneStorageFull, error)
+}
+
 private fun failureOf(response: Response): HostFailure {
     val answer = runCatching { HostJson.decodeFromString<ErrorAnswer>(response.body!!.string()) }.getOrNull() ?: return UNREADABLE_ANSWER
     return when (answer.error) {
@@ -274,7 +313,7 @@ private suspend fun <T> OkHttpClient.exchange(request: Request, read: (Response)
     continuation.invokeOnCancellation { call.cancel() }
     call.enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) =
-            continuation.resumeWithException(HostException((e as? UploadStopped)?.failure ?: HostFailure.Unreachable, e))
+            continuation.resumeWithException(HostException((e as? TransferStopped)?.failure ?: HostFailure.Unreachable, e))
 
         override fun onResponse(call: Call, response: Response) {
             val result = runCatching {
@@ -282,7 +321,7 @@ private suspend fun <T> OkHttpClient.exchange(request: Request, read: (Response)
             }
             val failure = result.exceptionOrNull()
             if (failure is IOException) {
-                continuation.resumeWithException(HostException(HostFailure.Unreachable, failure))
+                continuation.resumeWithException(HostException((failure as? TransferStopped)?.failure ?: HostFailure.Unreachable, failure))
             } else {
                 continuation.resumeWith(result)
             }

@@ -25,9 +25,10 @@ import { PhoneAsks } from "./phoneAsks";
 import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, SessionList, StartOptions } from "./phoneProtocol";
 import { safeFileName } from "./phoneUploads";
 import { CompactionWatch, ContextReader } from "./sessionActivity";
-import { findProjectFolders, isLocalFolder, ProjectFolders } from "./projectFolders";
+import { findProjectFolders, isLocalFolder, isLocalPath, ProjectFolders } from "./projectFolders";
 import { typePrompt, withoutKeyPresses } from "./promptTyping";
 import { HostedSession, isSessionId, SnapshotGroup, SnapshotSession } from "./protocol";
+import { SessionFiles } from "./sessionFiles";
 import { SessionHost } from "./sessionHost";
 import { SidebarGroups } from "./sidebarGroups";
 import { TranscriptFiles } from "./transcriptFiles";
@@ -41,6 +42,7 @@ const MAX_NAME_CHARS = 100;
 const MAX_FIRST_PROMPT_CHARS = 8_000;
 const MAX_PROMPT_CHARS = 100_000;
 const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
+const FOLDER_RETRY_MS = 5_000;
 const NEW_SESSION_TITLES: Record<PhoneAi, string> = { claude: "New session", codex: "GPT", agy: "Antigravity" };
 
 export interface PhoneSessionsOptions {
@@ -57,6 +59,8 @@ export interface PhoneSessionsOptions {
   takeOverOf: (sessionId: string, isHosted: boolean) => PhoneTakeOver | undefined;
   isRemoved: (sessionId: string) => boolean;
   groups: SidebarGroups;
+  // The host's data folder, which a phone may never read.
+  hostFolder: string;
 }
 
 export interface ResumePlan {
@@ -86,6 +90,11 @@ function nameFrom(value: unknown): string | undefined {
   return value;
 }
 
+// A network folder is never read: opening it would send this account's sign-in to its server.
+function localFolderOf(folder: string | undefined): string | undefined {
+  return folder !== undefined && isLocalPath(folder) ? folder : undefined;
+}
+
 export function promptFrom(value: unknown, maxChars = MAX_PROMPT_CHARS): string {
   const prompt = typeof value === "string" ? withoutKeyPresses(value).trim() : "";
   if (prompt === "" || prompt.length > maxChars) {
@@ -97,6 +106,8 @@ export function promptFrom(value: unknown, maxChars = MAX_PROMPT_CHARS): string 
 // A permit is the asking phone's. It is aborted when that phone is cut off, and nothing it asked for happens after that.
 export class PhoneSessions {
   private readonly typingBySession = new Map<HostSession, Promise<unknown>>();
+  private readonly filesBySession = new Map<string, Promise<SessionFiles>>();
+  private readonly folderRetryAtMsBySession = new Map<string, number>();
 
   constructor(private readonly options: PhoneSessionsOptions) {}
 
@@ -144,6 +155,42 @@ export class PhoneSessions {
   transcriptOf(sessionId: string): Promise<Transcript | undefined> {
     const session = this.find(sessionId);
     return this.options.transcripts.find(session.ai, session.sessionId);
+  }
+
+  // Kept while the host runs, so a file the chat named stays readable after its page was read. Two first reads share one.
+  async filesOf(sessionId: string): Promise<SessionFiles> {
+    const session = this.find(sessionId);
+    this.forgetRemovedFiles();
+    const known = this.filesBySession.get(session.sessionId) ?? this.newFiles(session);
+    this.filesBySession.set(session.sessionId, known);
+    const files = await known;
+    if (session.folder !== null) {
+      files.folder = localFolderOf(session.folder);
+    } else if (files.folder === undefined && Date.now() >= (this.folderRetryAtMsBySession.get(session.sessionId) ?? 0)) {
+      // A new chat writes its folder only with its first lines.
+      this.folderRetryAtMsBySession.set(session.sessionId, Date.now() + FOLDER_RETRY_MS);
+      files.folder = localFolderOf(await this.transcriptFolderOf(session).catch(() => undefined));
+    }
+    return files;
+  }
+
+  private forgetRemovedFiles(): void {
+    for (const sessionId of this.filesBySession.keys()) {
+      if (this.options.isRemoved(sessionId)) {
+        this.filesBySession.delete(sessionId);
+        this.folderRetryAtMsBySession.delete(sessionId);
+      }
+    }
+  }
+
+  private async newFiles(session: PhoneSession): Promise<SessionFiles> {
+    const folder = session.folder ?? (await this.transcriptFolderOf(session).catch(() => undefined));
+    return new SessionFiles(localFolderOf(folder), this.options.hostFolder);
+  }
+
+  private async transcriptFolderOf({ ai, sessionId }: PhoneSession): Promise<string | undefined> {
+    const transcript = await this.options.transcripts.find(ai, sessionId);
+    return transcript === undefined ? undefined : this.options.transcripts.folderOf(transcript);
   }
 
   hostSessionOf(sessionId: string): HostSession {

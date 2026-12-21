@@ -1,5 +1,6 @@
 package com.djaunt.overseer.mobile.api
 
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.flow.Flow
@@ -62,6 +63,12 @@ interface HostApi {
     suspend fun appRelease(): AppRelease?
 
     suspend fun downloadApp(output: OutputStream, onProgress: (receivedBytes: Long) -> Unit)
+
+    /** A [dir] of null is the session's own folder. */
+    suspend fun listFiles(sessionId: String, dir: String?): FolderListing
+
+    /** Writes the file into [into], which it replaces. Answers when the file was last changed, if the computer says. */
+    suspend fun downloadFile(sessionId: String, path: String, into: File): Long?
 
     /** Opens the live connection while collected. It never completes: it throws [HostException] when the connection ends. */
     fun live(): Flow<LiveSignal>

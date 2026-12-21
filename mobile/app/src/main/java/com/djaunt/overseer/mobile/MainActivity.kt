@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
                 create = { nav.model("create") { app.newSession() } },
                 usage = { nav.usageOwner.model("usage") { app.usage() } },
                 signIn = { nav.model("sign-in-${app.selectedPcId}") { app.claudeSignIn() } },
+                files = { id -> nav.model("files-${app.selectedPcId}-$id") { app.sessionFiles(id) } },
             )
             PhoneTheme(theme) {
                 Box(Modifier.background(palette.surface).safeDrawingPadding()) {

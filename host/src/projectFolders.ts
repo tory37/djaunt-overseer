@@ -14,7 +14,7 @@ export interface ProjectFolders {
 }
 
 // Opening a network folder would send this account's sign-in to its server.
-function isLocalPath(folder: string): boolean {
+export function isLocalPath(folder: string): boolean {
   return path.isAbsolute(folder) && !/^[\\/]{2}/.test(folder);
 }
 

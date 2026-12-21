@@ -10,6 +10,7 @@ const MAX_PAGE_SCAN_BYTES = 8 * 1024 * 1024;
 const MAX_PAGE_CHARS = 512 * 1024;
 const MAX_CATCH_UP_BYTES = 4 * 1024 * 1024;
 const MAX_MESSAGES_PER_BATCH = 100;
+const PRIMING_PAGE_SIZE = 50;
 const CURSOR_PATTERN = /^([0-9a-f]{8})-(\d{1,15})$/;
 
 export interface Transcript {
@@ -26,6 +27,11 @@ interface TranscriptSpan {
   line: string;
   startOffsetBytes: number;
   endOffsetBytes: number;
+}
+
+// Adds the files a message names. Resolving them needs the session's folder, so it is not part of reading a line.
+export interface FileFinder {
+  withFiles(messages: ChatMessage[], transcriptTag: string): Promise<ChatMessage[]>;
 }
 
 export type NewMessages = { kind: "none" } | { kind: "lost" } | { kind: "messages"; messages: ChatMessage[]; after: string };
@@ -82,7 +88,7 @@ async function* linesBackFrom(file: string, endOffsetBytes: number): AsyncGenera
   }
 }
 
-export async function readChatPage(transcript: Transcript | undefined, before: string | undefined, limit: number): Promise<ChatPage> {
+export async function readChatPage(transcript: Transcript | undefined, before: string | undefined, limit: number, files?: FileFinder): Promise<ChatPage> {
   const file = transcript === undefined ? undefined : await inspect(transcript.file);
   if (transcript === undefined || file === undefined) {
     return { messages: [], before: null, after: CHAT_START_CURSOR };
@@ -106,17 +112,19 @@ export async function readChatPage(transcript: Transcript | undefined, before: s
     }
   }
   return {
-    messages,
+    messages: files === undefined ? messages : await files.withFiles(messages, file.tag),
     before: pageStartBytes === 0 ? null : `${file.tag}-${pageStartBytes}`,
     after: `${file.tag}-${pageEndBytes}`,
   };
 }
 
 export class ChatFollower {
+  private isPrimed = false;
+
   constructor(private cursor: string) {}
 
   // Lost means the cursor can't be followed any more, so the phone loads the chat again.
-  async readNew(transcript: Transcript | undefined): Promise<NewMessages> {
+  async readNew(transcript: Transcript | undefined, files?: FileFinder): Promise<NewMessages> {
     const file = transcript === undefined ? undefined : await inspect(transcript.file);
     if (transcript === undefined || file === undefined) {
       return { kind: this.cursor === CHAT_START_CURSOR ? "none" : "lost" };
@@ -125,6 +133,11 @@ export class ChatFollower {
     if (offsetBytes === undefined || file.sizeBytes - offsetBytes > MAX_CATCH_UP_BYTES) {
       return { kind: "lost" };
     }
+    if (!this.isPrimed && files !== undefined && offsetBytes > 0) {
+      // After a host restart the folders the chat named before the cursor are unknown, so the page before it teaches them.
+      await readChatPage(transcript, this.cursor, PRIMING_PAGE_SIZE, files).catch(() => undefined);
+    }
+    this.isPrimed = true;
     const messages: ChatMessage[] = [];
     let readToBytes = offsetBytes;
     if (file.sizeBytes > offsetBytes) {
@@ -137,6 +150,9 @@ export class ChatFollower {
       }
     }
     this.cursor = `${file.tag}-${readToBytes}`;
-    return messages.length === 0 ? { kind: "none" } : { kind: "messages", messages, after: this.cursor };
+    if (messages.length === 0) {
+      return { kind: "none" };
+    }
+    return { kind: "messages", messages: files === undefined ? messages : await files.withFiles(messages, file.tag), after: this.cursor };
   }
 }

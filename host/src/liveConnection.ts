@@ -1,5 +1,5 @@
 import { WebSocket } from "ws";
-import { ChatFollower, isCursor, Transcript } from "./chatReader";
+import { ChatFollower, FileFinder, isCursor, Transcript } from "./chatReader";
 import { HostSession, SessionClient } from "./hostSession";
 import { CHAT_START_CURSOR, LiveEvent, LiveRequest, parsePhoneObject, PhoneError, PhoneErrorCode } from "./phoneProtocol";
 import { HostMessage, isSessionId, isSize } from "./protocol";
@@ -15,6 +15,7 @@ const TOO_MANY_MESSAGES_CLOSE_CODE = 1008;
 
 export interface LiveAccess {
   transcriptOf: (sessionId: string) => Promise<Transcript | undefined>;
+  filesOf: (sessionId: string) => Promise<FileFinder>;
   hostSessionOf: (sessionId: string) => HostSession;
   markSeen: (sessionId: string) => void;
   logFailure: (error: unknown) => void;
@@ -138,7 +139,7 @@ export class LiveConnection implements SessionClient {
     const isWatching = (): boolean => this.chatWatch === watch;
     const readNew = async (): Promise<void> => {
       const isCaughtUp = this.backlogBytes() < CHAT_BACKLOG_LIMIT_BYTES;
-      const news = isCaughtUp ? await follower.readNew(await this.access.transcriptOf(sessionId)) : undefined;
+      const news = isCaughtUp ? await follower.readNew(await this.access.transcriptOf(sessionId), await this.access.filesOf(sessionId)) : undefined;
       if (!isWatching()) {
         return;
       }

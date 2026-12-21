@@ -34,6 +34,8 @@ internal val paths = mapOf(
     "play" to "M6 3v18l15-9z",
     "copy" to "M9 9h12v12H9zM5 15H3V3h12v2",
     "file" to "M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h6",
+    "blankFile" to "M5 2h9l5 5v15H5zM14 2v6h5",
+    "share" to "M12 15V3M7 8l5-5 5 5M5 12v9h14v-9",
     "edit" to "m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4",
     "lock" to "M5 10h14v11H5zM8 10V6a4 4 0 1 1 8 0v4M12 14v3",
     "qr" to "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4v4m-7 0v-1m7-6v.1M6.5 6.5h.1m11 0h.1m-11 11h.1",

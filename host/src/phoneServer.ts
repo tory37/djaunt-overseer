@@ -18,6 +18,7 @@ import { isSessionId } from "./protocol";
 import { RequestLedger } from "./requestLedger";
 import { SidebarGroups } from "./sidebarGroups";
 import { TailnetIdentity } from "./tailnetLink";
+import { contentTypeOf, fileKindOf } from "./sessionFiles";
 import { SessionRemovals } from "./sessionRemovals";
 import { TakeOvers } from "./takeOvers";
 import { TokenBucket } from "./tokenBucket";
@@ -31,7 +32,10 @@ const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
 const APK_STALL_LIMIT_MS = 60_000;
 const UPLOAD_CONTENT_TYPE = "application/octet-stream";
 const UPLOAD_STALL_LIMIT_MS = 60_000;
-const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume|remove|move|take-over|take-over\/cancel)$/;
+const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume|remove|move|take-over|take-over\/cancel|file|files)$/;
+const MAX_SENT_FILE_BYTES = 25 * 1024 * 1024;
+const SENT_FILE_STALL_LIMIT_MS = APK_STALL_LIMIT_MS;
+const FILE_MODIFIED_HEADER = "X-File-Modified-Ms";
 const GROUP_PATH = /^\/v1\/groups\/([^/]+)\/(rename|delete)$/;
 const ASK_PATH = /^\/v1\/sessions\/([^/]+)\/asks\/([\w-]+)\/answer$/;
 const MAX_HEADER_BYTES = 8 * 1024;
@@ -70,6 +74,7 @@ export interface PhoneServerOptions {
   takeOvers: TakeOvers;
   removals: SessionRemovals;
   uploads: PhoneUploads;
+  maxSentFileBytes?: number;
   notices: PhoneNotices;
   signIn: ClaudeSignIn;
   identity: () => TailnetIdentity | undefined;
@@ -363,6 +368,13 @@ export class PhoneServer {
       }
       case "GET /v1/sessions/:id/messages":
         return this.readMessages(this.sessionIdFrom(encodedId), query);
+      case "GET /v1/sessions/:id/files": {
+        const files = await sessions.filesOf(this.sessionIdFrom(encodedId));
+        return files.list(query.get("dir") ?? undefined);
+      }
+      case "GET /v1/sessions/:id/file":
+        await this.sendSessionFile(response, this.sessionIdFrom(encodedId), query, permit);
+        return undefined;
       case "POST /v1/sessions/:id/prompt": {
         const sessionId = this.sessionIdFrom(encodedId);
         const body = await readBody(request);
@@ -484,7 +496,50 @@ export class PhoneServer {
     }
     const transcript = await this.options.sessions.transcriptOf(sessionId);
     this.options.markSeen(sessionId);
-    return readChatPage(transcript, before, Math.min(limit, MAX_PAGE_SIZE));
+    return readChatPage(transcript, before, Math.min(limit, MAX_PAGE_SIZE), await this.options.sessions.filesOf(sessionId));
+  }
+
+  // Opened before it is checked again, so a file swapped for another after the check is never sent.
+  private async sendSessionFile(response: http.ServerResponse, sessionId: string, query: URLSearchParams, permit: AbortSignal): Promise<void> {
+    const requestedPath = query.get("path");
+    if (requestedPath === null) {
+      throw new PhoneError("badRequest", "A file is asked for with its path");
+    }
+    const servable = await (await this.options.sessions.filesOf(sessionId)).servableFile(requestedPath);
+    const file = await fs.promises.open(servable.realPath, "r").catch(() => undefined);
+    if (file === undefined) {
+      throw new PhoneError("notFound", "There is no such file");
+    }
+    let isStreaming = false;
+    try {
+      const stats = await file.stat({ bigint: true });
+      if (!stats.isFile() || stats.dev !== servable.device || stats.ino !== servable.inode) {
+        throw new PhoneError("notFound", "There is no such file");
+      }
+      const sizeBytes = Number(stats.size);
+      if (sizeBytes > (this.options.maxSentFileBytes ?? MAX_SENT_FILE_BYTES)) {
+        throw new PhoneError("tooLarge", "The file is too large to send to a phone");
+      }
+      permit.throwIfAborted();
+      response.setTimeout(SENT_FILE_STALL_LIMIT_MS);
+      response.writeHead(200, {
+        "Content-Type": contentTypeOf(servable.name, await fileKindOf(servable.realPath, sizeBytes)),
+        "Content-Length": sizeBytes,
+        "Content-Disposition": "attachment",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        [FILE_MODIFIED_HEADER]: String(stats.mtimeMs),
+      });
+      isStreaming = true;
+      await pipeline(file.createReadStream({ start: 0, end: Math.max(sizeBytes - 1, 0) }), response, { signal: permit });
+    } catch (error) {
+      if (!isStreaming) {
+        throw error;
+      }
+      response.destroy();
+    } finally {
+      await file.close().catch(() => undefined);
+    }
   }
 
   private sessionIdFrom(encodedId: string): string {
@@ -530,6 +585,7 @@ export class PhoneServer {
       const { sessions, asks, markSeen, logFailure, knownUsage, onLive } = this.options;
       const connection = new LiveConnection(phoneId, webSocket, {
         transcriptOf: (sessionId) => sessions.transcriptOf(sessionId),
+        filesOf: (sessionId) => sessions.filesOf(sessionId),
         hostSessionOf: (sessionId) => sessions.hostSessionOf(sessionId),
         markSeen,
         logFailure,
