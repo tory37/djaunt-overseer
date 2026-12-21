@@ -153,6 +153,7 @@ export class PhoneRig {
       claudeSettingsFor: (folder) => claudeSettingsFor(this.directory, path.join(this.home, ".claude"), folder),
       onProblem: (line) => this.logLines.push(line),
       onSessionEnded: (line) => this.logLines.push(line),
+      onAskNote: (line) => this.logLines.push(line),
       onSnapshot: (snapshot, publisherPid) => this.phones.publish(snapshot, publisherPid),
     });
     this.phones = new PhoneService({

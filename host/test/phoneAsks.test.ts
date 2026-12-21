@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostConnection } from "../src/hostConnection";
 import { PhoneAsk } from "../src/phoneProtocol";
@@ -130,6 +132,21 @@ describe("a permission request", () => {
     expect((await asking).decision).toBeUndefined();
   });
 
+  // AskUserQuestion's typed answer field echoes text like a prompt box, and an Enter there answers the question.
+  it("types nothing while Claude asks something only its terminal shows", async () => {
+    const { body } = await phone.startSession();
+    const { pid } = await noteWith("askKey");
+    const liveFile = path.join(rig.home, ".claude", "sessions", `${pid}.json`);
+    await waitUntil(() => fs.existsSync(liveFile), "the live file");
+    const asking = { ...JSON.parse(fs.readFileSync(liveFile, "utf8")), status: "waiting", waitingFor: "input needed" };
+    fs.writeFileSync(liveFile, JSON.stringify(asking));
+    const prompted = await phone.prompt(body.sessionId, "hello");
+    expect([prompted.status, prompted.body.error]).toEqual([409, "notAtPrompt"]);
+    expect(prompted.body.message).toContain("terminal");
+    expect((await phone.post(`/v1/sessions/${body.sessionId}/suspend`)).status).toBe(200);
+    expect(rig.notes().some(({ typed }) => typed !== undefined)).toBe(false);
+  });
+
   it("stops a phone's prompt, and lets the phone suspend the session", async () => {
     const ask = await askFor("push");
     const prompted = await phone.prompt(ask.sessionId, "hello");
@@ -138,6 +155,8 @@ describe("a permission request", () => {
     expect((await phone.post(`/v1/sessions/${ask.sessionId}/suspend`)).status).toBe(200);
     expect(await live.sees("askClosed")).toMatchObject({ outcome: "withdrawn" });
     expect(rig.notes().some(({ decidedBy }) => decidedBy === "hook")).toBe(false);
+    expect(rig.logLines).toContain(`session ${ask.sessionId}: a permission request was held for the phones`);
+    expect(rig.logLines).toContain(`session ${ask.sessionId}: the permission request closed: withdrawn`);
   });
 });
 

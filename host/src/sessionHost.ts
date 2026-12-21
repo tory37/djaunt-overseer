@@ -45,6 +45,8 @@ export interface PhoneAccess {
   withdrawPairing(): void;
   revokePhone(phoneId: string): void;
   holdAsk(session: HostSession, content: AskContent): HeldAsk | undefined;
+  // Logs a question that is not held, by the id phones know.
+  noteAskLeft(session: HostSession, content: AskContent, reason: string): void;
   releaseAsks(session: HostSession, outcome: AskOutcome): void;
   takeOvers(): TakeOverNotice[];
   cancelTakeOver(sessionId: string): void;
@@ -65,6 +67,8 @@ export interface SessionHostOptions {
   onFinished?: (reason: HostEndReason) => void;
   onProblem?: (message: string) => void;
   onSessionEnded?: (message: string) => void;
+  // What happened to a question Claude asked. Never its content.
+  onAskNote?: (message: string) => void;
   onSnapshot?: (snapshot: SidebarSnapshot, publisherPid: number) => void;
 }
 
@@ -90,6 +94,10 @@ class SocketClient implements SessionClient {
   backlogBytes(): number {
     return this.socket.writableLength;
   }
+}
+
+export function askKindName(content: AskContent): string {
+  return content.kind === "question" ? "question" : "permission request";
 }
 
 export class SessionHost {
@@ -309,6 +317,12 @@ export class SessionHost {
     const isAtDesk = session !== undefined && this.isInFront(session);
     const held = session === undefined || isAtDesk || this.isDraining ? undefined : this.phones?.holdAsk(session, content);
     if (held === undefined) {
+      // holdAsk logs its own reasons.
+      if (session === undefined) {
+        this.options.onAskNote?.(`a ${askKindName(content)} from an unknown session was left to the terminal`);
+      } else if (isAtDesk || this.isDraining) {
+        this.phones?.noteAskLeft(session, content, isAtDesk ? "its tab is in front" : "the host is turning off");
+      }
       client.send({ type: "reply", requestId });
       return;
     }

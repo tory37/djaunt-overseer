@@ -34,7 +34,7 @@ export interface PhoneAsksOptions {
   notifyPhones: (sessionId: string) => Promise<boolean>;
   sessionIdOf: (session: HostSession) => string;
   onChange: () => void;
-  onClosed: (closed: { askId: string; sessionId: string; outcome: AskOutcome }) => void;
+  onClosed: (closed: { askId: string; sessionId: string; outcome: AskOutcome }, content: AskContent) => void;
 }
 
 function replyFrom(value: unknown): string | undefined {
@@ -96,6 +96,14 @@ export class PhoneAsks {
     this.options.onChange();
     this.notifyIfUnseen();
     return { decision, withdraw: () => this.close(askId, "withdrawn") };
+  }
+
+  // Why hold() would give nothing for this session.
+  whyNotHeld(session: HostSession): string {
+    if (session.isStopping) {
+      return "the session is ending";
+    }
+    return this.pending.size >= MAX_HELD_ASKS ? "too many questions are open" : "no phone can be reached";
   }
 
   list(): PhoneAsk[] {
@@ -170,7 +178,7 @@ export class PhoneAsks {
     this.pending.delete(askId);
     clearTimeout(ask.limitTimer);
     ask.settle(decision);
-    this.options.onClosed({ askId, sessionId: this.options.sessionIdOf(ask.session), outcome });
+    this.options.onClosed({ askId, sessionId: this.options.sessionIdOf(ask.session), outcome }, ask.content);
     this.options.onChange();
   }
 }

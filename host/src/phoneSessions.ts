@@ -168,6 +168,9 @@ export class PhoneSessions {
     if (!isSent && this.options.asks.isWaiting(hostSession)) {
       throw new PhoneError("notAtPrompt", "Claude is waiting for an answer. Answer it first.");
     }
+    if (!isSent && this.isAskingInTerminal(hostSession)) {
+      throw new PhoneError("notAtPrompt", "Claude is asking something in its terminal. Answer it there first.");
+    }
     if (!isSent) {
       throw new PhoneError("notAtPrompt", "The session isn't waiting for a prompt. Open its terminal to see what it asks.");
     }
@@ -183,6 +186,7 @@ export class PhoneSessions {
     hostSession.endAskedBy = "a phone";
     let isAskedToExit = false;
     try {
+      // /exit typed into a question would answer it, so typeInTurn types nothing then and the session is ended without it.
       isAskedToExit = await this.typeInTurn(hostSession, EXIT_COMMAND, permit, EXIT_PROBE_WAIT_MS);
     } finally {
       // A phone that is cut off can leave the session running.
@@ -362,6 +366,12 @@ export class PhoneSessions {
     return folder;
   }
 
+  // As of the last check. After /clear the phone can still know the old id, so the host's own session is looked up.
+  private isAskingInTerminal(hostSession: HostSession): boolean {
+    const hosted = hostSession.describe();
+    return hosted !== undefined && this.options.watch.isAsking(this.options.watch.currentIdOf(hosted));
+  }
+
   // An Enter typed after Claude asks something could answer it, so a new question stops the typing.
   private typeInTurn(hostSession: HostSession, prompt: string, permit: AbortSignal, probeWaitMs?: number): Promise<boolean> {
     return this.inTurn(hostSession, async () => {
@@ -371,7 +381,13 @@ export class PhoneSessions {
           return permit.aborted || hostSession.askCount !== askCount;
         },
       };
-      return !this.options.asks.isWaiting(hostSession) && typePrompt({ session: hostSession, signal }, prompt, probeWaitMs);
+      if (this.options.asks.isWaiting(hostSession)) {
+        return false;
+      }
+      // An earlier prompt in the queue can have started a turn that asks something, so the check runs here, right before typing.
+      // AskUserQuestion's typed answer field echoes text like the prompt box, and the Enter would answer it.
+      await this.options.watch.check();
+      return !this.isAskingInTerminal(hostSession) && typePrompt({ session: hostSession, signal }, prompt, probeWaitMs);
     });
   }
 

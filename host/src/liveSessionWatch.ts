@@ -19,6 +19,7 @@ interface ClaudeProcessFile {
   status: LiveStatus;
   // Claude also has states between a running turn and a finished one, such as waiting for an answer.
   isAtRest: boolean;
+  isAsking: boolean;
 }
 
 // Reads what each CLI writes about itself, and starts none of them.
@@ -31,6 +32,7 @@ export class LiveSessionWatch {
   private currentIdByHostedId = new Map<string, string>();
   private readyIds: string[] = [];
   private activeIds = new Set<string>();
+  private askingIds = new Set<string>();
   private readonly finishedAtMs = new Map<string, number>();
   private running: Promise<void> | undefined;
 
@@ -48,6 +50,11 @@ export class LiveSessionWatch {
 
   statusOf(sessionId: string): LiveStatus | undefined {
     return this.statuses.get(sessionId);
+  }
+
+  // Claude asks something in its terminal, which the phone may not see.
+  isAsking(sessionId: string): boolean {
+    return this.askingIds.has(sessionId);
   }
 
   isReady(sessionId: string): boolean {
@@ -91,6 +98,7 @@ export class LiveSessionWatch {
     const transitions = liveTransitions(this.statuses, statuses);
     this.readyIds = nextReadyIds({ readyIds: this.readyIds, transitions, currentStatuses: statuses, focusedSessionId: undefined });
     this.statuses = statuses;
+    this.askingIds = new Set(claudeProcesses.filter(({ isAsking }) => isAsking).map(({ sessionId }) => sessionId));
     const unrestedIds = claudeProcesses.filter(({ isAtRest }) => !isAtRest).map(({ sessionId }) => sessionId);
     this.followTurns(new Set([...unrestedIds, ...[...statuses].filter(([, status]) => status === "busy").map(([sessionId]) => sessionId)]));
   }
@@ -116,6 +124,7 @@ export class LiveSessionWatch {
       sessionId,
       status: status === "busy" ? "busy" : "idle",
       isAtRest: status === undefined || status === "idle",
+      isAsking: status === "waiting",
     }));
   }
 

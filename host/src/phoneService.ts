@@ -27,7 +27,7 @@ import { CompactionWatch, ContextReader } from "./sessionActivity";
 import { SessionRemovals } from "./sessionRemovals";
 import { SidebarGroups } from "./sidebarGroups";
 import { AskContent, GroupEdit, HostedSession, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
-import { PhoneAccess, SessionHost } from "./sessionHost";
+import { askKindName, PhoneAccess, SessionHost } from "./sessionHost";
 import { findTailscale, TailnetLink, TailscaleCommand } from "./tailnetLink";
 import { TakeOvers } from "./takeOvers";
 import { TrustQuestions } from "./trustQuestions";
@@ -166,22 +166,22 @@ export class PhoneService implements PhoneAccess {
       isPhoneConnected: () => this.link !== undefined && this.phones.count > 0 && (this.server?.liveCount ?? 0) > 0,
       canNotifyPhone: () => this.link?.state.kind === "open" && this.notices.canReachPhone,
       notifyPhones: (sessionId) => this.notify("needsAnswer", sessionId),
-      sessionIdOf: (session) => {
-        const hosted = session.describe();
-        return hosted === undefined ? "" : this.watch.currentIdOf(hosted);
-      },
+      sessionIdOf: (session) => this.phoneIdOf(session),
       onChange: () => {
         this.server?.push({ type: "asks", asks: this.asks.list() });
         this.pushSessions();
       },
-      onClosed: (closed) => this.server?.push({ type: "askClosed", ...closed }),
+      onClosed: (closed, content) => {
+        this.server?.push({ type: "askClosed", ...closed });
+        this.options.log(`session ${closed.sessionId || "?"}: the ${askKindName(content)} closed: ${closed.outcome}`);
+      },
     });
     this.trustQuestions = new TrustQuestions({
       hostedSessions: () => host.hostedSessions(),
       sessionOf: (sessionId) => host.sessionOf(sessionId),
       hasClaudeStarted: (hosted) => this.watch.statusOf(this.watch.currentIdOf(hosted)) !== undefined,
       isInFront: (session) => host.isInFront(session),
-      hold: (session, content) => this.asks.hold(session, content),
+      hold: (session, content) => this.holdAsk(session, content),
       log: options.log,
     });
     const transcripts = new TranscriptFiles(homes);
@@ -326,7 +326,22 @@ export class PhoneService implements PhoneAccess {
   }
 
   holdAsk(session: HostSession, content: AskContent): HeldAsk | undefined {
-    return this.asks.hold(session, content);
+    const held = this.asks.hold(session, content);
+    if (held === undefined) {
+      this.noteAskLeft(session, content, this.asks.whyNotHeld(session));
+    } else {
+      this.options.log(`session ${this.phoneIdOf(session) || "?"}: a ${askKindName(content)} was held for the phones`);
+    }
+    return held;
+  }
+
+  noteAskLeft(session: HostSession, content: AskContent, reason: string): void {
+    this.options.log(`session ${this.phoneIdOf(session) || "?"}: a ${askKindName(content)} was left to the terminal: ${reason}`);
+  }
+
+  private phoneIdOf(session: HostSession): string {
+    const hosted = session.describe();
+    return hosted === undefined ? "" : this.watch.currentIdOf(hosted);
   }
 
   releaseAsks(session: HostSession, outcome: AskOutcome): void {
