@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatMessage } from "../src/phoneProtocol";
+import { PhoneSessions } from "../src/phoneSessions";
 import { Phone, PhoneRig } from "./phoneRig";
 import { waitUntil } from "./testTerminal";
 
@@ -68,6 +69,27 @@ describe("files in the chat", () => {
     const { messages } = await socket.sees("messages");
     const second = path.join(elsewhere, "frames", "variant_2.png");
     expect(messages[0].files).toEqual([{ path: second, name: "variant_2.png", kind: "image", sizeBytes: IMAGE_BYTES.length, modifiedAtMs: modifiedAtMsOf(second) }]);
+  });
+
+  it("know the folders named before a saved cursor, after a host restart", async () => {
+    const first = writeFile(path.join(elsewhere, "frames", "v1.png"), IMAGE_BYTES);
+    writeFile(path.join(elsewhere, "frames", "v2.png"), IMAGE_BYTES);
+    rig.writeClaudeTranscript(sessionId, [assistantRecord([{ type: "text", text: `Saved ${first}` }])]);
+    const { after } = (await phone.get(`/v1/sessions/${sessionId}/messages`)).body;
+    await rig.stopHost();
+    await rig.startHost();
+    await waitUntil(async () => (await rig.status()).phoneLink?.kind === "open", "the port to open again");
+    const socket = await phone.live();
+    socket.send({ type: "watchChat", sessionId, after });
+    rig.writeClaudeTranscript(sessionId, [assistantRecord([{ type: "text", text: "and v2.png" }])]);
+    const { messages } = await socket.sees("messages");
+    expect(messages[0].files).toMatchObject([{ path: path.join(elsewhere, "frames", "v2.png") }]);
+  });
+
+  it("share one session's files between two first reads", async () => {
+    const { sessions } = rig.phones as unknown as { sessions: PhoneSessions };
+    const [one, other] = await Promise.all([sessions.filesOf(sessionId), sessions.filesOf(sessionId)]);
+    expect(one).toBe(other);
   });
 
   it("name a file that was made between two live messages", async () => {

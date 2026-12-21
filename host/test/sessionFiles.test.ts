@@ -115,6 +115,14 @@ describe("mentions", () => {
       expect([shape, timeMs < 500]).toEqual([shape, true]);
     }
   });
+
+  it("stops reading a text after 40 different paths", () => {
+    const text = Array.from({ length: 5_400 }, (_, index) => `f${index}.png`).join(" ");
+    const startedAt = performance.now();
+    const mentions = mentionsInText(text, "win32");
+    expect(performance.now() - startedAt).toBeLessThan(50);
+    expect(mentions.map(({ path: mentioned }) => mentioned)).toEqual(Array.from({ length: 40 }, (_, index) => `f${index}.png`));
+  });
 });
 
 describe("refused files", () => {
@@ -124,6 +132,13 @@ describe("refused files", () => {
     const revised = ["prod.env", ".envrc", ".claude.json", "auth.json", "hosts.yml", ".pypirc", ".pgpass", "vault.kdbx", "main.tfstate", "main.tfstate.backup", "known_hosts", "authorized_keys"];
     for (const name of [...refused, ...alsoRefused, ...revised]) {
       expect([name, isRefusedName(name)]).toEqual([name, true]);
+    }
+    for (const name of ["secret.json", "credentials.yml", "Secret.yaml", "app-secrets.toml", "secret.ini", "secret.txt", "secret.xml", "credentials.properties", "credentials"]) {
+      expect([name, isRefusedName(name)]).toEqual([name, true]);
+    }
+    expect(isRefusedPath(path.join("C:", "app", "secrets", "Store.kt"))).toBe(true);
+    for (const name of ["SecretStore.kt", "CredentialsProvider.java", "secrets.ts", "secret_view.tsx", "credentials.py", "Secret.gd", "secret.h"]) {
+      expect([name, isRefusedName(name)]).toEqual([name, false]);
     }
     for (const name of ["env.ts", "keys.md", "readme.md", "service-account.md", "credential.ts"]) {
       expect([name, isRefusedName(name)]).toEqual([name, false]);
@@ -217,9 +232,11 @@ describe("a session's files", () => {
   });
 
   it("gives the newest messages the lookups first, and the oldest go without files when they run out", async () => {
-    writeFile(path.join(folder, "target.png"));
-    const missingNames = (messageIndex: number): string => Array.from({ length: 39 }, (_, index) => `missing${messageIndex}-${index}.png`).join(" ");
-    const messages = Array.from({ length: 30 }, (_, index) => ({ ...assistant(`${missingNames(index)} target.png`), id: `${(index + 1) * 100}.0` }));
+    const missingPaths = (messageIndex: number): string => Array.from({ length: 39 }, (_, index) => `missing/m${messageIndex}-${index}.png`).join(" ");
+    const messages = Array.from({ length: 30 }, (_, index) => {
+      writeFile(path.join(folder, `target${index}.png`));
+      return { ...assistant(`${missingPaths(index)} target${index}.png`), id: `${(index + 1) * 100}.0` };
+    });
     const read = await files.withFiles(messages);
     const withFilesCount = read.filter((message) => "files" in message).length;
     expect(read.at(-1)).toHaveProperty("files");
@@ -241,6 +258,40 @@ describe("a session's files", () => {
     expect(before[1]).toMatchObject({ files: [{ path: path.join(newerDir, "a.png") }] });
     expect(after[1]).toMatchObject({ files: [{ path: path.join(newerDir, "a.png") }] });
     expect(olderName).toMatchObject({ files: [{ path: path.join(olderDir, "a.png") }] });
+  });
+
+  it("still names an older message's files when newer ones are full of words like Node.js", async () => {
+    const knownDirs = Array.from({ length: 50 }, (_, index) => path.join(elsewhere, `dir${index}`));
+    const named = knownDirs.map((dir, index) => ({ ...assistant(writeFile(path.join(dir, "seen.txt"))), id: `${index + 1}.0` }));
+    // docs/rel.md teaches a 51st folder, so dir1 is the oldest one still among the 50.
+    writeFile(path.join(knownDirs[1], "old.png"));
+    writeFile(path.join(folder, "docs", "rel.md"));
+    const older = { ...assistant("See old.png and docs/rel.md"), id: "100.0" };
+    const words = (messageIndex: number): string => Array.from({ length: 30 }, (_, index) => `Mod${messageIndex}x${index}.js`).join(" ");
+    const newer = Array.from({ length: 10 }, (_, index) => ({ ...assistant(`Node.js path.join fs.stat ${words(index)}`), id: `${200 + index}.0` }));
+    const read = await files.withFiles([...named, older, ...newer]);
+    expect(read[50]).toMatchObject({ files: [{ path: path.join(knownDirs[1], "old.png") }, { path: path.join(folder, "docs", "rel.md") }] });
+  });
+
+  it("learns a folder reached through the session's folder", async () => {
+    writeFile(path.join(folder, "out", "frames", "v1.png"));
+    const v2 = writeFile(path.join(folder, "out", "frames", "v2.png"));
+    const read = await files.withFiles([
+      { ...assistant("Wrote out/frames/v1.png"), id: "1.0" },
+      { ...assistant("and v2.png"), id: "2.0" },
+    ]);
+    expect(read[1]).toMatchObject({ files: [{ path: v2 }] });
+  });
+
+  it("forgets folders when the transcript is replaced, and keeps what it gave", async () => {
+    const shot = writeFile(path.join(elsewhere, "frames", "shot.png"));
+    writeFile(path.join(elsewhere, "frames", "next.png"));
+    await files.withFiles([{ ...assistant(shot), id: "1.0" }], "aaaaaaaa");
+    const [sameFile] = await files.withFiles([{ ...assistant("next.png"), id: "2.0" }], "aaaaaaaa");
+    const [replaced] = await files.withFiles([{ ...assistant("next.png"), id: "3.0" }], "bbbbbbbb");
+    expect(sameFile).toHaveProperty("files");
+    expect(replaced).not.toHaveProperty("files");
+    expect((await files.servableFile(shot)).name).toBe("shot.png");
   });
 
   it("names files in Codex and Antigravity messages", async () => {

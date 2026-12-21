@@ -42,6 +42,7 @@ const MAX_NAME_CHARS = 100;
 const MAX_FIRST_PROMPT_CHARS = 8_000;
 const MAX_PROMPT_CHARS = 100_000;
 const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
+const FOLDER_RETRY_MS = 5_000;
 const NEW_SESSION_TITLES: Record<PhoneAi, string> = { claude: "New session", codex: "GPT", agy: "Antigravity" };
 
 export interface PhoneSessionsOptions {
@@ -106,6 +107,7 @@ export function promptFrom(value: unknown, maxChars = MAX_PROMPT_CHARS): string 
 export class PhoneSessions {
   private readonly typingBySession = new Map<HostSession, Promise<unknown>>();
   private readonly filesBySession = new Map<string, Promise<SessionFiles>>();
+  private readonly folderRetryAtMsBySession = new Map<string, number>();
 
   constructor(private readonly options: PhoneSessionsOptions) {}
 
@@ -164,6 +166,10 @@ export class PhoneSessions {
     const files = await known;
     if (session.folder !== null) {
       files.folder = localFolderOf(session.folder);
+    } else if (files.folder === undefined && Date.now() >= (this.folderRetryAtMsBySession.get(session.sessionId) ?? 0)) {
+      // A new chat writes its folder only with its first lines.
+      this.folderRetryAtMsBySession.set(session.sessionId, Date.now() + FOLDER_RETRY_MS);
+      files.folder = localFolderOf(await this.transcriptFolderOf(session).catch(() => undefined));
     }
     return files;
   }
@@ -172,6 +178,7 @@ export class PhoneSessions {
     for (const sessionId of this.filesBySession.keys()) {
       if (this.options.isRemoved(sessionId)) {
         this.filesBySession.delete(sessionId);
+        this.folderRetryAtMsBySession.delete(sessionId);
       }
     }
   }

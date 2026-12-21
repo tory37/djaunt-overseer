@@ -8,6 +8,10 @@ export const MAX_FILES_PER_MESSAGE = 12;
 // Enough for a page of messages that name files, small enough that a page never waits long on the disk.
 export const MAX_LOOKUPS_PER_BATCH = 500;
 const MAX_RECENT_DIRS = 50;
+// A folder with more names is looked into one name at a time instead.
+const MAX_NAMES_PER_READ_FOLDER = 10_000;
+// Lookups one message may spend on folders other than the session's, for paths such as a/b.png.
+const MAX_FOLDER_TRIES_PER_MESSAGE = 60;
 const MAX_DIR_SIGHTINGS = 2_000;
 const MAX_MENTIONS_PER_MESSAGE = 40;
 // No path a chat names is longer, and a longer word would only cost time.
@@ -43,12 +47,13 @@ const REFUSED_NAMES = [
   /^id_(rsa|ed25519|ecdsa)/i,
   /^\.(npmrc|netrc|git-credentials|envrc|pypirc|pgpass)$/i,
   /^(\.claude\.json|auth\.json|hosts\.yml|known_hosts|authorized_keys)$/i,
-  /^credentials/i,
-  /secret/i,
   /service-account.*\.json$/i,
   /^google-services\.json$/i,
   /^\.credentials\.json$/i,
 ];
+// Refused unless the file is source code, such as SecretStore.kt or CredentialsProvider.java.
+const REFUSED_NAMES_EXCEPT_SOURCE = [/^credentials/i, /secret/i];
+const SOURCE_CODE_EXTENSIONS = new Set(["kt", "java", "ts", "tsx", "js", "jsx", "py", "rs", "go", "cs", "cpp", "c", "h", "swift", "rb", "php", "dart", "gd"]);
 const GIT_FOLDER = ".git";
 const REFUSED_FOLDERS = new Set([
   ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".overseer-mobile", GIT_FOLDER, "secrets", ".secrets", "gcloud", ".password-store",
@@ -106,6 +111,8 @@ interface MessagePlan {
   position: TranscriptPosition;
   mentions: PathMention[];
   foundByMentionIndex: Map<number, FoundReference>;
+  // Found in the session's folder, file or not, so no other folder is tried.
+  settledMentionIndexes: Set<number>;
 }
 
 function extensionOf(name: string): string {
@@ -129,7 +136,8 @@ export function hasStreamColon(filePath: string, platform: NodeJS.Platform = pro
 }
 
 export function isRefusedName(name: string): boolean {
-  return REFUSED_NAMES.some((pattern) => pattern.test(name));
+  const isSourceCode = SOURCE_CODE_EXTENSIONS.has(extensionOf(name));
+  return REFUSED_NAMES.some((pattern) => pattern.test(name)) || (!isSourceCode && REFUSED_NAMES_EXCEPT_SOURCE.some((pattern) => pattern.test(name)));
 }
 
 function foldersOf(filePath: string): string[] {
@@ -281,29 +289,43 @@ export function mentionOf(raw: string, platform: NodeJS.Platform = process.platf
   return isExact || isPathLike || isBareName ? { isAbsolute: false, path: relative } : undefined;
 }
 
-function uniqueMentions(mentions: (PathMention | undefined)[]): PathMention[] {
-  const unique = new Map<string, PathMention>();
-  for (const mention of mentions) {
-    if (mention !== undefined && !unique.has(mention.path)) {
-      unique.set(mention.path, mention);
+// Each path once, in the order of first mention, and no more than a message can use.
+class MentionList {
+  private readonly mentionByPath = new Map<string, PathMention>();
+
+  get isFull(): boolean {
+    return this.mentionByPath.size >= MAX_MENTIONS_PER_MESSAGE;
+  }
+
+  add(mention: PathMention | undefined): void {
+    if (mention !== undefined && !this.isFull && !this.mentionByPath.has(mention.path)) {
+      this.mentionByPath.set(mention.path, mention);
     }
   }
-  return [...unique.values()].slice(0, MAX_MENTIONS_PER_MESSAGE);
+
+  get mentions(): PathMention[] {
+    return [...this.mentionByPath.values()];
+  }
 }
 
 export function mentionsInText(text: string, platform: NodeJS.Platform = process.platform): PathMention[] {
-  const mentions: (PathMention | undefined)[] = [];
+  const list = new MentionList();
   for (const [, span, word] of text.matchAll(SPAN_OR_WORD)) {
+    if (list.isFull) {
+      break;
+    }
     if (span === undefined) {
-      mentions.push(mentionOf(word, platform));
+      list.add(mentionOf(word, platform));
     } else if (span.length <= MAX_WORD_CHARS) {
       // A span can be a command that names a file, but the words of an absolute path with spaces name nothing.
       const whole = mentionOf(span, platform);
-      const spanWords = whole?.isAbsolute === true ? [] : span.split(/\s+/).map((spanWord) => mentionOf(spanWord, platform));
-      mentions.push(whole, ...spanWords);
+      list.add(whole);
+      if (whole?.isAbsolute !== true) {
+        span.split(/\s+/).forEach((spanWord) => list.add(mentionOf(spanWord, platform)));
+      }
     }
   }
-  return uniqueMentions(mentions);
+  return list.mentions;
 }
 
 export function mentionsInToolInput(input: string, platform: NodeJS.Platform = process.platform): PathMention[] {
@@ -314,7 +336,9 @@ export function mentionsInToolInput(input: string, platform: NodeJS.Platform = p
       return "";
     }
   });
-  return uniqueMentions(values.map((value) => mentionOf(value, platform, true)));
+  const list = new MentionList();
+  values.forEach((value) => list.add(mentionOf(value, platform, true)));
+  return list.mentions;
 }
 
 function mentionsOf(message: ChatMessage): PathMention[] {
@@ -334,26 +358,47 @@ function comparePositions(one: TranscriptPosition, other: TranscriptPosition): n
 }
 
 // One batch of messages looks a path up once, and at most MAX_LOOKUPS_PER_BATCH paths. The next batch looks again, so it sees new files.
+// A folder's names are read once, so a bare name that isn't there costs nothing more. What is already known stays usable once the lookups run out.
 class BatchLookups {
   private readonly foundByKey = new Map<string, FoundPath | undefined>();
+  private readonly namesByFolderKey = new Map<string, Map<string, string> | undefined>();
   private lookupsLeft = MAX_LOOKUPS_PER_BATCH;
-
-  get isSpent(): boolean {
-    return this.lookupsLeft <= 0;
-  }
 
   async find(filePath: string): Promise<FoundPath | undefined> {
     const key = pathKey(filePath);
     if (this.foundByKey.has(key)) {
       return this.foundByKey.get(key);
     }
-    if (this.isSpent) {
+    if (!this.take()) {
       return undefined;
     }
-    this.lookupsLeft -= 1;
     const found = await lookUp(filePath);
     this.foundByKey.set(key, found);
     return found;
+  }
+
+  // The on-disk name for each name key, or undefined when the folder can't be read whole.
+  async namesIn(folder: string): Promise<Map<string, string> | undefined> {
+    const key = pathKey(folder);
+    if (this.namesByFolderKey.has(key)) {
+      return this.namesByFolderKey.get(key);
+    }
+    if (!this.take()) {
+      return undefined;
+    }
+    const names = isLocalPath(folder) ? await fs.promises.readdir(folder).catch(() => undefined) : undefined;
+    const isReadable = names !== undefined && names.length <= MAX_NAMES_PER_READ_FOLDER;
+    const nameByKey = isReadable ? new Map(names.map((name) => [pathKey(name), name])) : undefined;
+    this.namesByFolderKey.set(key, nameByKey);
+    return nameByKey;
+  }
+
+  private take(): boolean {
+    if (this.lookupsLeft <= 0) {
+      return false;
+    }
+    this.lookupsLeft -= 1;
+    return true;
   }
 }
 
@@ -414,23 +459,34 @@ export class SessionFiles {
   private readonly dirSightings: DirSighting[] = [];
   private readonly givenRealKeys = new Set<string>();
 
+  private transcriptTag: string | undefined;
+
   constructor(public folder: string | undefined, private readonly hostFolder: string) {}
 
-  // The newest messages get the lookups first, and absolute paths are resolved before names that need the folders they teach.
-  async withFiles(messages: ChatMessage[]): Promise<ChatMessage[]> {
+  // The newest messages get the lookups first. Each pass teaches folders to the next: absolute paths, then the session's folder, then the folders named.
+  // Positions belong to one transcript file, so a replaced one starts without folders. What a phone was given stays given.
+  async withFiles(messages: ChatMessage[], transcriptTag?: string): Promise<ChatMessage[]> {
+    if (transcriptTag !== undefined && this.transcriptTag !== undefined && transcriptTag !== this.transcriptTag) {
+      this.dirSightings.length = 0;
+    }
+    this.transcriptTag = transcriptTag ?? this.transcriptTag;
     const lookups = new BatchLookups();
     const plans: MessagePlan[] = messages.map((message) => ({
       message,
       position: positionOf(message),
       mentions: message.kind === "toolResult" ? [] : mentionsOf(message),
       foundByMentionIndex: new Map(),
+      settledMentionIndexes: new Set(),
     }));
     const newestFirst = [...plans].reverse();
     for (const plan of newestFirst) {
       await this.resolveAbsolute(plan, lookups);
     }
     for (const plan of newestFirst) {
-      await this.resolveRelative(plan, lookups);
+      await this.resolveInSessionFolder(plan, lookups);
+    }
+    for (const plan of newestFirst) {
+      await this.resolveInKnownFolders(plan, lookups);
     }
     return plans.map((plan) => this.withReferences(plan));
   }
@@ -502,7 +558,7 @@ export class SessionFiles {
 
   private async resolveAbsolute(plan: MessagePlan, lookups: BatchLookups): Promise<void> {
     for (const [mentionIndex, mention] of plan.mentions.entries()) {
-      if (lookups.isSpent || uniqueFoundBefore(plan, plan.mentions.length) >= MAX_FILES_PER_MESSAGE) {
+      if (uniqueFoundBefore(plan, plan.mentions.length) >= MAX_FILES_PER_MESSAGE) {
         return;
       }
       if (!mention.isAbsolute) {
@@ -516,29 +572,77 @@ export class SessionFiles {
     }
   }
 
-  // The first folder that has it wins: the session's folder, then those named last before this message.
-  private async resolveRelative(plan: MessagePlan, lookups: BatchLookups): Promise<void> {
-    const relativeMentions = [...plan.mentions.entries()].filter(([, mention]) => !mention.isAbsolute);
-    if (relativeMentions.length === 0) {
+  // Only the session's folder teaches folders here, so what a page learns doesn't depend on which page was read first.
+  private async resolveInSessionFolder(plan: MessagePlan, lookups: BatchLookups): Promise<void> {
+    if (this.folder === undefined) {
       return;
     }
-    const bases = [this.folder, ...this.dirsUpTo(plan.position)].filter((base) => base !== undefined);
-    for (const [mentionIndex, mention] of relativeMentions) {
+    for (const [mentionIndex, mention] of plan.mentions.entries()) {
+      if (uniqueFoundBefore(plan, mentionIndex) >= MAX_FILES_PER_MESSAGE) {
+        return;
+      }
+      if (mention.isAbsolute) {
+        continue;
+      }
+      const resolved = await this.findIn(this.folder, mention, lookups);
+      if (resolved !== undefined) {
+        plan.settledMentionIndexes.add(mentionIndex);
+        this.learnDir(resolved.found.isFolder ? resolved.filePath : path.dirname(resolved.filePath), plan.position);
+        await this.keepReference(plan, mentionIndex, resolved.filePath, resolved.found);
+      }
+    }
+  }
+
+  // The first folder that has it wins, newest named first, before this message.
+  private async resolveInKnownFolders(plan: MessagePlan, lookups: BatchLookups): Promise<void> {
+    const unsettled = [...plan.mentions.entries()].filter(([index, mention]) => !mention.isAbsolute && !plan.settledMentionIndexes.has(index));
+    if (unsettled.length === 0) {
+      return;
+    }
+    const sessionFolderKey = this.folder === undefined ? undefined : pathKey(this.folder);
+    const bases = this.dirsUpTo(plan.position).filter((base) => pathKey(base) !== sessionFolderKey);
+    const folderTries = { left: MAX_FOLDER_TRIES_PER_MESSAGE };
+    for (const [mentionIndex, mention] of unsettled) {
       if (uniqueFoundBefore(plan, mentionIndex) >= MAX_FILES_PER_MESSAGE) {
         return;
       }
       for (const base of bases) {
-        if (lookups.isSpent) {
-          return;
-        }
-        const filePath = path.resolve(base, mention.path);
-        const found = await lookups.find(filePath);
-        if (found !== undefined) {
-          await this.keepReference(plan, mentionIndex, filePath, found);
+        const resolved = await this.findIn(base, mention, lookups, folderTries);
+        if (resolved !== undefined) {
+          await this.keepReference(plan, mentionIndex, resolved.filePath, resolved.found);
           break;
         }
       }
     }
+  }
+
+  // A bare name is matched against the folder's names, so a word such as Node.js that names nothing costs no lookup.
+  private async findIn(
+    base: string,
+    mention: PathMention,
+    lookups: BatchLookups,
+    folderTries?: { left: number },
+  ): Promise<{ filePath: string; found: FoundPath } | undefined> {
+    const isBareName = !/[\\/]/.test(mention.path);
+    const names = isBareName ? await lookups.namesIn(base) : undefined;
+    if (names !== undefined) {
+      const onDiskName = names.get(pathKey(mention.path));
+      if (onDiskName === undefined) {
+        return undefined;
+      }
+      const filePath = path.join(base, onDiskName);
+      const found = await lookups.find(filePath);
+      return found === undefined ? undefined : { filePath, found };
+    }
+    if (folderTries !== undefined) {
+      if (folderTries.left <= 0) {
+        return undefined;
+      }
+      folderTries.left -= 1;
+    }
+    const filePath = path.resolve(base, mention.path);
+    const found = await lookups.find(filePath);
+    return found === undefined ? undefined : { filePath, found };
   }
 
   private async keepReference(plan: MessagePlan, mentionIndex: number, filePath: string, found: FoundPath): Promise<void> {

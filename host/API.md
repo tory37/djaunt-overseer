@@ -202,7 +202,7 @@ A phone can read the files a session's chat names (`files` in "Chat messages") a
 
 Refused files are never named, listed or sent:
 
-- By name, without case: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.ppk`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials*`, `*secret*`, `*service-account*.json`, `google-services.json`, `.credentials.json`, `*.env`, `.envrc`, `.claude.json`, `auth.json`, `hosts.yml`, `.pypirc`, `.pgpass`, `*.kdbx`, `*.tfstate`, `*.tfstate.*`, `known_hosts`, `authorized_keys`.
+- By name, without case: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.ppk`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials*` and `*secret*` (except source code: kt, java, ts, tsx, js, jsx, py, rs, go, cs, cpp, c, h, swift, rb, php, dart, gd), `*service-account*.json`, `google-services.json`, `.credentials.json`, `*.env`, `.envrc`, `.claude.json`, `auth.json`, `hosts.yml`, `.pypirc`, `.pgpass`, `*.kdbx`, `*.tfstate`, `*.tfstate.*`, `known_hosts`, `authorized_keys`.
 - By any folder in the path: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.overseer-mobile`, `.git`, `secrets`, `.secrets`, `gcloud`, `.password-store`, and the host's data directory.
 - Network paths, and on Windows any path with a `:` after the drive (a file's stream, such as `::$DATA`).
 
@@ -325,8 +325,10 @@ Every message has `id` (unique in its session, and stable) and `atMs` (or `null`
 - `path` is absolute, in the computer's own form. Read the file with it (see "Reading files").
 - `kind`: `image` (png, jpg, jpeg, gif, webp, bmp), `text` (source, config, logs, csv, Markdown and other text, or no extension, under 1 MB and no NUL byte in its first 8 KB), or `other`.
 - Up to 12, in the order the message names them, each once. Only files that existed when the host read the message, and are not refused. Each page and each live batch looks again, so a file made later shows on the next message that names it.
-- From a `toolCall`: its `file_path`, `path`, `notebook_path` and `AbsolutePath`. From `assistant` text: absolute paths (also `/c/...`), paths relative to the session's folder, also in backticks and Markdown links, and file names with an extension. A relative path or a name is looked for in the session's folder, then in the 50 folders the chat named last before that message, by absolute path. Reading an older page never changes what a newer message names.
-- A page looks up at most 500 paths, newest messages first. When that runs out, older messages on the page come without `files`; they get them when read again in a smaller page.
+- From a `toolCall`: its `file_path`, `path`, `notebook_path` and `AbsolutePath`. From `assistant` text: absolute paths (also `/c/...`), paths relative to the session's folder, also in backticks and Markdown links, and file names with an extension. A relative path or a name is looked for in the session's folder, then in the 50 folders the chat named last before that message: by absolute path, or by a path that was found in the session's folder. Reading an older page never changes what a newer message names. A replaced transcript starts with no folders; files already given stay readable.
+- A page looks up at most 500 paths, newest messages first; a folder's names count once, so a word such as `Node.js` that names no file costs nothing more. When that runs out, older messages on the page come without `files`; they get them when read again in a smaller page.
+- `watchChat` with a saved `after` first reads the page before it, so the live chat knows the folders named earlier, also after the host restarted.
+- A text is read up to its 40th different path.
 - `modifiedAtMs`: whole milliseconds. A file's version is `sizeBytes` plus `modifiedAtMs`; the file request answers with the real one in `Content-Length` and `X-File-Modified-Ms`.
 
 Show a call and the result with the same `callId` as one collapsed row. A result can be on a later page than its call, and a call without one is still running or was interrupted. `isTruncated: true` means the host cut the text. `assistant` text is Markdown. Messages arrive when the AI has written them, not word by word. Skip a `kind` you don't know.
