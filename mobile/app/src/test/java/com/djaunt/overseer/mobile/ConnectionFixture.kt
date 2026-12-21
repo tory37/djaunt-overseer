@@ -23,12 +23,13 @@ class ConnectionFixture(private val test: TestScope, private val dir: File, isPa
     val pcId: String? = if (isPaired) store.add(testHost(), PairAnswer("phone-1", "token", "PC", 1)).id else null
     var phoneNowMs = 42L
     val fileCache = FileCache(dir.resolve("files"), dir.resolve("shared"), diskDispatcher = UnconfinedTestDispatcher(test.testScheduler))
+    var onRevoked: suspend () -> Unit = fileCache::clear
     val connection = HostConnection(
         store,
         apiOf = { pc -> api.takeIf { store.tokenOf(pc.id) != null } },
         isActive = isActive,
         isTailscaleOn = isTailscaleOn,
-        onRevoked = fileCache::clear,
+        onRevoked = { onRevoked() },
         scope = test.backgroundScope,
         delays = ReconnectDelays(firstMs = 1_000, longestMs = 30_000),
         nowMs = { phoneNowMs },

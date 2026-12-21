@@ -4,7 +4,6 @@ import com.djaunt.overseer.mobile.api.FileVersion
 import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import java.io.File
-import java.io.IOException
 import java.io.RandomAccessFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -163,7 +162,7 @@ class FileCacheTest {
                 1_000
             }
         }
-        assertTrue(result.exceptionOrNull() is IOException)
+        assertEquals(HostFailure.FileCleared, (result.exceptionOrNull() as HostException).failure)
         assertEquals(emptyList<String>(), folder.root.resolve("files").list().orEmpty().toList())
     }
 

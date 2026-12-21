@@ -14,7 +14,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import org.commonmark.ext.gfm.tables.TableBlock
+import org.commonmark.node.Link
 import org.commonmark.node.Paragraph
+import org.commonmark.node.Text
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -30,7 +32,7 @@ private fun emphasis(levels: Int) = "*a ".repeat(levels) + "x" + "*".repeat(leve
 
 private fun lists(levels: Int) = (0 until levels).joinToString("\n") { "  ".repeat(it) + "- item$it" }
 
-private fun table(columns: Int) = listOf("h", "-", "c").joinToString("\n") { cell -> "|" + "$cell|".repeat(columns) }
+private fun table(columns: Int, rows: Int = 1) = (listOf("h", "-") + List(rows) { "c" }).joinToString("\n") { cell -> "|" + "$cell|".repeat(columns) }
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "w412dp-h915dp")
@@ -88,7 +90,6 @@ class MarkdownLimitsTest {
 
     @Test
     fun levelsAddUpOverQuotesListsAndStyles() {
-        fun isPlain(source: String) = MarkdownDocuments().get(source)!!.firstChild is Paragraph
         val mixed = { quotes: Int, styles: Int -> "> ".repeat(quotes) + "- " + "*a ".repeat(styles) + "x" + "*".repeat(styles) }
         assertTrue(!isPlain(mixed(8, 7)))
         assertTrue(isPlain(mixed(8, 8)))
@@ -101,6 +102,46 @@ class MarkdownLimitsTest {
         assertTrue(documents.get(manyShallow)!!.lastChild is TableBlock)
         val quotedWideTable = table(MAX_TABLE_COLUMNS + 1).lines().joinToString("\n") { "> $it" }
         assertTrue(documents.get(quotedWideTable)!!.firstChild is Paragraph)
+    }
+
+    private fun isPlain(source: String) = MarkdownDocuments().get(source)!!.let { it.firstChild is Paragraph && it.firstChild === it.lastChild }
+
+    @Test
+    fun aWideAndTallTableStopsBeforeItsCellsFillTheMemory() =
+        assertTrue(isPlain("a|".repeat(8_000) + "\n" + "-|".repeat(8_000) + "\n" + "a|\n".repeat(10_000)))
+
+    @Test
+    fun aTableOfShortRowsCountsTheCellsThatFillIt() = assertTrue(isPlain(table(MAX_TABLE_COLUMNS) + "\n" + "a|\n".repeat(20_000)))
+
+    @Test
+    fun tooManyBlocksArePlain() {
+        for (block in listOf("***\n", "- a\n", "# a\n", "a\n\n", "> \n\n", "```\n```\n")) {
+            assertTrue(block, isPlain(block.repeat(MAX_DRAWN_PIECES + 1)))
+        }
+        assertTrue(isPlain(("<http://a.b> ".repeat(MAX_LINKS_IN_TEXT) + "\n\n").repeat(MAX_DRAWN_PIECES / MAX_LINKS_IN_TEXT)))
+    }
+
+    @Test
+    fun tooManyLinksInOneTextArePlain() {
+        val links = { count: Int -> "<http://a.b> ".repeat(count) }
+        assertTrue(MarkdownDocuments().get(links(MAX_LINKS_IN_TEXT + 1))!!.firstChild.firstChild is Text)
+        assertTrue(MarkdownDocuments().get(links(MAX_LINKS_IN_TEXT) + "\n\n" + links(MAX_LINKS_IN_TEXT))!!.firstChild.firstChild is Link)
+    }
+
+    @Test
+    fun aLongTableAndALongDocumentAreDrawn() {
+        assertTrue(MarkdownDocuments().get(table(6, rows = 300))!!.firstChild is TableBlock)
+        assertEquals(6 * 301, textsOf(table(6, rows = 300)).size)
+        val section = "## Part\n\nSome **words** with a [link](https://example.org).\n\n- one\n- two\n  - three\n\n```\ncode\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+        assertTrue(!isPlain(section.repeat(200)))
+    }
+
+    @Test
+    fun aDeepListWithManyBlankLinesStopsAtItsFirstLine() {
+        val source = "- ".repeat(5_000) + "x\n" + "\n".repeat(40_000)
+        val startNs = System.nanoTime()
+        assertTrue(isPlain(source))
+        assertTrue((System.nanoTime() - startNs) / 1_000_000 < 1_000)
     }
 
     @Test

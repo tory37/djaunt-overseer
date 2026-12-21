@@ -11,6 +11,7 @@ import java.net.UnknownHostException
 import java.util.concurrent.Executors
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
@@ -30,7 +31,7 @@ const val PC_ADDRESS = "100.101.102.103"
 fun testHost(port: Int = 47653) = HostAddress(PC_NAME, PC_ADDRESS, port)
 
 /** Sends everything to this computer, as the fake Tailscale does. */
-fun localClient() = HostClient(HostRouter(MutableStateFlow(FakeVpn()), isAllowed = { true }))
+fun localClient() = HostClient(HostRouter(MutableStateFlow(FakeVpn()), CoroutineScope(Dispatchers.Unconfined), isAllowed = { true }))
 
 /** By default every name is this computer, and everything goes. */
 class FakeVpn(

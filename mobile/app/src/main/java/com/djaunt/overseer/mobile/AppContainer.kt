@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.sync.Semaphore
 
 /** A session to show because the user tapped its notification. [isOtherPc]: its computer wasn't the selected one until now. */
@@ -59,8 +60,7 @@ class AppContainer(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val tailscale = TailscaleWatch(context)
-    private val router = HostRouter(tailscale.vpn)
-    private val client = HostClient(router)
+    private val client = HostClient(HostRouter(tailscale.vpn, scope + Dispatchers.IO))
     private val store = PairedPcStore(File(context.noBackupFilesDir, "paired-pcs.json"), TokenCipher())
     private val isInFront = MutableStateFlow(false)
 
@@ -90,10 +90,6 @@ class AppContainer(context: Context) {
         selectedApi = { store.state.value.selected?.let(::apiOf) },
         scope = scope,
     )
-
-    init {
-        scope.launch(Dispatchers.IO) { tailscale.vpn.collect { router.socketFactory.closeStranded() } }
-    }
 
     /** Call once, when the app starts. */
     fun followAppLifecycle() = ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

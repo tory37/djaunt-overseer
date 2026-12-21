@@ -25,6 +25,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowConnectivityManager
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.util.ReflectionHelpers
@@ -46,12 +50,23 @@ private fun linkOf(vararg routes: RouteInfo, address: String = "100.64.0.1") = L
     ReflectionHelpers.getField<MutableList<RouteInfo>>(this, "mRoutes").addAll(routes)
 }
 
-@RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class)
+/** Robolectric's own shadow keeps the callbacks for the default network and for any network in one set. */
+@Implements(ConnectivityManager::class)
+class DefaultCallbacksShadow : ShadowConnectivityManager() {
+    val defaultCallbacks = mutableSetOf<ConnectivityManager.NetworkCallback>()
+
+    @Implementation
+    override fun registerDefaultNetworkCallback(networkCallback: ConnectivityManager.NetworkCallback) {
+        defaultCallbacks += networkCallback
+        super.registerDefaultNetworkCallback(networkCallback)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)@Config(application = Application::class, shadows = [DefaultCallbacksShadow::class])
 class TailscaleWatchTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    private val shadow = shadowOf(connectivity)
+    private val shadow = Shadow.extract<DefaultCallbacksShadow>(connectivity)
     private val wifi: Network by lazy { requireNotNull(connectivity.activeNetwork) }
 
     @Before
@@ -67,7 +82,7 @@ class TailscaleWatchTest {
 
     private fun TailscaleWatch.isOnNow() = runBlocking { isOn.first() }
 
-    private fun becomeDefault(network: Network, transport: Int, link: LinkProperties) = shadow.networkCallbacks.forEach {
+    private fun becomeDefault(network: Network, transport: Int, link: LinkProperties) = shadow.defaultCallbacks.forEach {
         it.onAvailable(network)
         it.onCapabilitiesChanged(network, capabilitiesOf(transport))
         it.onLinkPropertiesChanged(network, link)
@@ -122,6 +137,13 @@ class TailscaleWatchTest {
         assertEquals(wifi.networkHandle, TailscaleWatch(context).vpn.value?.id)
         shadow.setLinkProperties(wifi, linkOf(address = "10.0.0.2"))
         assertNull(TailscaleWatch(context).vpn.value)
+    }
+
+    @Test
+    fun itListensToTheAppsDefaultNetworkOnly() {
+        TailscaleWatch(context)
+        assertEquals(1, shadow.defaultCallbacks.size)
+        assertEquals(shadow.defaultCallbacks, shadow.networkCallbacks)
     }
 
     @Test

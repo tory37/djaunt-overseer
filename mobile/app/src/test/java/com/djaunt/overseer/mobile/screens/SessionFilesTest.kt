@@ -4,12 +4,15 @@ import com.djaunt.overseer.mobile.FakeHostApi
 import com.djaunt.overseer.mobile.MainDispatcherRule
 import com.djaunt.overseer.mobile.api.FileKind
 import com.djaunt.overseer.mobile.api.FileReference
+import com.djaunt.overseer.mobile.api.HostApi
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.connection.FileCache
 import com.djaunt.overseer.mobile.refused
 import com.djaunt.overseer.mobile.sample.SampleData
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -100,6 +103,26 @@ class SessionFilesTest {
         val text = files.viewer.value.content as FileContent.Text
         assertEquals(TextLook.LongMarkdown, text.look)
         assertEquals(MAX_MARKDOWN_CHARS / 1000 + 1, text.lines.size)
+    }
+
+    @Test
+    fun filesClearedWhileOneLoadsOrIsSharedAreNotCalledAFullPhone() = runBlocking {
+        val file = SampleData.fileMarkdown
+        val cache = FileCache(folder.root.resolve("files"), folder.root.resolve("shared"), diskDispatcher = Dispatchers.Unconfined)
+        val storageFailures = listOf(HostException(HostFailure.PhoneStorageFull), IOException())
+        for (failure in storageFailures) {
+            val clearing = object : HostApi by api {
+                override suspend fun downloadFile(sessionId: String, path: String, into: File): Long? {
+                    cache.clear()
+                    throw failure
+                }
+            }
+            val files = SessionFilesViewModel("session", clearing, cache, { true }, Semaphore(1), diskDispatcher = Dispatchers.Unconfined)
+            files.open(file)
+            assertEquals(FileContent.Failed(HostFailure.FileCleared), files.viewer.value.content)
+        }
+        val shared = runCatching { files().shareableCopy(folder.root.resolve("files/gone"), "a.md") }
+        assertEquals(HostFailure.FileCleared, (shared.exceptionOrNull() as HostException).failure)
     }
 
     @Test

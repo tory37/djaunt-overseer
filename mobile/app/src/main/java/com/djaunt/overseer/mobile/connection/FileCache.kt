@@ -1,6 +1,8 @@
 package com.djaunt.overseer.mobile.connection
 
 import com.djaunt.overseer.mobile.api.FileVersion
+import com.djaunt.overseer.mobile.api.HostException
+import com.djaunt.overseer.mobile.api.HostFailure
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -58,7 +60,11 @@ class FileCache(
                 val copy = File(dir, key)
                 val known = if (copy.isFile) knownVersionsOf(key) else emptyList()
                 if (known.none { it.matches(wanted) }) {
-                    fetch(copy, known, wanted, clearCountAtStart, download)
+                    try {
+                        fetch(copy, known, wanted, clearCountAtStart, download)
+                    } catch (error: Exception) {
+                        throw if (clearCount != clearCountAtStart && isStorageFailure(error)) HostException(HostFailure.FileCleared, error) else error
+                    }
                 }
                 copy.setLastModified(now())
                 changeLock.withLock { trim(keep = copy) }
@@ -70,6 +76,7 @@ class FileCache(
     /** A copy under the file's own [name], so the app that gets it sees that name. */
     suspend fun shareableCopyOf(copy: File, name: String): File = withContext(diskDispatcher) {
         changeLock.withLock {
+            if (!copy.isFile) throw HostException(HostFailure.FileCleared)
             dropOldSharedCopies()
             val folder = File(sharedDir, copy.name)
             File(folder, shareableNameOf(name)).also {
@@ -144,6 +151,9 @@ class FileCache(
         }
     }
 }
+
+private fun isStorageFailure(error: Exception) =
+    error is IOException || (error as? HostException)?.failure == HostFailure.PhoneStorageFull
 
 /** An unknown time matches any, because an older computer never says it: then only the size tells. */
 private fun FileVersion.matches(wanted: FileVersion) =

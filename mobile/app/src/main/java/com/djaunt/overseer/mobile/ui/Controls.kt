@@ -218,13 +218,14 @@ private fun SheetBody(title: String, close: () -> Unit, content: @Composable Col
 
 fun HostFailure.messageForUser() = when (this) {
     HostFailure.Unreachable -> "PC unreachable. Wake your PC or check Tailscale."
-    HostFailure.TailscaleOff -> "No VPN connection. Turn on Tailscale to reconnect."
+    HostFailure.TailscaleOff -> "No VPN connection. Turn on Tailscale. If it’s on, include this app in its split tunneling."
     HostFailure.Revoked -> "This phone was removed on the PC. Pair it again."
     HostFailure.AppTooOld -> "Update this app to reconnect."
     HostFailure.HostTooOld -> "Update Overseer on the PC, then try again."
     HostFailure.FileUnreadable -> "This phone can’t read that file. Pick it again."
     HostFailure.FileTooLarge -> "That file is over 50 MB."
     HostFailure.PhoneStorageFull -> "This phone couldn’t save the file. Free some space, then try again."
+    HostFailure.FileCleared -> "This phone cleared its saved files. Open the file again."
     is HostFailure.Refused -> message
 }
 

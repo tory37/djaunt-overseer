@@ -4,6 +4,8 @@ import com.djaunt.overseer.mobile.FakeVpn
 import com.djaunt.overseer.mobile.PC_ADDRESS
 import com.djaunt.overseer.mobile.PC_NAME
 import java.net.UnknownHostException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -24,7 +26,7 @@ class HostRouterTest {
             dnsAnswer
         },
     )
-    private val router = HostRouter(vpn)
+    private val router = HostRouter(vpn, CoroutineScope(Dispatchers.Unconfined))
 
     private fun dialedAddress(route: HostRoute) = router.dns.lookup(route.baseUrl.toHttpUrl().host).single().hostAddress
 

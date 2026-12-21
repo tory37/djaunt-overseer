@@ -8,6 +8,8 @@ import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PairAnswer
 import com.djaunt.overseer.mobile.phoneSession
 import com.djaunt.overseer.mobile.testHost
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -124,6 +126,35 @@ class HostConnectionTest {
         assertNull(pc.store.tokenOf(pc.pcId))
         assertEquals(listOf("unsent"), pc.outbox.prompts.value.map { it.text })
         assertEquals(listOf("unsent"), pc.openOutbox().prompts.value.map { it.text })
+    }
+
+    @Test
+    fun aRevokedPhoneForgetsItsTokenEvenWhenTheAppIsHiddenOrTheFilesDontClear() {
+        val isCleared = CompletableDeferred<Unit>()
+        var isClearingFinished = false
+        val waiting: suspend () -> Unit = {
+            isCleared.await()
+            isClearingFinished = true
+        }
+        val interruptions = listOf(waiting, { throw IOException() })
+        for (interruption in interruptions) {
+            withComputer { pc ->
+                pc.onRevoked = interruption
+                pc.api.promptAnswers += Result.failure(HostException(HostFailure.TailscaleOff))
+                pc.outbox.send(pc.pcId!!, "s1", "unsent")
+                pc.api.connections.single().end(HostFailure.Revoked)
+                runCurrent()
+                pc.isActive.value = false
+                runCurrent()
+                isCleared.complete(Unit)
+                runCurrent()
+                assertNull(pc.store.tokenOf(pc.pcId))
+                assertEquals(ConnectionStatus.Offline(HostFailure.Revoked), pc.connection.status.value)
+                assertEquals(listOf("unsent"), pc.openOutbox().prompts.value.map { it.text })
+            }
+            folder.root.listFiles()?.forEach { it.deleteRecursively() }
+        }
+        assertTrue(isClearingFinished)
     }
 
     @Test

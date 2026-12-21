@@ -6,7 +6,11 @@ import java.io.File
 import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
@@ -25,16 +29,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val WAIT_MS = 10_000L
+private const val SETTLE_MS = 200L
 
 class VpnConnectionTest {
     private val server = MockWebServer()
     private val vpn = MutableStateFlow<VpnNetwork?>(FakeVpn())
-    private val router = HostRouter(vpn, isAllowed = { true })
-    private val client = HostClient(router)
+    private val scope = CoroutineScope(Dispatchers.IO)
+    private val client = HostClient(HostRouter(vpn, scope, isAllowed = { true }))
     private val api by lazy { client.apiOf(testHost(server.port), AccessToken("phone.token")) }
 
     @After
-    fun stop() = server.shutdown()
+    fun stop() {
+        scope.cancel()
+        server.shutdown()
+    }
 
     private suspend fun failureOf(request: suspend () -> Unit) = (runCatching { request() }.exceptionOrNull() as HostException).failure
 
@@ -81,6 +89,18 @@ class VpnConnectionTest {
     }
 
     @Test
+    fun aVpnReplacedWhileConnectingSendsNothing() = runBlocking {
+        server.enqueue(MockResponse().setBody("{}"))
+        vpn.value = object : VpnNetwork by FakeVpn(id = 1) {
+            override fun bind(socket: Socket) {
+                vpn.value = FakeVpn(id = 2)
+            }
+        }
+        assertEquals(HostFailure.Unreachable, failureOf { api.stop("s") })
+        assertNull(server.takeRequest(100, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
     fun aNewVpnGetsItsOwnConnections() = runBlocking<Unit> {
         repeat(2) { server.enqueue(MockResponse().setBody("{}")) }
         val first = FakeVpn(id = 1)
@@ -102,10 +122,9 @@ class VpnConnectionTest {
             val ending = async { failureOf { api.live().onEach { isOpen.value = true }.toList() } }
             withTimeout(WAIT_MS) { isOpen.first { it } }
             vpn.value = FakeVpn()
-            router.socketFactory.closeStranded()
+            delay(SETTLE_MS)
             assertTrue(ending.isActive)
             vpn.value = next
-            router.socketFactory.closeStranded()
             assertEquals(HostFailure.Unreachable, withTimeout(WAIT_MS) { ending.await() })
             assertNotNull(server.takeRequest())
         }

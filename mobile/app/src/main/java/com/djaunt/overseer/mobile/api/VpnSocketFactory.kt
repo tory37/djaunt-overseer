@@ -7,11 +7,17 @@ import java.net.Socket
 import java.net.SocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.SocketFactory
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
-/** Its sockets connect through the VPN of that moment, or not at all. */
-class VpnSocketFactory(private val vpn: StateFlow<VpnNetwork?>) : SocketFactory() {
+/** Its sockets connect through the VPN of that moment, or not at all. They end when the VPN no longer carries them. */
+class VpnSocketFactory(private val vpn: StateFlow<VpnNetwork?>, scope: CoroutineScope) : SocketFactory() {
     private val openSockets = ConcurrentHashMap.newKeySet<VpnSocket>()
+
+    init {
+        scope.launch { vpn.collect { closeStranded() } }
+    }
 
     override fun createSocket(): Socket = VpnSocket()
 
@@ -23,8 +29,7 @@ class VpnSocketFactory(private val vpn: StateFlow<VpnNetwork?>) : SocketFactory(
 
     override fun createSocket(host: InetAddress, port: Int, localHost: InetAddress, localPort: Int) = throw UnsupportedOperationException()
 
-    /** Ends the connections that the current VPN doesn't carry. */
-    fun closeStranded() = openSockets.filterNot { it.isCarried() }.forEach { runCatching { it.close() } }
+    private fun closeStranded() = openSockets.filterNot { it.isCarried() }.forEach { runCatching { it.close() } }
 
     private inner class VpnSocket : Socket() {
         @Volatile

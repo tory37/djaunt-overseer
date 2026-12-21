@@ -3,6 +3,7 @@ package com.djaunt.overseer.mobile.api
 import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -17,14 +18,15 @@ data class HostRoute(val baseUrl: String, val hostHeader: String)
 /**
  * Finds the address to dial, and allows only Tailscale's own ranges, where the traffic is encrypted. Android's rule for plain
  * HTTP takes names only, never an address range, so every address is dialed under a made-up ts.net name that [dns] turns back
- * into it. Outside the VPN, a ts.net name or a 100.64.0.0/10 address could belong to someone else, so names are looked up and
- * connections opened through [vpn] only.
+ * into it. Outside the VPN, a 100.64.0.0/10 address could belong to someone else, so connections open through [vpn] only. A VPN
+ * without DNS servers of its own can leave a name to the phone's other network, so any answer needs a route into the VPN.
  */
 class HostRouter(
     private val vpn: StateFlow<VpnNetwork?>,
+    scope: CoroutineScope,
     private val isAllowed: (InetAddress) -> Boolean = ::isTailscaleAddress,
 ) {
-    val socketFactory = VpnSocketFactory(vpn)
+    val socketFactory = VpnSocketFactory(vpn, scope)
 
     val dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
