@@ -98,6 +98,14 @@ export class PhoneAsks {
     return { decision, withdraw: () => this.close(askId, "withdrawn") };
   }
 
+  // Why hold() would give nothing for this session.
+  whyNotHeld(session: HostSession): string {
+    if (session.isStopping) {
+      return "the session is ending";
+    }
+    return this.pending.size >= MAX_HELD_ASKS ? "too many questions are open" : "no phone can be reached";
+  }
+
   list(): PhoneAsk[] {
     return [...this.pending.values()].map(({ askId, session, content, askedAtMs }) => ({
       askId,

@@ -45,6 +45,8 @@ export interface PhoneAccess {
   withdrawPairing(): void;
   revokePhone(phoneId: string): void;
   holdAsk(session: HostSession, content: AskContent): HeldAsk | undefined;
+  // Logs a question that is not held, by the id phones know.
+  noteAskLeft(session: HostSession, content: AskContent, reason: string): void;
   releaseAsks(session: HostSession, outcome: AskOutcome): void;
   takeOvers(): TakeOverNotice[];
   cancelTakeOver(sessionId: string): void;
@@ -315,9 +317,12 @@ export class SessionHost {
     const isAtDesk = session !== undefined && this.isInFront(session);
     const held = session === undefined || isAtDesk || this.isDraining ? undefined : this.phones?.holdAsk(session, content);
     if (held === undefined) {
-      const reason = session === undefined ? "its session is unknown" : isAtDesk ? "its tab is in front" : this.isDraining ? "the host is turning off" : "no phone can be reached";
-      const sessionId = session?.describe()?.sessionId ?? "?";
-      this.options.onAskNote?.(`session ${sessionId}: a ${askKindName(content)} was left to the terminal: ${reason}`);
+      // holdAsk logs its own reasons.
+      if (session === undefined) {
+        this.options.onAskNote?.(`a ${askKindName(content)} from an unknown session was left to the terminal`);
+      } else if (isAtDesk || this.isDraining) {
+        this.phones?.noteAskLeft(session, content, isAtDesk ? "its tab is in front" : "the host is turning off");
+      }
       client.send({ type: "reply", requestId });
       return;
     }

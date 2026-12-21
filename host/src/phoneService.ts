@@ -181,7 +181,7 @@ export class PhoneService implements PhoneAccess {
       sessionOf: (sessionId) => host.sessionOf(sessionId),
       hasClaudeStarted: (hosted) => this.watch.statusOf(this.watch.currentIdOf(hosted)) !== undefined,
       isInFront: (session) => host.isInFront(session),
-      hold: (session, content) => this.asks.hold(session, content),
+      hold: (session, content) => this.holdAsk(session, content),
       log: options.log,
     });
     const transcripts = new TranscriptFiles(homes);
@@ -327,10 +327,16 @@ export class PhoneService implements PhoneAccess {
 
   holdAsk(session: HostSession, content: AskContent): HeldAsk | undefined {
     const held = this.asks.hold(session, content);
-    if (held !== undefined) {
+    if (held === undefined) {
+      this.noteAskLeft(session, content, this.asks.whyNotHeld(session));
+    } else {
       this.options.log(`session ${this.phoneIdOf(session) || "?"}: a ${askKindName(content)} was held for the phones`);
     }
     return held;
+  }
+
+  noteAskLeft(session: HostSession, content: AskContent, reason: string): void {
+    this.options.log(`session ${this.phoneIdOf(session) || "?"}: a ${askKindName(content)} was left to the terminal: ${reason}`);
   }
 
   private phoneIdOf(session: HostSession): string {
