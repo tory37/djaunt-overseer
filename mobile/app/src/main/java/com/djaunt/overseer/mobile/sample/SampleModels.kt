@@ -264,6 +264,8 @@ class SampleSessionFiles(
 
     override fun retryFile() = Unit
 
+    override fun trustPage() = viewer.update { it.copy(isPageTrusted = true) }
+
     override suspend fun localCopy(file: FileReference): File =
         contents[file.path]?.downloadedCopy ?: throw HostException(HostFailure.Unreachable)
 

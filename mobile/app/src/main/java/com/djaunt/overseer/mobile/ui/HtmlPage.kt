@@ -78,12 +78,13 @@ private const val NOT_FOUND = 404
 
 /** The page as it looks, or its code. Its scripts and the web stay off until the user trusts it, for as long as this file stays open. */
 @Composable
-internal fun HtmlFile(model: SessionFilesScreenModel, file: FileReference, content: FileContent.Page, code: @Composable () -> Unit) {
+internal fun HtmlFile(
+    model: SessionFilesScreenModel, file: FileReference, content: FileContent.Page, isTrusted: Boolean, code: @Composable () -> Unit,
+) {
     var isCodeShown by rememberSaveable(file.path) { mutableStateOf(false) }
-    var isTrusted by rememberSaveable(file.path, content.code.text.hashCode()) { mutableStateOf(false) }
     var isWebWanted by remember(content) { mutableStateOf(false) }
     var isAskingToTrust by remember(content) { mutableStateOf(false) }
-    val hasScripts = remember(content) { content.code.text.contains("<script", ignoreCase = true) }
+    val mayHaveScripts = remember(content) { content.code.isCut || content.code.text.contains("<script", ignoreCase = true) }
     var linkToOpen by remember(content) { mutableStateOf<String?>(null) }
     var hasStopped by remember(content) { mutableStateOf(false) }
     var attempt by remember(content) { mutableIntStateOf(0) }
@@ -97,7 +98,7 @@ internal fun HtmlFile(model: SessionFilesScreenModel, file: FileReference, conte
                 ViewTab("Page", !isCodeShown) { isCodeShown = false }
                 ViewTab("Code", isCodeShown) { isCodeShown = true }
             }
-            if ((hasScripts || isWebWanted) && !isTrusted && !isCodeShown) {
+            if ((mayHaveScripts || isWebWanted) && !isTrusted && !isCodeShown) {
                 Action("Load everything", Modifier.padding(vertical = 4.dp)) { isAskingToTrust = true }
             }
         }
@@ -136,7 +137,7 @@ internal fun HtmlFile(model: SessionFilesScreenModel, file: FileReference, conte
             )
             Action("Load", Modifier.fillMaxWidth(), primary = true) {
                 isAskingToTrust = false
-                isTrusted = true
+                model.trustPage()
             }
         }
     }
@@ -182,7 +183,7 @@ private fun openInBrowser(context: Context, url: String): Boolean = try {
 
 internal class HtmlPageClient(
     private val model: SessionFilesScreenModel,
-    pagePath: String,
+    private val pagePath: String,
     private val localFile: File,
     private val isTrusted: Boolean,
     private val onWebWanted: () -> Unit,
@@ -236,7 +237,7 @@ internal class HtmlPageClient(
         val asset = addresses.assetOf(url)
         return when {
             request.method != "GET" && !(isTrusted && isSecureWeb(request)) -> refusal(FORBIDDEN)
-            request.isForMainFrame -> if (addresses.isPage(url)) answer("text/html") { localFile } else refusal(FORBIDDEN)
+            request.isForMainFrame -> if (addresses.isPage(url)) answer("text/html", ::pageCopy) else refusal(FORBIDDEN)
             asset != null -> answer(asset.mimeType) { runBlocking(downloads) { copyOf(asset.path) } }
             isSecureWeb(request) -> {
                 if (isTrusted) return null
@@ -254,6 +255,9 @@ internal class HtmlPageClient(
     }
 
     fun close() = downloads.cancel()
+
+    /** The cache can have dropped the page to make room for what the page loaded. */
+    private fun pageCopy(): File = localFile.takeIf(File::isFile) ?: runBlocking(downloads) { model.newestCopy(pagePath) }
 
     /** The host takes a limited number of requests from a phone, and Stop and Deny need theirs. */
     private suspend fun copyOf(path: String): File = copies[path]?.takeIf(File::isFile) ?: run {

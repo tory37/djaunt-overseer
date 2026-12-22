@@ -106,6 +106,22 @@ class SessionFilesTest {
     }
 
     @Test
+    fun trustInAPageEndsWhenAnyFileOpens() {
+        val pages = listOf("a.html", "b.html").map { FileReference("C:\\app\\$it", it, FileKind.Text, 2) }
+        pages.forEach { api.files[it.path] = Result.success("hi".toByteArray()) }
+        val files = files()
+        for (next in listOf(pages[1], pages[0])) {
+            files.open(pages[0])
+            assertFalse(files.viewer.value.isPageTrusted)
+            files.trustPage()
+            assertTrue(files.viewer.value.isPageTrusted)
+            files.open(next)
+            assertTrue(files.viewer.value.content is FileContent.Page)
+            assertFalse(files.viewer.value.isPageTrusted)
+        }
+    }
+
+    @Test
     fun aFileThatOnlyAPageNamesIsReadAgainEachTime() = runBlocking {
         val path = "C:\\app\\style.css"
         val linked = FileReference(path, "style.css", FileKind.Text, UNKNOWN_SIZE)

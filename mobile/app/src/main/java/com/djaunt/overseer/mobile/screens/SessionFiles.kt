@@ -119,7 +119,12 @@ private val WIDE_CODE_POINTS = listOf(
 
 private fun isWide(codePoint: Int) = codePoint >= WIDE_CODE_POINTS.first().first && WIDE_CODE_POINTS.any { codePoint in it }
 
-data class FileViewerState(val file: FileReference? = null, val content: FileContent = FileContent.Loading)
+/** With [isPageTrusted], the HTML page in [content] may run its scripts and use the web. Opening any file starts without it. */
+data class FileViewerState(
+    val file: FileReference? = null,
+    val content: FileContent = FileContent.Loading,
+    val isPageTrusted: Boolean = false,
+)
 
 /** The files of one session, read only: its folder, and the file the viewer shows. */
 interface SessionFilesScreenModel {
@@ -140,6 +145,9 @@ interface SessionFilesScreenModel {
     fun open(file: FileReference)
 
     fun retryFile()
+
+    /** Lets the page that shows now run its scripts and use the web, until any file is opened. */
+    fun trustPage()
 
     /** The file on this phone, downloaded when its copy is missing or old. Throws [HostException]. */
     suspend fun localCopy(file: FileReference): File
@@ -216,6 +224,8 @@ class SessionFilesViewModel(
     override fun retryFile() {
         viewerState.value.file?.let(::open)
     }
+
+    override fun trustPage() = viewerState.update { it.copy(isPageTrusted = it.content is FileContent.Page) }
 
     override suspend fun localCopy(file: FileReference): File =
         copyOf(file.path, file.version.takeIf { file.sizeBytes != UNKNOWN_SIZE })

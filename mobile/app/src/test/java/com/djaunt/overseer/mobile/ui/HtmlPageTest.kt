@@ -138,6 +138,14 @@ class HtmlPageTest {
     }
 
     @Test
+    fun aPageThatTheCacheDroppedIsFetchedAgain() {
+        val again = SampleSessionFiles(contents = mapOf(PAGE to FileContent.Other(html, 13)))
+        val client = HtmlPageClient(again, PAGE, File(folder.root, "dropped"), false, {}, {}, {})
+        val page = client.shouldInterceptRequest(webView, request(addresses.page, isMainFrame = true))!!
+        assertEquals("<h1>Plan</h1>", page.data.reader().readText())
+    }
+
+    @Test
     fun aClosedPageFetchesNothingMore() {
         val client = client()
         client.close()
@@ -192,6 +200,8 @@ class HtmlPageTest {
         compose.onNodeWithText("Load").performClick()
         assertTrue(shownPage().settings.run { !blockNetworkLoads && javaScriptEnabled })
         compose.onNodeWithText("Load everything").assertDoesNotExist()
+        compose.runOnIdle { viewer.viewer.value = SampleData.viewerHtml }
+        assertTrue(shownPage().settings.run { blockNetworkLoads && !javaScriptEnabled })
     }
 
     private fun webViewIn(view: View): WebView? =
