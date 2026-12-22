@@ -56,7 +56,7 @@ class HtmlPageTest {
     private val links = mutableListOf<String>()
     private var webWantedCount = 0
 
-    private fun client(isOnline: Boolean = false) = HtmlPageClient(files, PAGE, html, isOnline, { webWantedCount++ }, { links += it }, {})
+    private fun client(isTrusted: Boolean = false) = HtmlPageClient(files, PAGE, html, isTrusted, { webWantedCount++ }, { links += it }, {})
 
     private fun relative(link: String): String = URI(addresses.page).resolve(link).toString()
 
@@ -72,6 +72,8 @@ class HtmlPageTest {
     @Test
     fun relativeLinksLeadToTheNeighborsOnThePc() {
         assertTrue(addresses.isPage("${addresses.page}#phase-2"))
+        val tilde = PageAddresses("C:/app/a~b.html")
+        assertTrue(tilde.isPage(tilde.page) && tilde.isPage(tilde.page.replace("%7E", "~")))
         assertEquals(PAGE, addresses.pathOf(addresses.page))
         assertEquals(PageAsset("$OUTPUT\\assets\\style.css", "text/css"), addresses.assetOf(relative("../../assets/style.css?v=2")))
         assertEquals("$OUTPUT\\features\\refunds\\a+b c.png", addresses.assetOf(relative("a+b%20c.png"))?.path)
@@ -95,28 +97,52 @@ class HtmlPageTest {
         val client = client()
         val page = client.shouldInterceptRequest(webView, request(addresses.page, isMainFrame = true))!!
         assertEquals("text/html" to "<h1>Plan</h1>", page.mimeType to page.data.reader().readText())
-        assertTrue("connect-src 'self' data: blob:;" in page.responseHeaders.getValue("Content-Security-Policy"))
+        val policy = page.responseHeaders.getValue("Content-Security-Policy")
+        for (part in listOf("default-src 'none'", "frame-src 'none'", "form-action 'none'", "object-src 'none'")) assertTrue(part, part in policy)
+        assertFalse("script-src" in policy || "connect-src" in policy || "worker-src" in policy)
         val style = client.shouldInterceptRequest(webView, request(relative("../../assets/style.css")))!!
         assertEquals("text/css" to "h1{}", style.mimeType to style.data.reader().readText())
         assertEquals(404, client.shouldInterceptRequest(webView, request(relative("gone.png")))!!.statusCode)
         assertEquals("a failed file doesn't stop the next one", 200, client.shouldInterceptRequest(webView, request(relative("../../assets/style.css")))!!.statusCode)
         assertEquals(404, client.shouldInterceptRequest(webView, request(relative("data.json")))!!.statusCode)
         assertEquals(0, webWantedCount)
+        assertEquals(403, client.shouldInterceptRequest(webView, request("https://fonts.googleapis.com/css2"))!!.statusCode)
         assertEquals(403, client.shouldInterceptRequest(webView, request("https://unpkg.com/react.js"))!!.statusCode)
         assertEquals(403, client.shouldInterceptRequest(webView, request("https://evil.example/", isMainFrame = true))!!.statusCode)
         ShadowLooper.idleMainLooper()
         assertEquals(1, webWantedCount)
-        assertTrue(client.open(ApplicationProvider.getApplicationContext()).settings.blockNetworkLoads)
+        val settings = client.open(ApplicationProvider.getApplicationContext()).settings
+        assertTrue(settings.blockNetworkLoads && !settings.javaScriptEnabled && !settings.domStorageEnabled)
     }
 
     @Test
-    fun onlineAPageLoadsTheWebButNoPlainHttpAndNoOtherPage() {
-        val client = client(isOnline = true)
+    fun aTrustedPageLoadsTheWebButNoPlainHttpAndNoOtherPage() {
+        val client = client(isTrusted = true)
         assertNull(client.shouldInterceptRequest(webView, request("https://unpkg.com/react.js")))
         assertEquals(403, client.shouldInterceptRequest(webView, request("http://100.64.0.1/v1/sessions"))!!.statusCode)
         assertEquals(403, client.shouldInterceptRequest(webView, request("https://evil.example/", isMainFrame = true))!!.statusCode)
         assertEquals(404, client.shouldInterceptRequest(webView, request(relative("../../../.env")))!!.statusCode)
-        assertFalse(client.open(ApplicationProvider.getApplicationContext()).settings.blockNetworkLoads)
+        val settings = client.open(ApplicationProvider.getApplicationContext()).settings
+        assertTrue(!settings.blockNetworkLoads && settings.javaScriptEnabled)
+    }
+
+    @Test
+    fun aFileIsFetchedOnceForAPageAndManyFilesArePaced() {
+        val client = client()
+        val style = relative("../../assets/style.css")
+        repeat(100) { client.shouldInterceptRequest(webView, request("$style?$it")) }
+        assertEquals(1, files.newestCopyCount)
+        val startMs = System.currentTimeMillis()
+        repeat(34) { client.shouldInterceptRequest(webView, request(relative("gone-$it.png"))) }
+        assertTrue(System.currentTimeMillis() - startMs >= 500)
+    }
+
+    @Test
+    fun aClosedPageFetchesNothingMore() {
+        val client = client()
+        client.close()
+        assertEquals(404, client.shouldInterceptRequest(webView, request(relative("../../assets/style.css")))!!.statusCode)
+        assertEquals(0, files.newestCopyCount)
     }
 
     @Test
@@ -143,14 +169,14 @@ class HtmlPageTest {
         compose.setContent { PhoneTheme(OverseerTheme.Comic) { FileViewer(viewer, {}, {}, {}) } }
         compose.onNodeWithTag("html-page").assertIsDisplayed()
         compose.onNodeWithText("Page").assertIsSelected()
-        compose.onNodeWithText("Load from internet").assertDoesNotExist()
+        compose.onNodeWithText("Load everything").assertDoesNotExist()
         compose.onNodeWithText("Code").performClick()
         compose.onNodeWithTag("html-page").assertDoesNotExist()
         compose.onNodeWithText("<h1>Refund plan</h1>").assertIsDisplayed()
     }
 
     @Test
-    fun goingOnlineAsksFirstAndLoadsThePageAgain() {
+    fun trustingAPageAsksFirstAndLoadsItAgain() {
         val viewer = SampleSessionFiles(initialViewer = SampleData.viewerHtml)
         lateinit var root: View
         compose.setContent {
@@ -160,12 +186,12 @@ class HtmlPageTest {
         fun shownPage(): WebView = compose.runOnIdle { webViewIn(root)!! }
         val offline = shownPage()
         compose.runOnIdle { shadowOf(offline).webViewClient.shouldInterceptRequest(offline, request("https://unpkg.com/react.js")) }
-        compose.onNodeWithText("Load from internet").performClick()
+        compose.onNodeWithText("Load everything").performClick()
         compose.onNodeWithText("Only do this for a page you trust.", substring = true).assertIsDisplayed()
         assertTrue(shownPage().settings.blockNetworkLoads)
         compose.onNodeWithText("Load").performClick()
-        assertFalse(shownPage().settings.blockNetworkLoads)
-        compose.onNodeWithText("Load from internet").assertDoesNotExist()
+        assertTrue(shownPage().settings.run { !blockNetworkLoads && javaScriptEnabled })
+        compose.onNodeWithText("Load everything").assertDoesNotExist()
     }
 
     private fun webViewIn(view: View): WebView? =

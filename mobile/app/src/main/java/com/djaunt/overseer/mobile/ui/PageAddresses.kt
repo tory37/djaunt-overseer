@@ -13,7 +13,7 @@ private val LOOK_TYPES = mapOf(
     "woff" to "font/woff", "woff2" to "font/woff2", "ttf" to "font/ttf", "otf" to "font/otf",
     "mp3" to "audio/mpeg", "wav" to "audio/wav", "ogg" to "audio/ogg", "mp4" to "video/mp4", "webm" to "video/webm",
 )
-private val DRIVE_PATH = Regex("^/[A-Za-z]:/.*")
+private val DRIVE_START = Regex("^[A-Za-z]:[/\\\\]")
 private val STEP_SEGMENTS = setOf("", ".", "..")
 
 internal data class PageAsset(val path: String, val mimeType: String)
@@ -22,13 +22,15 @@ internal data class PageAsset(val path: String, val mimeType: String)
  * Gives an HTML file on the computer a web address, so its relative links lead to its neighbors. Each file has an origin of its own, so
  * pages can't read each other's stored data.
  */
-internal class PageAddresses(private val pagePath: String) {
-    private val isWindowsPath = '\\' in pagePath
+internal class PageAddresses(filePath: String) {
+    private val isWindowsPath = DRIVE_START.find(filePath) != null
+    private val pagePath = if (isWindowsPath) filePath.replace('/', '\\') else filePath
     private val origin = "https://${hashOf(pagePath)}.invalid"
     val page = origin + pagePath.replace('\\', '/').let { if (it.startsWith('/')) it else "/$it" }
         .split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20").replace("%3A", ":") }
 
-    fun isPage(url: String): Boolean = url.substringBefore('#').substringBefore('?') == page
+    /** By the path, because a browser can write the same address with other escapes. */
+    fun isPage(url: String): Boolean = pathOf(url) == pagePath
 
     fun isLocal(url: String): Boolean = url.startsWith("$origin/")
 
@@ -45,7 +47,7 @@ internal class PageAddresses(private val pagePath: String) {
         return when {
             !isPlain -> null
             !isWindowsPath -> path
-            DRIVE_PATH.matches(path) -> path.drop(1).replace('/', '\\')
+            DRIVE_START.find(path.drop(1)) != null -> path.drop(1).replace('/', '\\')
             else -> null
         }
     }

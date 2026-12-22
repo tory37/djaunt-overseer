@@ -56,22 +56,34 @@ import com.djaunt.overseer.mobile.screens.UNKNOWN_SIZE
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private val LINKED_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "webp")
 private val LINKED_TEXT_EXTENSIONS = HTML_EXTENSIONS + setOf("md", "markdown", "txt", "log", "csv", "json", "css", "js", "svg")
+private val WEB_FONT_HOSTS = setOf("fonts.googleapis.com", "fonts.gstatic.com")
+private const val TRUSTED_SOURCES = "default-src 'self' https: wss: data: blob: 'unsafe-inline' 'unsafe-eval'"
+// The web is allowed here so that shouldInterceptRequest sees, and refuses, what the page wants from it.
+private const val STATIC_SOURCES = "default-src 'none'; img-src 'self' https: data:; media-src 'self' https: data:; font-src 'self' https: data:; " +
+    "style-src 'self' https: 'unsafe-inline'"
+private const val UNPACED_DOWNLOADS = 30
+private const val DOWNLOAD_PAUSE_MS = 100L
 private const val FORBIDDEN = 403
 private const val NOT_FOUND = 404
 
-/** The page as it looks, or its code. Nothing from the web loads until the user says so, for as long as this file stays open. */
+/** The page as it looks, or its code. Its scripts and the web stay off until the user trusts it, for as long as this file stays open. */
 @Composable
 internal fun HtmlFile(model: SessionFilesScreenModel, file: FileReference, content: FileContent.Page, code: @Composable () -> Unit) {
     var isCodeShown by rememberSaveable(file.path) { mutableStateOf(false) }
-    var isOnline by remember(content) { mutableStateOf(false) }
+    var isTrusted by rememberSaveable(file.path, content.code.text.hashCode()) { mutableStateOf(false) }
     var isWebWanted by remember(content) { mutableStateOf(false) }
-    var isAskingToGoOnline by remember(content) { mutableStateOf(false) }
+    var isAskingToTrust by remember(content) { mutableStateOf(false) }
+    val hasScripts = remember(content) { content.code.text.contains("<script", ignoreCase = true) }
     var linkToOpen by remember(content) { mutableStateOf<String?>(null) }
     var hasStopped by remember(content) { mutableStateOf(false) }
     var attempt by remember(content) { mutableIntStateOf(0) }
@@ -85,8 +97,8 @@ internal fun HtmlFile(model: SessionFilesScreenModel, file: FileReference, conte
                 ViewTab("Page", !isCodeShown) { isCodeShown = false }
                 ViewTab("Code", isCodeShown) { isCodeShown = true }
             }
-            if (isWebWanted && !isOnline && !isCodeShown) {
-                Action("Load from internet", Modifier.padding(vertical = 4.dp)) { isAskingToGoOnline = true }
+            if ((hasScripts || isWebWanted) && !isTrusted && !isCodeShown) {
+                Action("Load everything", Modifier.padding(vertical = 4.dp)) { isAskingToTrust = true }
             }
         }
         RuleLine()
@@ -99,9 +111,9 @@ internal fun HtmlFile(model: SessionFilesScreenModel, file: FileReference, conte
                     attempt += 1
                 }
             }
-            else -> key(content, isOnline, attempt) {
+            else -> key(content, isTrusted, attempt) {
                 val client = remember {
-                    HtmlPageClient(model, file.path, content.localFile, isOnline, { isWebWanted = true }, { linkToOpen = it }) { hasStopped = true }
+                    HtmlPageClient(model, file.path, content.localFile, isTrusted, { isWebWanted = true }, { linkToOpen = it }) { hasStopped = true }
                 }
                 AndroidView(
                     factory = client::open,
@@ -115,16 +127,16 @@ internal fun HtmlFile(model: SessionFilesScreenModel, file: FileReference, conte
             }
         }
     }
-    if (isAskingToGoOnline) {
-        Sheet("Load from the internet?", { isAskingToGoOnline = false }) {
+    if (isAskingToTrust) {
+        Sheet("Load everything?", { isAskingToTrust = false }) {
             Text(
-                "This page wants fonts, styles or scripts from the web. Once it’s online, a bad page could send out what it shows. " +
-                    "Only do this for a page you trust.",
+                "This turns on the page’s scripts and the internet. A bad page could then send out what it shows, this session’s " +
+                    "images, styles and media, and scripts beside the page. Only do this for a page you trust.",
                 Modifier.padding(vertical = 12.dp), color = palette.muted, style = type.body,
             )
             Action("Load", Modifier.fillMaxWidth(), primary = true) {
-                isAskingToGoOnline = false
-                isOnline = true
+                isAskingToTrust = false
+                isTrusted = true
             }
         }
     }
@@ -172,13 +184,16 @@ internal class HtmlPageClient(
     private val model: SessionFilesScreenModel,
     pagePath: String,
     private val localFile: File,
-    private val isOnline: Boolean,
+    private val isTrusted: Boolean,
     private val onWebWanted: () -> Unit,
     private val onLink: (url: String) -> Unit,
     private val onStopped: () -> Unit,
 ) : WebViewClient() {
     private val addresses = PageAddresses(pagePath)
     private val downloads = SupervisorJob()
+    private val copies = ConcurrentHashMap<String, File>()
+    private val pace = Mutex()
+    private var downloadCount = 0
 
     @SuppressLint("SetJavaScriptEnabled")
     fun open(context: Context) = WebView(context).apply {
@@ -188,11 +203,12 @@ internal class HtmlPageClient(
         settings.apply {
             allowFileAccess = false
             allowContentAccess = false
-            blockNetworkLoads = !isOnline
+            blockNetworkLoads = !isTrusted
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_NO_CACHE
-            javaScriptEnabled = true
-            domStorageEnabled = true
+            // Blocking the web isn't enough for a script: WebRTC gets around it.
+            javaScriptEnabled = isTrusted
+            domStorageEnabled = isTrusted
             useWideViewPort = true
             loadWithOverviewMode = true
             builtInZoomControls = true
@@ -202,7 +218,7 @@ internal class HtmlPageClient(
         loadUrl(addresses.page)
     }
 
-    /** Only a tap leads anywhere, so a page can't send its data out in an address by itself. */
+    /** Nothing opens unless the user touched the page. A trusted page's script can use any tap, so a web address is shown first. */
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url.toString()
         if (request.isForMainFrame && addresses.isPage(url)) return false
@@ -219,12 +235,13 @@ internal class HtmlPageClient(
         val url = request.url.toString()
         val asset = addresses.assetOf(url)
         return when {
-            request.method != "GET" && !(isOnline && isSecureWeb(request)) -> refusal(FORBIDDEN)
+            request.method != "GET" && !(isTrusted && isSecureWeb(request)) -> refusal(FORBIDDEN)
             request.isForMainFrame -> if (addresses.isPage(url)) answer("text/html") { localFile } else refusal(FORBIDDEN)
-            asset != null -> answer(asset.mimeType) { runBlocking(downloads) { model.newestCopy(asset.path) } }
+            asset != null -> answer(asset.mimeType) { runBlocking(downloads) { copyOf(asset.path) } }
             isSecureWeb(request) -> {
-                if (isOnline) return null
-                view.context.mainExecutor.execute(onWebWanted)
+                if (isTrusted) return null
+                // Without its web fonts a page still reads well, so they aren't worth asking for trust.
+                if (request.url.host !in WEB_FONT_HOSTS) view.context.mainExecutor.execute(onWebWanted)
                 refusal(FORBIDDEN)
             }
             else -> refusal(if (addresses.isLocal(url)) NOT_FOUND else FORBIDDEN)
@@ -237,6 +254,15 @@ internal class HtmlPageClient(
     }
 
     fun close() = downloads.cancel()
+
+    /** The host takes a limited number of requests from a phone, and Stop and Deny need theirs. */
+    private suspend fun copyOf(path: String): File = copies[path]?.takeIf(File::isFile) ?: run {
+        pace.withLock {
+            if (downloadCount >= UNPACED_DOWNLOADS) delay(DOWNLOAD_PAUSE_MS)
+            downloadCount += 1
+        }
+        model.newestCopy(path).also { copies[path] = it }
+    }
 
     private fun isSecureWeb(request: WebResourceRequest) = request.url.scheme == "https" && !addresses.isLocal(request.url.toString())
 
@@ -256,18 +282,14 @@ internal class HtmlPageClient(
 
     private fun refusal(status: Int) = WebResourceResponse("text/plain", "utf-8", status, "Refused", headers(), null)
 
-    // Requests that shouldInterceptRequest never sees, such as web sockets and workers, are limited by the policy alone.
-    private fun headers(): Map<String, String> {
-        val connections = if (isOnline) "'self' data: blob: https: wss:" else "'self' data: blob:"
-        return mapOf(
-            "Content-Security-Policy" to "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src $connections; " +
-                "worker-src ${if (isOnline) "blob:" else "'none'"}; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'",
-            "Cache-Control" to "no-store",
-            "Referrer-Policy" to "no-referrer",
-            "X-Content-Type-Options" to "nosniff",
-            "X-DNS-Prefetch-Control" to "off",
-        )
-    }
+    private fun headers(): Map<String, String> = mapOf(
+        "Content-Security-Policy" to (if (isTrusted) TRUSTED_SOURCES else STATIC_SOURCES) +
+            "; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'",
+        "Cache-Control" to "no-store",
+        "Referrer-Policy" to "no-referrer",
+        "X-Content-Type-Options" to "nosniff",
+        "X-DNS-Prefetch-Control" to "off",
+    )
 }
 
 private fun linkedFile(path: String): FileReference {

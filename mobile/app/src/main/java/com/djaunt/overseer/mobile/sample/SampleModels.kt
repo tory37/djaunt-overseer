@@ -267,8 +267,12 @@ class SampleSessionFiles(
     override suspend fun localCopy(file: FileReference): File =
         contents[file.path]?.downloadedCopy ?: throw HostException(HostFailure.Unreachable)
 
-    override suspend fun newestCopy(path: String): File =
-        contents[path]?.downloadedCopy ?: throw HostException(HostFailure.Unreachable)
+    var newestCopyCount = 0
+
+    override suspend fun newestCopy(path: String): File {
+        newestCopyCount += 1
+        return contents[path]?.downloadedCopy ?: throw HostException(HostFailure.Unreachable)
+    }
 
     override suspend fun thumbnailCopy(file: FileReference): File? = contents[file.path]?.downloadedCopy
 
