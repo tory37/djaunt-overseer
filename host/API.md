@@ -29,7 +29,7 @@ A failed request answers `{"error": "<code>", "message": "<text to show>"}`.
 | 401 | `unauthorized`: never paired, or revoked. Forget the token and pair again. |
 | 403 | `pairingRefused`, `browserBlocked`, `wrongHost` |
 | 404 | `notFound` |
-| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `folderMissing`, `folderExists`, `folderNotMade`, `chatChanged`, `cantTakeOver`, `cantEnd`, `groupGone`, `groupsUnknown`, `takeOverStarted`, `cantNotify`, `signInFailed` |
+| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `modelNotSwitched`, `folderMissing`, `folderExists`, `folderNotMade`, `chatChanged`, `cantTakeOver`, `cantEnd`, `groupGone`, `groupsUnknown`, `takeOverStarted`, `cantNotify`, `signInFailed` |
 | 413 | `tooLarge` |
 | 426 | `updateNeeded`, with `update` (`"phone"` or `"computer"`: the side to update) and the host's `protocol` |
 | 429 | `tooManyRequests` |
@@ -68,12 +68,13 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `POST /v1/notifications/test` | `{}` | `{}` |
 | `POST /v1/sign-in` | | `{signInId, url}`, up to about 20 seconds later |
 | `POST /v1/sign-in/code` | `{requestId, signInId, code}` | `{}`, up to about 45 seconds later |
-| `GET /v1/start-options` | | `{folders, projects, places, ais, commands}` |
-| `POST /v1/sessions` | `{requestId, folder or newFolder, cli, name?, prompt?, groupId?}` | `{sessionId}` |
+| `GET /v1/start-options` | | `{folders, projects, places, ais, claudeModels, commands}` |
+| `POST /v1/sessions` | `{requestId, folder or newFolder, cli, name?, prompt?, groupId?, model?}` | `{sessionId}` |
 | `GET /v1/sessions/:id/messages?before=&limit=` | | `{messages, before, after}` |
 | `GET /v1/sessions/:id/file?path=` | | The file's bytes (see "Reading files") |
 | `GET /v1/sessions/:id/files?dir=` | | `{folder, dir, parent, entries, isCut}` |
 | `POST /v1/sessions/:id/prompt` | `{requestId, text}` | `{}` |
+| `POST /v1/sessions/:id/model` | `{requestId, model}` | `{}`, up to about 30 seconds later (see "Models") |
 | `POST /v1/sessions/:id/stop` | | `{}` |
 | `POST /v1/sessions/:id/suspend` | | `{}`, up to about 25 seconds later |
 | `POST /v1/sessions/:id/remove` | | `{}`, up to about 25 seconds later (see "Removing") |
@@ -103,6 +104,7 @@ In sidebar order. Sessions the sidebar doesn't have yet come last, with `group: 
 - `needsAnswer: true`: Claude waits for an answer that a phone can give (see "Asks"). The field is missing otherwise, and `state` keeps its own value.
 - `isCompacting: true`: Claude is compacting the chat. The field is missing otherwise, and `state` is `working` meanwhile. It needs Overseer's compact hooks in Claude's settings.
 - `context`: `{"usedPercent": 18, "tokens": 70002}`, how full the chat's context is. For Claude, 100 is where it compacts by itself. Missing while the host doesn't know: for Antigravity, for a session outside the host, before the first answer, and between a compaction and the next answer.
+- `model`: such as `Opus 5.6`, or Claude's own id for a model without such a name. Missing while the host doesn't know it: for the other AIs, for a session outside the host, and until Claude's status line has run.
 - After `/clear`, a hosted Claude session shows up under a new `sessionId`.
 
 ### Taking over
@@ -157,6 +159,15 @@ Ends the session at once, also in the middle of a turn, and takes it off the lis
 - `name`: one line, up to 100 characters, not starting with `-`. `prompt`: up to 8,000 characters. Line breaks in a first prompt become spaces.
 - `commands` are the user's saved prompts. Ask for each of `parameters` and replace `{parameter}` in `prompt` before sending it.
 - A first prompt that is a slash command with a path in it, such as `/review src/app`, may reach the AI as plain text. Start without a prompt and send it with `prompt` instead.
+
+### Models
+
+`claudeModels` in the start options lists `{alias, name, description}`. An older host leaves it out. `model` in a request is one of the aliases, which Claude takes as the latest model of that family. Only Claude sessions take one.
+
+- A new session with a `model` starts on it. Without one, it starts on the user's default.
+- `POST /v1/sessions/:id/model` switches a hosted session. The host works Claude's own `/model` menu with its key for this session only, so the user's default stays. If Claude asks to confirm because the chat is cached, the host says yes.
+- Like a prompt, it replaces a draft in the session's prompt box, and `notAtPrompt` means the session is asking something.
+- `modelNotSwitched`: Claude is working, or its menu didn't answer as expected. The host closes the menu again.
 
 ### Prompting
 

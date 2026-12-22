@@ -2,7 +2,8 @@ import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { resumeAgyCommand } from "../../src/agyLaunch";
-import { newSessionCommand, quoteForShell } from "../../src/claudeLaunch";
+import { modelArgument, newSessionCommand, quoteForShell } from "../../src/claudeLaunch";
+import { CLAUDE_MODELS, ClaudeModel } from "../../src/claudeModels";
 import {
   AGY_LAUNCH_ID_PREFIX,
   cliEnvOf,
@@ -21,12 +22,13 @@ import { HostRefusal } from "./hostConnection";
 import { PublishedSnapshot } from "./hostFiles";
 import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
+import { switchModel } from "./modelMenu";
 import { PhoneAsks } from "./phoneAsks";
 import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, SessionList, StartOptions } from "./phoneProtocol";
 import { safeFileName } from "./phoneUploads";
-import { CompactionWatch, ContextReader } from "./sessionActivity";
+import { CompactionWatch, ContextReader, ModelReader } from "./sessionActivity";
 import { findProjectFolders, isLocalFolder, isLocalPath, ProjectFolders } from "./projectFolders";
-import { typePrompt, withoutKeyPresses } from "./promptTyping";
+import { pause, typePrompt, Typing, withoutKeyPresses } from "./promptTyping";
 import { HostedSession, isSessionId, SnapshotGroup, SnapshotSession } from "./protocol";
 import { SessionFiles } from "./sessionFiles";
 import { SessionHost } from "./sessionHost";
@@ -42,6 +44,8 @@ const MAX_NAME_CHARS = 100;
 const MAX_FIRST_PROMPT_CHARS = 8_000;
 const MAX_PROMPT_CHARS = 100_000;
 const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
+const MENU_CLOSE_MS = 2_000;
+const MENU_CHECK_MS = 100;
 const FOLDER_RETRY_MS = 5_000;
 const NEW_SESSION_TITLES: Record<PhoneAi, string> = { claude: "New session", codex: "GPT", agy: "Antigravity" };
 
@@ -50,6 +54,7 @@ export interface PhoneSessionsOptions {
   asks: PhoneAsks;
   watch: LiveSessionWatch;
   contexts: ContextReader;
+  models: ModelReader;
   compactions: CompactionWatch;
   transcripts: TranscriptFiles;
   snapshot: () => PublishedSnapshot | undefined;
@@ -93,6 +98,14 @@ function nameFrom(value: unknown): string | undefined {
 // A network folder is never read: opening it would send this account's sign-in to its server.
 function localFolderOf(folder: string | undefined): string | undefined {
   return folder !== undefined && isLocalPath(folder) ? folder : undefined;
+}
+
+function requireClaudeModel(value: unknown): ClaudeModel {
+  const model = CLAUDE_MODELS.find(({ alias }) => alias === value);
+  if (model === undefined) {
+    throw new PhoneError("badRequest", "Pick one of the offered models");
+  }
+  return model;
 }
 
 export function promptFrom(value: unknown, maxChars = MAX_PROMPT_CHARS): string {
@@ -203,6 +216,7 @@ export class PhoneSessions {
       folders: this.recentFolders(),
       ...(await this.projectFolders()),
       ais: await this.options.installedClis(),
+      claudeModels: [...CLAUDE_MODELS],
       commands: commands.map(({ name, prompt }) => ({ name, prompt, parameters: promptParameters(prompt) })),
     };
   }
@@ -212,15 +226,57 @@ export class PhoneSessions {
     const hostSession = this.hostSessionOf(sessionId);
     const isSent = await this.typeInTurn(hostSession, prompt, permit);
     permit.throwIfAborted();
-    if (!isSent && this.options.asks.isWaiting(hostSession)) {
-      throw new PhoneError("notAtPrompt", "Claude is waiting for an answer. Answer it first.");
-    }
-    if (!isSent && this.isAskingInTerminal(hostSession)) {
-      throw new PhoneError("notAtPrompt", "Claude is asking something in its terminal. Answer it there first.");
-    }
     if (!isSent) {
-      throw new PhoneError("notAtPrompt", "The session isn't waiting for a prompt. Open its terminal to see what it asks.");
+      throw this.notAtPrompt(hostSession);
     }
+  }
+
+  private notAtPrompt(hostSession: HostSession): PhoneError {
+    if (this.options.asks.isWaiting(hostSession)) {
+      return new PhoneError("notAtPrompt", "Claude is waiting for an answer. Answer it first.");
+    }
+    if (this.isAskingInTerminal(hostSession)) {
+      return new PhoneError("notAtPrompt", "Claude is asking something in its terminal. Answer it there first.");
+    }
+    return new PhoneError("notAtPrompt", "The session isn't waiting for a prompt. Open its terminal to see what it asks.");
+  }
+
+  async switchModel(sessionId: string, value: unknown, permit: AbortSignal): Promise<void> {
+    const { name } = requireClaudeModel(value);
+    if (this.find(sessionId).ai !== "claude") {
+      throw new PhoneError("badRequest", "Only a Claude session can switch its model from here");
+    }
+    const { watch } = this.options;
+    const hostSession = this.hostSessionOf(sessionId);
+    const result = await this.typeWhenNotAsked(hostSession, permit, async (typing) => {
+      if (watch.statusOf(this.currentIdOf(hostSession)) === "busy") {
+        throw new PhoneError("modelNotSwitched", "Claude is working. Switch the model when it's done.");
+      }
+      const outcome = await switchModel(typing, name);
+      if (outcome !== "notAtPrompt") {
+        await this.forgetMenu(hostSession);
+      }
+      return outcome;
+    });
+    permit.throwIfAborted();
+    if (result === "failed") {
+      throw new PhoneError("modelNotSwitched", `The computer couldn't switch to ${name}. Open the terminal and use /model there.`);
+    }
+    if (result !== "switched") {
+      throw this.notAtPrompt(hostSession);
+    }
+  }
+
+  // Claude says it waits while its menu is open, so closing the menu would look like a finished turn.
+  private async forgetMenu(hostSession: HostSession): Promise<void> {
+    const { watch } = this.options;
+    const deadlineMs = Date.now() + MENU_CLOSE_MS;
+    await watch.check();
+    while (this.isAskingInTerminal(hostSession) && Date.now() < deadlineMs) {
+      await pause(MENU_CHECK_MS);
+      await watch.check();
+    }
+    watch.markSeen(this.currentIdOf(hostSession));
   }
 
   stopTurn(sessionId: string): void {
@@ -298,18 +354,22 @@ export class PhoneSessions {
   }
 
   private async startUngrouped(request: Record<string, unknown>, permit: AbortSignal): Promise<string> {
-    const { folder, newFolder, cli, prompt } = request;
+    const { folder, newFolder, cli, prompt, model } = request;
     const name = nameFrom(request.name);
     const firstPrompt = prompt === undefined || prompt === null || prompt === "" ? undefined : promptFrom(prompt, MAX_FIRST_PROMPT_CHARS);
     if (!isPhoneAi(cli)) {
       throw new PhoneError("badRequest", "The AI is claude, codex or agy");
+    }
+    const modelAlias = model === undefined || model === null ? undefined : requireClaudeModel(model).alias;
+    if (modelAlias !== undefined && cli !== "claude") {
+      throw new PhoneError("badRequest", "Only a Claude session can start on a chosen model");
     }
     const isFolderNew = newFolder !== undefined && newFolder !== null;
     const offeredFolder = isFolderNew ? undefined : await this.requireOffered(folder);
     if (!(await this.options.installedClis()).includes(cli)) {
       throw new PhoneError("cliNotInstalled", "That AI isn't installed on the computer");
     }
-    const { sessionId, cliCommand } = await this.newLaunch(cli, name, firstPrompt);
+    const { sessionId, cliCommand } = await this.newLaunch(cli, name, firstPrompt, modelAlias);
     if (offeredFolder !== undefined) {
       await this.launch({ sessionId, ai: cli, name, folder: offeredFolder, cliCommand }, permit);
       return sessionId;
@@ -331,6 +391,7 @@ export class PhoneSessions {
     const isLaunchIdKept = hosted !== undefined && isCliLaunchId(hosted.launchId);
     const takeOver = this.options.takeOverOf(sessionId, hosted !== undefined);
     const context = this.options.contexts.of(sessionId);
+    const model = this.options.models.of(sessionId);
     return {
       sessionId,
       ...(isLaunchIdKept ? { launchId: hosted.launchId } : {}),
@@ -345,6 +406,7 @@ export class PhoneSessions {
       ...(hosted !== undefined && this.options.asks.isWaiting(this.options.host.sessionOf(hosted.sessionId)) ? { needsAnswer: true } : {}),
       ...(this.options.compactions.isCompacting(sessionId) ? { isCompacting: true } : {}),
       ...(context === undefined ? {} : { context }),
+      ...(model === undefined ? {} : { model }),
       ...(takeOver === undefined ? {} : { takeOver }),
     };
   }
@@ -413,14 +475,23 @@ export class PhoneSessions {
     return folder;
   }
 
-  // As of the last check. After /clear the phone can still know the old id, so the host's own session is looked up.
-  private isAskingInTerminal(hostSession: HostSession): boolean {
+  // After /clear the phone can still know the old id, so the host's own session is looked up.
+  private currentIdOf(hostSession: HostSession): string {
     const hosted = hostSession.describe();
-    return hosted !== undefined && this.options.watch.isAsking(this.options.watch.currentIdOf(hosted));
+    return hosted === undefined ? "" : this.options.watch.currentIdOf(hosted);
   }
 
-  // An Enter typed after Claude asks something could answer it, so a new question stops the typing.
-  private typeInTurn(hostSession: HostSession, prompt: string, permit: AbortSignal, probeWaitMs?: number): Promise<boolean> {
+  // As of the last check.
+  private isAskingInTerminal(hostSession: HostSession): boolean {
+    return this.options.watch.isAsking(this.currentIdOf(hostSession));
+  }
+
+  private async typeInTurn(hostSession: HostSession, prompt: string, permit: AbortSignal, probeWaitMs?: number): Promise<boolean> {
+    return (await this.typeWhenNotAsked(hostSession, permit, (typing) => typePrompt(typing, prompt, probeWaitMs))) === true;
+  }
+
+  // An Enter typed after Claude asks something could answer it, so a new question stops the typing. Undefined when Claude asks already.
+  private typeWhenNotAsked<Result>(hostSession: HostSession, permit: AbortSignal, type: (typing: Typing) => Promise<Result>): Promise<Result | undefined> {
     return this.inTurn(hostSession, async () => {
       const askCount = hostSession.askCount;
       const signal = {
@@ -429,12 +500,12 @@ export class PhoneSessions {
         },
       };
       if (this.options.asks.isWaiting(hostSession)) {
-        return false;
+        return undefined;
       }
       // An earlier prompt in the queue can have started a turn that asks something, so the check runs here, right before typing.
       // AskUserQuestion's typed answer field echoes text like the prompt box, and the Enter would answer it.
       await this.options.watch.check();
-      return !this.isAskingInTerminal(hostSession) && typePrompt({ session: hostSession, signal }, prompt, probeWaitMs);
+      return this.isAskingInTerminal(hostSession) ? undefined : type({ session: hostSession, signal });
     });
   }
 
@@ -473,12 +544,17 @@ export class PhoneSessions {
     return command;
   }
 
-  private async newLaunch(ai: PhoneAi, name: string | undefined, prompt: string | undefined): Promise<{ sessionId: string; cliCommand: string }> {
+  private async newLaunch(
+    ai: PhoneAi,
+    name: string | undefined,
+    prompt: string | undefined,
+    modelAlias: string | undefined,
+  ): Promise<{ sessionId: string; cliCommand: string }> {
     const promptArgument = prompt === undefined ? "" : ` ${firstPromptArgument(prompt)}`;
     switch (ai) {
       case "claude": {
         const sessionId = randomUUID();
-        return { sessionId, cliCommand: `${newSessionCommand(sessionId, name, undefined)}${promptArgument}` };
+        return { sessionId, cliCommand: `${newSessionCommand(sessionId, name, undefined)}${modelArgument(modelAlias)}${promptArgument}` };
       }
       case "codex":
         return { sessionId: `${CODEX_LAUNCH_ID_PREFIX}${randomUUID()}`, cliCommand: `${NEW_CODEX_SESSION_COMMAND}${promptArgument}` };

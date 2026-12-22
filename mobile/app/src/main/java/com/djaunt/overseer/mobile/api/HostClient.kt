@@ -109,6 +109,8 @@ class HostClient(private val router: HostRouter) {
 
         override suspend fun prompt(sessionId: String, request: PromptRequest) = act(sessionId, "prompt", body = bodyOf(request))
 
+        override suspend fun switchModel(sessionId: String, request: SwitchModelRequest) = act(sessionId, "model", body = bodyOf(request))
+
         override suspend fun uploadFile(name: String, open: () -> InputStream, onProgress: (Long) -> Unit): String {
             val request = request("/v1/files") { addQueryParameter("name", name) }.post(FileBody(open, onProgress)).build()
             return uploadHttp.exchange(request) { decode<UploadAnswer>(it) }.path

@@ -30,6 +30,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -53,6 +55,7 @@ import com.djaunt.overseer.mobile.sample.SampleGroups
 import com.djaunt.overseer.mobile.screens.ChatItem
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
+import com.djaunt.overseer.mobile.screens.ChoicesStatus
 import com.djaunt.overseer.mobile.screens.SessionAction
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import org.junit.Assert.assertEquals
@@ -324,6 +327,58 @@ class ChatUiTest {
         val stop = compose.onNodeWithText("Stop").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(field.getUnclippedBoundsInRoot().right <= percent.left)
         assertTrue(percent.right <= stop.left && stop.right <= 800.dp)
+    }
+
+    @Test
+    fun theModelOpensItsPickerWhichAlsoOffersTheNewestOfItsOwnFamily() {
+        val chat = showComposer(SampleData.chatWithModel)
+        val facts = compose.onNode(hasContentDescription("Model Opus 5.6") and hasClickAction())
+        facts.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assert(hasContentDescription(context62)).performClick()
+        compose.onNodeWithText("For this chat only.", substring = true).assertIsDisplayed()
+        compose.onNode(hasText("Opus 5.6") and hasClickAction()).performClick()
+        // The sample names only the family it was asked for.
+        compose.runOnIdle { assertEquals("Opus", chat.state.value.session!!.model) }
+        compose.onNode(hasContentDescription("Model Opus") and hasClickAction()).performClick()
+        compose.onNodeWithText("Haiku").performClick()
+        compose.runOnIdle { assertEquals("Haiku", chat.state.value.session!!.model) }
+        compose.onNodeWithText("For this chat only.", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aPickerWithoutModelsSaysWhy() {
+        val empty = SampleData.chatWithModel.copy(items = emptyList(), claudeModels = emptyList())
+        val chat = showComposer(empty.copy(choices = ChoicesStatus.Loading))
+        compose.onNodeWithContentDescription("Model Opus 5.6").performClick()
+        compose.onNodeWithText("Loading models…").assertIsDisplayed()
+        compose.runOnIdle { chat.state.value = empty.copy(choices = ChoicesStatus.Ready) }
+        compose.onNodeWithText("Update Overseer on the PC", substring = true).assertIsDisplayed()
+        compose.runOnIdle { chat.state.value = empty.copy(choices = ChoicesStatus.Failed(HostFailure.Unreachable)) }
+        compose.onNodeWithText("Retry").assertIsDisplayed()
+        compose.runOnIdle { chat.state.value = SampleData.chatWithModel.copy(items = emptyList(), connectionFailure = HostFailure.TailscaleOff) }
+        compose.onAllNodesWithText("Turn on Tailscale", substring = true).onLast().assertIsDisplayed()
+        compose.onNodeWithText("Haiku").assertIsNotEnabled()
+    }
+
+    @Test
+    fun theModelCannotChangeDuringATurnOrTwiceAtOnce() {
+        val working = SampleData.chatWithModel.session!!.copy(state = SessionState.Working)
+        val chat = showComposer(SampleData.chatWithModel.copy(session = working))
+        compose.onNodeWithContentDescription("Model Opus 5.6").performClick()
+        compose.onNodeWithText("when Claude finishes", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Haiku").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.runOnIdle { chat.state.value = SampleData.chatWithModel.copy(items = emptyList(), pendingAction = SessionAction.SwitchModel) }
+        compose.onNodeWithContentDescription("Switching the model").assertIsDisplayed()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun aLongModelNameAtDoubleTextStaysBetweenToolsAndSend() {
+        val session = SampleData.chatWithModel.session!!.copy(model = "my-company-gateway/some-very-long-model")
+        showComposer(SampleData.chatWithModel.copy(session = session), fontScale = 2f)
+        val facts = compose.onNodeWithContentDescription("Model my-company", substring = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(compose.onNodeWithContentDescription("Quick commands").getUnclippedBoundsInRoot().right <= facts.left)
+        assertTrue(facts.right <= compose.onNodeWithText("Send").getUnclippedBoundsInRoot().left)
     }
 
     private fun showComposer(sample: ChatState, fontScale: Float = 1f): SampleChat {

@@ -6,6 +6,7 @@ import * as path from "path";
 import { displayTitle, SessionMeta } from "./indexer";
 import { tildePath } from "./paths";
 import { resolveAgyCommand, resolveCliBinary } from "./cliBinaries";
+import { CLAUDE_MODELS } from "./claudeModels";
 import { LiveSessionMonitor } from "./liveSessions";
 import { AGY_BINARY_NAME, aiChoice, cachedForMs, detectInstalledClis, InstalledClis, SessionAi, sessionAiName } from "./aiChoice";
 import { paneRunningPid, readPidChain, readTmuxPanes, readTty, TmuxPane } from "./processLocation";
@@ -102,13 +103,7 @@ const installedClis = cachedForMs(
 );
 const USAGE_TAIL_BYTES = 64 * 1024;
 
-// Claude resolves each alias to the latest model in that family.
-const MODEL_ALIASES: vscode.QuickPickItem[] = [
-  { label: "opus", description: "Most capable" },
-  { label: "sonnet", description: "Balanced" },
-  { label: "haiku", description: "Fastest" },
-  { label: "fable", description: "Latest Fable" },
-];
+const MODEL_ALIASES: vscode.QuickPickItem[] = CLAUDE_MODELS.map(({ alias, description }) => ({ label: alias, description }));
 
 interface DirectoryPickItem extends vscode.QuickPickItem {
   directory: string | undefined;

@@ -1,6 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import { ContextUse, readClaudeContext } from "../../src/claudeLimits";
+import { ContextUse, readClaudeContext, readClaudeModel } from "../../src/claudeLimits";
 import { compactHookPaths, compactingSessionIds } from "../../src/compactHooks";
 import { jsonObjectOf, parseJsonObject, percentOf } from "../../src/usageLimits";
 import { PhoneAi } from "./phoneProtocol";
@@ -77,6 +77,28 @@ export class ContextReader {
     const context = lines.map(codexContextOfLine).find((found) => found !== undefined) ?? previous?.context;
     this.codexReads.set(sessionId, { sizeBytes, context });
     return context;
+  }
+}
+
+// Only Claude says which model a session uses.
+export class ModelReader {
+  private names = new Map<string, string>();
+
+  constructor(private readonly claudeHome: string) {}
+
+  of(sessionId: string): string | undefined {
+    return this.names.get(sessionId);
+  }
+
+  async check(sessions: { sessionId: string; ai: PhoneAi }[]): Promise<void> {
+    const names = new Map<string, string>();
+    for (const { sessionId } of sessions.filter(({ ai }) => ai === "claude")) {
+      const name = await readClaudeModel(this.claudeHome, sessionId);
+      if (name !== undefined) {
+        names.set(sessionId, name);
+      }
+    }
+    this.names = names;
   }
 }
 

@@ -9,7 +9,7 @@ import {
   LimitsScriptPaths,
   statusLineKeepingLimits,
 } from "../../src/claudeStatusLine";
-import { parseClaudeLimits, readClaudeContext } from "../../src/claudeLimits";
+import { parseClaudeLimits, readClaudeContext, readClaudeModel } from "../../src/claudeLimits";
 import { resolveLoginShell } from "../../src/loginShell";
 
 // On Windows, Claude runs a status line through PowerShell or Git Bash.
@@ -220,5 +220,27 @@ describe("the context use", () => {
     await keep({ context_window: { total_input_tokens: 0, current_usage: null, used_percentage: null }, ...changes });
     expect(await readClaudeContext(claudeHome(), SESSION_ID)).toBeUndefined();
     expect(parseClaudeLimits(fs.readFileSync(keptFile(), "utf8"))).toHaveLength(2);
+  });
+});
+
+describe("the model", () => {
+  const keep = (changes: Record<string, unknown>): Promise<LineResult> => runLine(silent(), JSON.stringify(claudeInput(changes)));
+  const read = (): Promise<string | undefined> => readClaudeModel(claudeHome(), SESSION_ID);
+
+  it("is kept, follows a switch and outlasts a line without one", async () => {
+    await keep({ model: { id: "claude-sonnet-5-6", display_name: "Sonnet 5.6" } });
+    expect(await read()).toBe("Sonnet 5.6");
+    await keep({ model: { display_name: "Opus 5.6", id: "claude-opus-5-6[1m]" }, rate_limits: undefined });
+    expect(await read()).toBe("Opus 5.6");
+    await keep({ model: undefined });
+    expect(await read()).toBe("Opus 5.6");
+  });
+
+  it.each([
+    ["has odd characters", { model: { id: "claude-$(id)" } }],
+    ["is only in the session's name", { model: undefined, session_name: '"model":{"id":"claude-fake-1"}' }],
+  ])("isn't kept when it %s", async (_name, changes) => {
+    await keep(changes);
+    expect(await read()).toBeUndefined();
   });
 });

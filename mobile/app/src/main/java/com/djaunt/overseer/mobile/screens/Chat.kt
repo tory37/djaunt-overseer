@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.djaunt.overseer.mobile.api.CancelTakeOverRequest
 import com.djaunt.overseer.mobile.api.ChatMessage
+import com.djaunt.overseer.mobile.api.ClaudeModel
 import com.djaunt.overseer.mobile.api.HostApi
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostException
@@ -14,6 +15,7 @@ import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.QuestionAnswer
 import com.djaunt.overseer.mobile.api.RepeatableRequest
 import com.djaunt.overseer.mobile.api.SavedCommand
+import com.djaunt.overseer.mobile.api.SwitchModelRequest
 import com.djaunt.overseer.mobile.api.TakeOverCheck
 import com.djaunt.overseer.mobile.api.TakeOverRequest
 import com.djaunt.overseer.mobile.api.TakeOverTime
@@ -61,7 +63,16 @@ sealed interface ChatStatus {
     data class Unavailable(val failure: HostFailure) : ChatStatus
 }
 
-enum class SessionAction { Stop, Suspend, Resume, Remove, TakeOver, CancelTakeOver }
+enum class SessionAction { SwitchModel, Stop, Suspend, Resume, Remove, TakeOver, CancelTakeOver }
+
+/** Whether [ChatState.commands] and [ChatState.claudeModels] are what the computer offers now. */
+sealed interface ChoicesStatus {
+    data object Loading : ChoicesStatus
+
+    data object Ready : ChoicesStatus
+
+    data class Failed(val failure: HostFailure) : ChoicesStatus
+}
 
 /** What the computer says before the user confirms a take over. */
 sealed interface TakeOverAdvice {
@@ -90,6 +101,8 @@ data class ChatState(
     val pendingAction: SessionAction? = null,
     val actionFailure: HostFailure? = null,
     val commands: List<SavedCommand> = emptyList(),
+    val claudeModels: List<ClaudeModel> = emptyList(),
+    val choices: ChoicesStatus = ChoicesStatus.Loading,
     val asks: List<AskCard> = emptyList(),
     val takeOverAdvice: TakeOverAdvice = TakeOverAdvice.Checking,
     val attachments: List<Attachment> = emptyList(),
@@ -153,8 +166,11 @@ interface ChatScreenModel {
 
     fun dismissActionFailure()
 
-    /** Loads [ChatState.commands], the user's saved prompts. Fill one in with [filledPrompt]. */
-    fun loadCommands()
+    /** Loads [ChatState.commands], the user's saved prompts, and [ChatState.claudeModels]. Fill a prompt in with [filledPrompt]. */
+    fun loadChoices()
+
+    /** Changes this chat only. Does nothing while [SessionRow.canSwitchModel] is false. */
+    fun switchModel(model: ClaudeModel)
 
     fun retryConnection()
 }
@@ -166,6 +182,8 @@ private data class ChatProgress(
     val pendingAction: SessionAction? = null,
     val actionFailure: HostFailure? = null,
     val commands: List<SavedCommand> = emptyList(),
+    val claudeModels: List<ClaudeModel> = emptyList(),
+    val choices: ChoicesStatus = ChoicesStatus.Loading,
     val takeOverAdvice: TakeOverAdvice = TakeOverAdvice.Checking,
     val isRemoved: Boolean = false,
 )
@@ -291,13 +309,23 @@ class ChatViewModel(
 
     override fun dismissActionFailure() = progress.update { it.copy(actionFailure = null) }
 
-    override fun loadCommands() {
+    override fun loadChoices() {
+        progress.update { it.copy(choices = ChoicesStatus.Loading) }
         viewModelScope.launch {
-            failureOf {
-                val commands = api.startOptions().commands
-                progress.update { it.copy(commands = commands) }
+            val failure = failureOf {
+                val options = api.startOptions()
+                progress.update { it.copy(commands = options.commands, claudeModels = options.claudeModels) }
             }
+            progress.update { it.copy(choices = failure?.let(ChoicesStatus::Failed) ?: ChoicesStatus.Ready) }
         }
+    }
+
+    override fun switchModel(model: ClaudeModel) {
+        if (state.value.session?.canSwitchModel != true) {
+            return
+        }
+        val request = RepeatableRequest()
+        act(SessionAction.SwitchModel) { request.send { api.switchModel(sessionId, SwitchModelRequest(it, model.alias)) } }
     }
 
     override fun retryConnection() = connection.retryNow()
@@ -409,6 +437,8 @@ class ChatViewModel(
         pendingAction = progress.pendingAction,
         actionFailure = progress.actionFailure,
         commands = progress.commands,
+        claudeModels = progress.claudeModels,
+        choices = progress.choices,
         takeOverAdvice = progress.takeOverAdvice,
         isRemoved = progress.isRemoved,
         asks = asks.filter { (ask) -> ask.sessionId == sessionId || session?.hasId(ask.sessionId) == true },

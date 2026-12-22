@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,8 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -39,7 +36,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.djaunt.overseer.mobile.api.ContextUse
+import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.ChatStatus
@@ -77,6 +74,11 @@ internal fun ChatBody(
     val isEnding = state.pendingAction == SessionAction.Remove
     var commands by rememberSaveable { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
+    var isChoosingModel by rememberSaveable { mutableStateOf(false) }
+    val chooseModel = {
+        model.loadChoices()
+        isChoosingModel = true
+    }
     val hasCards = state.asks.isNotEmpty()
     val canCompose = !isEnding && !hasCards && session?.canPrompt == true && !session.isSuspended &&
         (state.status == ChatStatus.Showing || state.status == ChatStatus.Empty)
@@ -84,6 +86,7 @@ internal fun ChatBody(
         if (!canCompose) {
             commands = false
             picking = false
+            isChoosingModel = false
         }
     }
     AttachmentPicker(model, pickerScope, picking && canCompose) { picking = false }
@@ -117,8 +120,8 @@ internal fun ChatBody(
                     Text("Ending the session…", Modifier.fillMaxWidth().background(palette.surface)
                         .padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = palette.muted)
                 } else if (session != null && !hasCards) {
-                    Composer(model, state, session, draft, edit, compact, available, { picking = true }) {
-                        model.loadCommands()
+                    Composer(model, state, session, draft, edit, compact, available, { picking = true }, chooseModel) {
+                        model.loadChoices()
                         commands = true
                     }
                 }
@@ -153,6 +156,10 @@ internal fun ChatBody(
                         closeMenu()
                         model.suspendSession()
                     }
+                    if (canCompose && session.ai == Ai.Claude) CommandRow("retry", "Switch model") {
+                        closeMenu()
+                        chooseModel()
+                    }
                     if (session.canOpenTerminal) CommandRow("terminal", "Open terminal") {
                         closeMenu()
                         terminal()
@@ -178,6 +185,9 @@ internal fun ChatBody(
     }
     if (commands && canCompose) {
         CommandSheet(state.commands, "Send", { commands = false }, model::sendPrompt, state::canSend)
+    }
+    if (isChoosingModel && canCompose) {
+        ModelSheet(state, { isChoosingModel = false }, model::loadChoices, model::switchModel)
     }
     state.actionFailure?.let {
         Sheet("Action failed", model::dismissActionFailure) { Text(it.messageForUser()) }
@@ -214,6 +224,7 @@ private fun Composer(
     compact: Boolean,
     available: Dp,
     attach: () -> Unit,
+    chooseModel: () -> Unit,
     commands: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(palette.surface)) {
@@ -237,7 +248,12 @@ private fun Composer(
                 }
                 PromptRow(
                     compact,
-                    context = session.context.takeUnless { session.isCompacting },
+                    facts = {
+                        ChatFacts(
+                            session.model, state.pendingAction == SessionAction.SwitchModel,
+                            session.context.takeUnless { session.isCompacting }, compact, chooseModel,
+                        )
+                    },
                     field = { Field(draft, edit, hint, lines = lines, singleLine = false) },
                     tools = {
                         Tool("plus", "Attach files", attach)
@@ -278,7 +294,7 @@ private fun promptButtonWidth(): Dp {
 @Composable
 private fun PromptRow(
     compact: Boolean,
-    context: ContextUse?,
+    facts: @Composable () -> Unit,
     field: @Composable () -> Unit,
     tools: @Composable RowScope.() -> Unit,
     button: @Composable () -> Unit,
@@ -287,7 +303,7 @@ private fun PromptRow(
         content = {
             Box { field() }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), content = tools)
-            Box { if (context != null) ContextMeter(context, compact) }
+            Box { facts() }
             Box { button() }
         },
         modifier = Modifier.fillMaxWidth().padding(16.dp, 4.dp),
@@ -317,40 +333,6 @@ private fun PromptRow(
                 else toolRow.width + gap + (freeWidth - meter.width) / 2
             meter.placeRelative(meterX, centered(meter.height))
             action.placeRelative(width - action.width, centered(action.height))
-        }
-    }
-}
-
-@Composable
-private fun ContextMeter(context: ContextUse, compact: Boolean) {
-    val percent = context.usedPercent.toInt().coerceIn(0, 100)
-    val color = when {
-        context.usedPercent >= 92 -> palette.bad
-        context.usedPercent >= 80 -> palette.warn
-        else -> palette.muted
-    }
-    val style = type.label
-    val measurer = rememberTextMeasurer()
-    BoxWithConstraints {
-        fun fits(text: String) = measurer.measure(text, style).size.width <= constraints.maxWidth
-        val label = when {
-            !compact && fits("Context $percent%") -> "Context $percent%"
-            fits("$percent%") -> "$percent%"
-            else -> return@BoxWithConstraints
-        }
-        val tokens = if (context.tokens >= 1000) "${context.tokens / 1000} thousand" else context.tokens.toString()
-        Column(
-            Modifier.width(IntrinsicSize.Max).clearAndSetSemantics {
-                contentDescription = "Context $percent percent full, $tokens tokens"
-            },
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(label, color = color, style = style, maxLines = 1)
-            if (!compact) {
-                Box(Modifier.fillMaxWidth().height(4.dp).background(palette.line)) {
-                    Box(Modifier.fillMaxWidth(percent / 100f).height(4.dp).background(color))
-                }
-            }
         }
     }
 }

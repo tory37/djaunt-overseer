@@ -138,7 +138,8 @@ How it works:
 - **Groups** can be made, renamed, reordered and deleted on the phone, and sessions moved between them or started in one. With VS Code closed, the sidebar catches up when it opens.
 - A message sent while the AI works waits in the chat as Queued until the AI reads it.
 - In a chat, the Overseer helmet chomps along the line above the input box while the AI works. Two helmets close in on each other during a compaction, which needs the hooks from **Compacting**.
-- The number beside **Send** says how full the chat's context is. Claude and GPT chats have one. Antigravity doesn't report it.
+- The model beside **Send** is what a Claude chat runs on. Tap it to pick another while Claude is idle. This changes that chat only, never your default for new sessions. **New session** has a model choice too.
+- The number under it says how full the chat's context is. Claude and GPT chats have one. Antigravity doesn't report it.
 - Only paired phones on your tailnet reach the host. Remove one in **Overseer Settings → Mobile**.
 - Notifications go through Firebase and need your own free Firebase project. They say only that a session needs you or finished. Setup is in `mobile/README.md`.
 

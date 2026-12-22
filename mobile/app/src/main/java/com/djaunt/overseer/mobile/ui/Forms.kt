@@ -148,7 +148,7 @@ fun PairPhone(
     }
 }
 
-private enum class Picker { Folder, Place, Group, NewGroup, Ai, Commands }
+private enum class Picker { Folder, Place, Group, NewGroup, Ai, Model, Commands }
 
 @Composable
 fun CreateSession(
@@ -199,6 +199,10 @@ fun CreateSession(
                     }
                     Text("AI", style = type.control)
                     Choice(form.ai?.displayName ?: "Choose AI") { picker = Picker.Ai }
+                    if (form.canChooseModel) {
+                        Text("Model", style = type.control)
+                        Choice(form.claudeModels.find { it.alias == form.modelAlias }?.name ?: "Default") { picker = Picker.Model }
+                    }
                     Text("Session name", style = type.control)
                     Field(form.name, model::setName, "Check refund totals")
                     if (!form.isNameAllowed) Text("Use up to $MAX_SESSION_NAME_CHARS characters. Don’t start with a dash.", color = palette.bad)
@@ -237,6 +241,7 @@ fun CreateSession(
         Picker.Ai -> Sheet("AI", close) {
             form.ais.forEach { Option(it.displayName, checked = it == form.ai) { model.chooseAi(it); close() } }
         }
+        Picker.Model -> NewSessionModelSheet(form.claudeModels, form.modelAlias, close, model::chooseModel)
         Picker.Commands -> CommandSheet(form.commands, "Use prompt", close, model::setPrompt)
         Picker.Folder, null -> Unit
     }

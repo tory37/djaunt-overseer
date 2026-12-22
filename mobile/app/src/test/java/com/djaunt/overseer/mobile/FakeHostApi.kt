@@ -26,6 +26,7 @@ import com.djaunt.overseer.mobile.api.SignInCodeRequest
 import com.djaunt.overseer.mobile.api.SignInLink
 import com.djaunt.overseer.mobile.api.StartOptions
 import com.djaunt.overseer.mobile.api.StartRequest
+import com.djaunt.overseer.mobile.api.SwitchModelRequest
 import com.djaunt.overseer.mobile.api.TakeOverCheck
 import com.djaunt.overseer.mobile.api.TakeOverRequest
 import com.djaunt.overseer.mobile.api.UsageReport
@@ -65,6 +66,7 @@ class FakeHostApi : HostApi {
     val pages = mutableMapOf<String?, ArrayDeque<Result<ChatPage>>>()
     val prompts = mutableListOf<PromptRequest>()
     val promptAnswers = ArrayDeque<Result<Unit>>()
+    val modelRequests = mutableListOf<SwitchModelRequest>()
     val answers = mutableListOf<AnswerRequest>()
     val answerResults = ArrayDeque<Result<Unit>>()
     val uploads = mutableListOf<String>()
@@ -123,6 +125,11 @@ class FakeHostApi : HostApi {
     override suspend fun prompt(sessionId: String, request: PromptRequest) {
         prompts += request
         (promptAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
+    }
+
+    override suspend fun switchModel(sessionId: String, request: SwitchModelRequest) {
+        modelRequests += request
+        act("switchModel")
     }
 
     override suspend fun uploadFile(name: String, open: () -> InputStream, onProgress: (Long) -> Unit): String {

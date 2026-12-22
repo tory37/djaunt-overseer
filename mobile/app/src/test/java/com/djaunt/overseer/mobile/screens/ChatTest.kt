@@ -2,8 +2,10 @@ package com.djaunt.overseer.mobile.screens
 
 import com.djaunt.overseer.mobile.ConnectionFixture
 import com.djaunt.overseer.mobile.MainDispatcherRule
+import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.ChatMessage
 import com.djaunt.overseer.mobile.api.ChatPage
+import com.djaunt.overseer.mobile.api.ClaudeModel
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
@@ -11,6 +13,7 @@ import com.djaunt.overseer.mobile.api.LiveEvent
 import com.djaunt.overseer.mobile.api.LiveRequest
 import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.api.StartOptions
 import com.djaunt.overseer.mobile.api.TakeOverActivity
 import com.djaunt.overseer.mobile.api.TakeOverCheck
 import com.djaunt.overseer.mobile.api.TakeOverStage
@@ -82,6 +85,32 @@ class ChatTest {
         receive(pc, LiveEvent.Messages(SESSION, listOf(userMessage("m3"), userMessage("m4")), "after-m4"))
         assertEquals(listOf("m1", "m2", "m3", "m4"), idsOf(chat))
         assertNull(chat.state.value.connectionFailure)
+    }
+
+    @Test
+    fun aModelSwitchIsForAnIdleClaudeAndShowsWhyItFailed() = withComputer { pc ->
+        val chat = openChat(pc, page("m1"))
+        val opus = ClaudeModel("opus", "Opus", "")
+        pc.api.options = Result.success(StartOptions(emptyList(), listOf(Ai.Claude), emptyList(), claudeModels = listOf(opus)))
+        chat.loadChoices()
+        runCurrent()
+        assertEquals(listOf(opus), chat.state.value.claudeModels)
+        assertEquals(ChoicesStatus.Ready, chat.state.value.choices)
+
+        pc.api.actionAnswers += listOf(Result.success(Unit), refused(HostErrorCode.ModelNotSwitched))
+        chat.switchModel(opus)
+        runCurrent()
+        assertNull(chat.state.value.pendingAction)
+        assertNull(chat.state.value.actionFailure)
+        chat.switchModel(opus)
+        runCurrent()
+        assertEquals(HostErrorCode.ModelNotSwitched, (chat.state.value.actionFailure as HostFailure.Refused).code)
+
+        receive(pc, LiveEvent.Sessions(listOf(phoneSession(SESSION, state = SessionState.Working))))
+        chat.switchModel(opus)
+        runCurrent()
+        assertEquals(listOf("opus", "opus"), pc.api.modelRequests.map { it.model })
+        assertEquals(2, pc.api.modelRequests.map { it.requestId }.toSet().size)
     }
 
     @Test

@@ -84,6 +84,7 @@ enum class HostErrorCode(override val wireName: String) : WireNamed {
     FolderNotMade("folderNotMade"),
     FolderNotOffered("folderNotOffered"),
     Internal("internal"),
+    ModelNotSwitched("modelNotSwitched"),
     NotAtPrompt("notAtPrompt"),
     NotFound("notFound"),
     NotHosted("notHosted"),
@@ -165,6 +166,7 @@ data class PhoneSession(
     val needsAnswer: Boolean = false,
     val isCompacting: Boolean = false,
     val context: ContextUse? = null,
+    val model: String? = null,
     val takeOver: PhoneTakeOver? = null,
     @EncodeDefault val groupId: String? = null,
 ) {
@@ -228,6 +230,12 @@ data class SessionsAnswer(val sessions: List<PhoneSession>, val groups: List<Pho
 @Serializable
 data class SavedCommand(val name: String, val prompt: String, val parameters: List<String>)
 
+/** [alias] is what the computer takes, and [name] the family, such as "Opus". */
+@Serializable
+data class ClaudeModel(val alias: String, val name: String, val description: String) {
+    fun isFamilyOf(model: String?) = model != null && model.substringBefore(' ') == name
+}
+
 /** [folders] were used lately. [projects] are all in the user's main folders, and [places] are where a new folder can go. */
 @Serializable
 data class StartOptions(
@@ -236,6 +244,7 @@ data class StartOptions(
     val commands: List<SavedCommand>,
     val projects: List<String> = emptyList(),
     val places: List<String> = emptyList(),
+    val claudeModels: List<ClaudeModel> = emptyList(),
 )
 
 @Serializable
@@ -251,7 +260,11 @@ data class StartRequest(
     val name: String? = null,
     val prompt: String? = null,
     val groupId: String? = null,
+    val model: String? = null,
 )
+
+@Serializable
+data class SwitchModelRequest(val requestId: String, val model: String)
 
 @Serializable
 data class SignInLink(val signInId: String, val url: String) {

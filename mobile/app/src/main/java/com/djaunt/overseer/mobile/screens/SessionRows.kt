@@ -8,7 +8,7 @@ import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.api.TakeOverStage
 
-/** [status] is the workflow badge the user set in the sidebar. [context] is null while the computer doesn't know it. [groupId] is null in Ungrouped. With [needsAnswer], the chat has an ask the user can answer. */
+/** [status] is the workflow badge the user set in the sidebar. [context] and [model] are null while the computer doesn't know them. [groupId] is null in Ungrouped. With [needsAnswer], the chat has an ask the user can answer. */
 data class SessionRow(
     val id: String,
     val title: String,
@@ -20,6 +20,7 @@ data class SessionRow(
     val needsAnswer: Boolean = false,
     val isCompacting: Boolean = false,
     val context: ContextUse? = null,
+    val model: String? = null,
     val takeOver: PhoneTakeOver? = null,
     val groupId: String? = null,
 ) {
@@ -34,6 +35,8 @@ data class SessionRow(
         get() = !isHosted && (!isSuspended || isBeingTakenOver)
     val canPrompt: Boolean
         get() = isHosted
+    val canSwitchModel: Boolean
+        get() = isHosted && ai == Ai.Claude && state != SessionState.Working && !needsAnswer
     val canStop: Boolean
         get() = isHosted && state == SessionState.Working
     val canSuspend: Boolean
@@ -74,6 +77,7 @@ fun sessionRowOf(session: PhoneSession) = SessionRow(
     needsAnswer = session.needsAnswer,
     isCompacting = session.isCompacting,
     context = session.context,
+    model = session.model,
     takeOver = session.takeOver,
     groupId = session.groupId,
 )

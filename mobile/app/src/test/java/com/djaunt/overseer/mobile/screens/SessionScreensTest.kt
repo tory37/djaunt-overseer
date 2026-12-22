@@ -4,6 +4,7 @@ import com.djaunt.overseer.mobile.ConnectionFixture
 import com.djaunt.overseer.mobile.FakeHostApi
 import com.djaunt.overseer.mobile.MainDispatcherRule
 import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.ClaudeModel
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.LiveEvent
@@ -13,11 +14,11 @@ import com.djaunt.overseer.mobile.api.SavedCommand
 import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.api.SignInLink
 import com.djaunt.overseer.mobile.api.StartOptions
+import com.djaunt.overseer.mobile.connection.OutgoingPrompt
+import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.phoneSession
 import com.djaunt.overseer.mobile.refused
 import com.djaunt.overseer.mobile.unanswered
-import com.djaunt.overseer.mobile.connection.OutgoingPrompt
-import com.djaunt.overseer.mobile.connection.SendStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -145,6 +146,27 @@ class SessionScreensTest {
         assertEquals(1, api.starts.toSet().size)
         assertEquals("Fix it", api.starts[0].name)
         assertNull(api.starts[0].prompt)
+    }
+
+    @Test
+    fun onlyAClaudeSessionStartsOnTheChosenModel() = runTest(main.dispatcher) {
+        val api = FakeHostApi()
+        val haiku = ClaudeModel("haiku", "Haiku", "")
+        repeat(3) { api.startAnswers += refused(HostErrorCode.BadRequest) }
+        api.options = Result.success(StartOptions(listOf("C:\\Code\\app"), listOf(Ai.Claude, Ai.Gpt), emptyList(), claudeModels = listOf(haiku)))
+        val form = NewSessionViewModel(api)
+        runCurrent()
+        form.chooseModel("haiku")
+        form.start()
+        runCurrent()
+        form.chooseAi(Ai.Gpt)
+        form.start()
+        runCurrent()
+        form.chooseAi(Ai.Claude)
+        form.chooseModel(null)
+        form.start()
+        runCurrent()
+        assertEquals(listOf("haiku", null, null), api.starts.distinctBy { it.requestId }.map { it.model })
     }
 
     @Test

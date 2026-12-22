@@ -6,6 +6,7 @@ import com.djaunt.overseer.mobile.api.AskOption
 import com.djaunt.overseer.mobile.api.AskOutcome
 import com.djaunt.overseer.mobile.api.AskQuestion
 import com.djaunt.overseer.mobile.api.BackgroundWork
+import com.djaunt.overseer.mobile.api.ClaudeModel
 import com.djaunt.overseer.mobile.api.ContextUse
 import com.djaunt.overseer.mobile.api.FileKind
 import com.djaunt.overseer.mobile.api.FileReference
@@ -35,6 +36,7 @@ import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.screens.ChatItem
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.ChatStatus
+import com.djaunt.overseer.mobile.screens.ChoicesStatus
 import com.djaunt.overseer.mobile.screens.FileContent
 import com.djaunt.overseer.mobile.screens.FileViewerState
 import com.djaunt.overseer.mobile.screens.FolderDraft
@@ -141,11 +143,19 @@ object SampleData {
         SavedCommand("Triage", "Start triage for: {ticket link}", listOf("ticket link")),
     )
 
-    val chat = ChatState(ChatStatus.Showing, sessionRowOf(sessions[0]), refundChat, hasOlder = true, commands = commands)
+    val claudeModels = listOf(
+        ClaudeModel("opus", "Opus", "Complex and everyday work"),
+        ClaudeModel("fable", "Fable", "The toughest challenges"),
+        ClaudeModel("sonnet", "Sonnet", "Simpler tasks"),
+        ClaudeModel("haiku", "Haiku", "Quick answers"),
+    )
+
+    val chat = ChatState(ChatStatus.Showing, sessionRowOf(sessions[0]), refundChat, hasOlder = true, commands = commands, claudeModels = claudeModels, choices = ChoicesStatus.Ready)
     val chatWithContext = chat.copy(session = chat.session!!.copy(context = ContextUse(62.0, 248_300)))
     val chatNearlyFull = chat.copy(session = chat.session!!.copy(context = ContextUse(93.0, 372_100)))
     val chatCompacting = chatNearlyFull.copy(session = chatNearlyFull.session!!.copy(isCompacting = true))
     val chatAtRest = chatWithContext.copy(session = chatWithContext.session!!.copy(state = SessionState.Idle))
+    val chatWithModel = chatAtRest.copy(session = chatAtRest.session!!.copy(model = "Opus 5.6"))
     val chatNeedsSignIn = chat.copy(
         session = chat.session!!.copy(state = SessionState.Ready), hasOlder = false,
         items = listOf(
@@ -263,6 +273,7 @@ object SampleData {
         ),
         places = listOf("C:\\Code", "C:\\Code\\Games", "C:\\Code\\Websites"),
         ais = listOf(Ai.Claude, Ai.Gpt, Ai.Antigravity),
+        claudeModels = claudeModels,
         commands = commands,
         folder = "C:\\Code\\payments-api",
         ai = Ai.Claude,

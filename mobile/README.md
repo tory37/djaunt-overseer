@@ -59,8 +59,8 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | PC list | `PcListScreenModel`, `screens/PcList.kt` | `pcList()` | `pcs: List<PcRow>`, `selected` | `select`, `rename`, `unpair` | `SamplePcList` |
 | Session list | `SessionListScreenModel`, `screens/SessionList.kt` | `sessionList()` | `status`, `pcName`, `groups`, `query`, `matches`, `isAnyWorking`, `lastOnlineAtMs`, `needsTerminal` | `retry`, `toggleGroup`, `search` | `SampleSessionList` |
 | Groups | `GroupsScreenModel`, `screens/Groups.kt` | `groups()` | `groups`, `canEdit`, `edit` | `create`, `rename`, `moveUp`, `moveDown`, `delete`, `moveSession`, `dismissEdit` | `SampleGroups` |
-| Chat | `ChatScreenModel`, `screens/Chat.kt` | `chat(sessionId)` | `status`, `session`, `items`, `outgoing`, `hasOlder`, `isLoadingOlder`, `didOlderFail`, `connectionFailure`, `pendingAction`, `actionFailure`, `commands`, `asks`, `takeOverAdvice` | `loadOlder`, `sendPrompt`, `retryPrompt`, `discardPrompt`, `allow`, `deny`, `answerQuestions`, `dismissAsk`, `stop`, `suspendSession`, `resume`, `checkTakeOver`, `takeOver`, `cancelTakeOver`, `dismissActionFailure`, `loadCommands`, `retryConnection` | `SampleChat` |
-| New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `projects`, `places`, `newFolder`, `groups`, `groupId`, `ais`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `makeFolderIn`, `setFolderName`, `chooseGroup`, `chooseAi`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
+| Chat | `ChatScreenModel`, `screens/Chat.kt` | `chat(sessionId)` | `status`, `session`, `items`, `outgoing`, `hasOlder`, `isLoadingOlder`, `didOlderFail`, `connectionFailure`, `pendingAction`, `actionFailure`, `commands`, `claudeModels`, `choices`, `asks`, `takeOverAdvice` | `loadOlder`, `sendPrompt`, `retryPrompt`, `discardPrompt`, `allow`, `deny`, `answerQuestions`, `dismissAsk`, `stop`, `suspendSession`, `resume`, `checkTakeOver`, `takeOver`, `cancelTakeOver`, `dismissActionFailure`, `loadChoices`, `switchModel`, `retryConnection` | `SampleChat` |
+| New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `projects`, `places`, `newFolder`, `groups`, `groupId`, `ais`, `claudeModels`, `modelAlias`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `makeFolderIn`, `setFolderName`, `chooseGroup`, `chooseAi`, `chooseModel`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
 | Sign in to Claude | `ClaudeSignInScreenModel`, `screens/ClaudeSignIn.kt` | `claudeSignIn()` | `GettingLink`, `NeedsCode`, `Checking`, `Done`, `Failed` | `start`, `submit` | `SampleClaudeSignIn` |
 | Session files | `SessionFilesScreenModel`, `screens/SessionFiles.kt` | `sessionFiles(sessionId)` | `folder: StateFlow<FolderState>` (`listing`, `isLoading`, `failure`, `filter`, `shownEntries`), `viewer: StateFlow<FileViewerState>` (`file`, `content`) | `showFolder(dir)`, `reloadFolder`, `goUp`, `filter`, `open(file)`, `retryFile`, `localCopy(file)` | `SampleSessionFiles` |
 | Terminal | `TerminalScreenModel`, `screens/Terminal.kt` | `terminal(sessionId)` | `status: StateFlow<TerminalStatus>`, `output: Flow<TerminalOutput>` | `attach(cols, rows)`, `resize`, `type`, `press(TerminalKey)`, `detach` | `SampleTerminal` |
@@ -89,6 +89,7 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 - **Groups:** `SessionGroupKind` is `NeedsYou` (sessions with `needsAnswer`, ready sessions and hosted sessions with a blocked prompt on this PC), `Sidebar(title, groupId)` or `NotInSidebar`. They come in display order. Only the user's own groups have an ID.
 - **Needs answer:** `SessionRow.needsAnswer` means the chat has an ask. It is separate from `state`, and from `needsTerminal`, which only the terminal can solve.
 - **Rows:** use the `can...` flags of `SessionRow` for buttons. `isReadOnly` marks a session that runs outside the host.
+- **Model:** `SessionRow.model` is what a Claude chat runs on now, such as "Opus 5.6". `switchModel` changes that chat only, while `canSwitchModel`. A new Claude session can start on `modelAlias`. `ui/ModelPicker.kt` draws both.
 - **Take over:** for a read-only session, `checkTakeOver` loads `takeOverAdvice`: what would be lost, or why it can't be done. `SessionRow.takeOver` then says `Waiting`, `Running` or `Failed`. A failed one can leave the session suspended, so show its message beside Resume too. `ui/TakeOver.kt` draws the footer and the sheet. Samples: `chatReadOnly...` and `chatTakeOver...`.
 - **Chat:** `Loading`, `Empty`, `Showing`, `SessionGone`, `Unavailable(failure)`. Once loaded, the chat stays and `connectionFailure` reports a drop.
 - **Chat items:** `FromUser`, `FromAi` (Markdown), `Notice`, `ToolUse`. Use `key` as the list key.
@@ -105,6 +106,8 @@ Home, chat and the new session form share one `GroupsViewModel`. Edits are avail
 ### New session
 
 Tap **Group** to choose a group or create one. **New session here** selects the group once. A later choice survives rotation and trips to the folder picker.
+
+With Claude chosen, **Model** picks what the session starts on. **Default** is the user's own default on the PC. An older host offers no models, and the choice is hidden.
 
 Tap **Folder** to search recent folders and projects by name or path. Projects appear under their parent folders. On the PC, add those folders in **Overseer Settings → Mobile → Project folders**.
 
