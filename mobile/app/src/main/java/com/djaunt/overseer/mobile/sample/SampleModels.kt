@@ -1,6 +1,7 @@
 package com.djaunt.overseer.mobile.sample
 
 import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.ClaudeModel
 import com.djaunt.overseer.mobile.api.AskOutcome
 import com.djaunt.overseer.mobile.api.FileReference
 import com.djaunt.overseer.mobile.api.FolderListing
@@ -174,7 +175,9 @@ class SampleChat(initial: ChatState = SampleData.chat) : ChatScreenModel {
 
     override fun dismissActionFailure() = state.update { it.copy(actionFailure = null) }
 
-    override fun loadCommands() = Unit
+    override fun loadChoices() = Unit
+
+    override fun switchModel(model: ClaudeModel) = state.update { it.copy(session = it.session?.copy(model = model.name)) }
 
     override fun retryConnection() = Unit
 }
@@ -192,6 +195,8 @@ class SampleNewSession(initial: NewSessionState = SampleData.newSession) : NewSe
     override fun setFolderName(name: String) = state.update { it.copy(newFolder = it.newFolder?.copy(name = name)) }
 
     override fun chooseAi(ai: Ai) = state.update { it.copy(ai = ai) }
+
+    override fun chooseModel(alias: String?) = state.update { it.copy(modelAlias = alias) }
 
     override fun setName(name: String) = state.update { it.copy(name = name) }
 

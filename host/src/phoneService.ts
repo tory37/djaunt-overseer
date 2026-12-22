@@ -23,7 +23,7 @@ import { AskOutcome, isPhoneAi, PhoneAi } from "./phoneProtocol";
 import { PhoneServer } from "./phoneServer";
 import { PhoneSessions } from "./phoneSessions";
 import { PhoneUploads } from "./phoneUploads";
-import { CompactionWatch, ContextReader } from "./sessionActivity";
+import { CompactionWatch, ContextReader, ModelReader } from "./sessionActivity";
 import { SessionRemovals } from "./sessionRemovals";
 import { SidebarGroups } from "./sidebarGroups";
 import { AskContent, GroupEdit, HostedSession, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
@@ -125,6 +125,7 @@ export class PhoneService implements PhoneAccess {
   private readonly desk: PairingDesk;
   private readonly watch: LiveSessionWatch;
   private readonly contexts: ContextReader;
+  private readonly models: ModelReader;
   private readonly compactions: CompactionWatch;
   private readonly asks: PhoneAsks;
   private readonly sessions: PhoneSessions;
@@ -187,6 +188,7 @@ export class PhoneService implements PhoneAccess {
     });
     const transcripts = new TranscriptFiles(homes);
     this.contexts = new ContextReader(homes, transcripts);
+    this.models = new ModelReader(homes.claude);
     this.compactions = new CompactionWatch(homes.claude);
     this.groups = new SidebarGroups({
       file: groupEditsPath(directory),
@@ -206,6 +208,7 @@ export class PhoneService implements PhoneAccess {
       asks: this.asks,
       watch: this.watch,
       contexts: this.contexts,
+      models: this.models,
       compactions: this.compactions,
       transcripts,
       snapshot: () => this.snapshot,
@@ -483,8 +486,10 @@ export class PhoneService implements PhoneAccess {
     this.forgetReopened();
     this.groups.followSessions();
     this.compactions.update(markedIds, (sessionId) => this.watch.statusOf(sessionId), Date.now());
-    const hosted = this.options.host.hostedSessions();
-    await this.contexts.check(hosted.map((session) => ({ sessionId: this.watch.currentIdOf(session), ai: isPhoneAi(session.cli) ? session.cli : "claude" })));
+    const hosted: { sessionId: string; ai: PhoneAi }[] = this.options.host
+      .hostedSessions()
+      .map((session) => ({ sessionId: this.watch.currentIdOf(session), ai: isPhoneAi(session.cli) ? session.cli : "claude" }));
+    await Promise.all([this.contexts.check(hosted), this.models.check(hosted)]);
   }
 
   // Someone who looks at a session, on a phone or at the computer, doesn't need to hear about it.

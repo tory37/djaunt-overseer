@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CLAUDE_MODELS } from "../../src/claudeModels";
 import { ChatMessage, PhoneSession } from "../src/phoneProtocol";
 import { CliNote, LiveSocket, Phone, PhoneRig, SIGN_IN_CODE } from "./phoneRig";
 import { waitUntil } from "./testTerminal";
@@ -297,6 +298,7 @@ describe("start options", () => {
       projects: [],
       places: [],
       ais: ["claude", "codex", "agy"],
+      claudeModels: CLAUDE_MODELS,
       commands: [{ name: "Triage", prompt: "Triage {ticket link}", parameters: ["ticket link"] }],
     });
   });

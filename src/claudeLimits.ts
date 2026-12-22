@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { OVERSEER_DIR_NAME } from "./claudeHooks";
+import { modelNameOf } from "./claudeModels";
 import {
   epochSecondsToMs,
   isPlausibleTime,
@@ -17,9 +18,9 @@ import {
 const LIMITS_DIR_NAME = "limits";
 const SESSION_LIMITS_FILE_PATTERN = /^[0-9a-zA-Z-]+\.json$/;
 // A script that Claude cut short leaves one behind.
-const UNFINISHED_FILE_PATTERN = /^[0-9a-zA-Z-]+(\.context)?\.json\.\d+$/;
-const CONTEXT_FILE_PATTERN = /^[0-9a-zA-Z-]+\.context\.json$/;
-const KEPT_FILE_PATTERNS = [SESSION_LIMITS_FILE_PATTERN, UNFINISHED_FILE_PATTERN, CONTEXT_FILE_PATTERN];
+const UNFINISHED_FILE_PATTERN = /^[0-9a-zA-Z-]+(\.context|\.model)?\.json\.\d+$/;
+const SESSION_FACT_FILE_PATTERN = /^[0-9a-zA-Z-]+\.(context|model)\.json$/;
+const KEPT_FILE_PATTERNS = [SESSION_LIMITS_FILE_PATTERN, UNFINISHED_FILE_PATTERN, SESSION_FACT_FILE_PATTERN];
 const MAX_FILE_BYTES = 4 * 1024;
 const WINDOW_MINUTES_BY_FIELD = { five_hour: SHORT_WINDOW_MINUTES, seven_day: WEEKLY_WINDOW_MINUTES };
 
@@ -48,10 +49,20 @@ export interface ContextUse {
   tokens: number;
 }
 
+async function readSessionFact(claudeHome: string, sessionId: string, fact: "context" | "model"): Promise<Record<string, unknown> | undefined> {
+  const file = path.join(claudeLimitsDir(claudeHome), `${sessionId}.${fact}.json`);
+  return parseJsonObject(await fs.promises.readFile(file, "utf8").catch(() => ""));
+}
+
+// Such as "Opus 5.6". Undefined until the session's status line has run.
+export async function readClaudeModel(claudeHome: string, sessionId: string): Promise<string | undefined> {
+  const model = await readSessionFact(claudeHome, sessionId, "model");
+  return typeof model?.id === "string" ? modelNameOf(model.id) : undefined;
+}
+
 // Undefined right after a compaction, until Claude's next answer.
 export async function readClaudeContext(claudeHome: string, sessionId: string): Promise<ContextUse | undefined> {
-  const fileText = await fs.promises.readFile(path.join(claudeLimitsDir(claudeHome), `${sessionId}.context.json`), "utf8").catch(() => "");
-  const context = parseJsonObject(fileText);
+  const context = await readSessionFact(claudeHome, sessionId, "context");
   const usedPercent = percentOf(context?.used_percentage);
   return usedPercent === undefined || typeof context?.tokens !== "number" ? undefined : { usedPercent, tokens: context.tokens };
 }

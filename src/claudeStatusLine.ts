@@ -14,12 +14,29 @@ export interface StatusLineWithLimits {
   ownCommand: string | undefined;
 }
 
-// Keeps the session's limits and context use, and nothing else of its input, then runs the user's own status line on that input.
+// Keeps the session's limits, context use and model, and nothing else of its input, then runs the user's own status line on that input.
 // Claude runs a status line again without a new answer from the API, with the old numbers, so the limits are replaced only
 // once the session's API time has moved on. On Windows, Claude can run a status line in PowerShell, and the user's own must run in the same shell.
 export const LIMITS_SCRIPT = `#!/bin/sh
-# Written by the Overseer VS Code extension. Keeps Claude's usage limits and context use for Overseer.
+# Written by the Overseer VS Code extension. Keeps Claude's usage limits, context use and model for Overseer.
 input=$(cat)
+
+keep_if_new() {
+  previous=
+  [ -f "$1" ] && IFS= read -r previous < "$1"
+  [ "$previous" = "$2" ] || { printf '%s\\n' "$2" > "$1.$$" && mv -f "$1.$$" "$1"; }
+}
+
+keep_model() {
+  model=\${compact#*'"model":{'}
+  [ "$model" = "$compact" ] && return
+  model=\${model%%\\}*}
+  id=\${model#*'"id":"'}
+  [ "$id" = "$model" ] && return
+  id=\${id%%'"'*}
+  case $id in '' | *[!][a-zA-Z0-9._:/-]*) return ;; esac
+  keep_if_new "$1" "{\\"id\\":\\"$id\\"}"
+}
 
 # A compaction empties the context without a new answer, so this doesn't wait for one.
 keep_context() {
@@ -33,10 +50,7 @@ keep_context() {
     rm -f "$1"
     return
   fi
-  latest="{\\"used_percentage\\":$used,\\"tokens\\":$tokens}"
-  previous=
-  [ -f "$1" ] && IFS= read -r previous < "$1"
-  [ "$previous" = "$latest" ] || { printf '%s\\n' "$latest" > "$1.$$" && mv -f "$1.$$" "$1"; }
+  keep_if_new "$1" "{\\"used_percentage\\":$used,\\"tokens\\":$tokens}"
 }
 
 keep_numbers() {
@@ -47,6 +61,7 @@ keep_numbers() {
   case $session in '' | *[!0-9a-zA-Z-]*) return ;; esac
   [ -d "$1" ] || mkdir -p "$1" || return
   keep_context "$1/$session.context.json"
+  keep_model "$1/$session.model.json"
   api_ms=\${compact#*'"total_api_duration_ms":'}
   api_ms=\${api_ms%%[!0-9.]*}
   case $api_ms in '' | *[!0-9.]*) return ;; esac

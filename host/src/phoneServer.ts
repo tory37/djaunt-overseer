@@ -32,7 +32,7 @@ const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
 const APK_STALL_LIMIT_MS = 60_000;
 const UPLOAD_CONTENT_TYPE = "application/octet-stream";
 const UPLOAD_STALL_LIMIT_MS = 60_000;
-const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|stop|suspend|resume|remove|move|take-over|take-over\/cancel|file|files)$/;
+const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|model|stop|suspend|resume|remove|move|take-over|take-over\/cancel|file|files)$/;
 const MAX_SENT_FILE_BYTES = 25 * 1024 * 1024;
 const SENT_FILE_STALL_LIMIT_MS = APK_STALL_LIMIT_MS;
 const FILE_MODIFIED_HEADER = "X-File-Modified-Ms";
@@ -375,6 +375,15 @@ export class PhoneServer {
       case "GET /v1/sessions/:id/file":
         await this.sendSessionFile(response, this.sessionIdFrom(encodedId), query, permit);
         return undefined;
+      case "POST /v1/sessions/:id/model": {
+        const sessionId = this.sessionIdFrom(encodedId);
+        const body = await readBody(request);
+        const switchOnce = this.ledger.once(phoneId, requestIdOf(body), async () => {
+          await sessions.switchModel(sessionId, body.model, permit);
+          return {};
+        });
+        return this.afterChange(switchOnce);
+      }
       case "POST /v1/sessions/:id/prompt": {
         const sessionId = this.sessionIdFrom(encodedId);
         const body = await readBody(request);

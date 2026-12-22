@@ -9,6 +9,10 @@ export function launchShellCommand(claudeCommand: string): string {
   return `exec ${claudeCommand}`;
 }
 
+export function modelArgument(modelAlias: string | undefined): string {
+  return modelAlias === undefined ? "" : ` --model ${quoteForShell(modelAlias)}`;
+}
+
 export function newSessionCommand(
   sessionId: string,
   sessionName: string | undefined,

@@ -1,4 +1,5 @@
 import { ContextUse } from "../../src/claudeLimits";
+import { ClaudeModel } from "../../src/claudeModels";
 import { UsageReport } from "../../src/usageLimits";
 import { AskContent, PairingOffer, parseObject, SavedPrompt, SessionState, TerminalSize } from "./protocol";
 
@@ -28,6 +29,7 @@ export type PhoneErrorCode =
   | "groupGone"
   | "groupsUnknown"
   | "internal"
+  | "modelNotSwitched"
   | "notAtPrompt"
   | "notFound"
   | "notHosted"
@@ -60,6 +62,7 @@ const STATUS_BY_ERROR_CODE: Record<PhoneErrorCode, number> = {
   groupGone: 409,
   groupsUnknown: 409,
   internal: 500,
+  modelNotSwitched: 409,
   notAtPrompt: 409,
   notFound: 404,
   notHosted: 409,
@@ -106,6 +109,8 @@ export interface PhoneSession {
   isCompacting?: true;
   // Missing while the AI hasn't said it.
   context?: ContextUse;
+  // Such as "Opus 5.6".
+  model?: string;
   takeOver?: PhoneTakeOver;
 }
 
@@ -196,6 +201,7 @@ export interface StartOptions {
   projects: string[];
   places: string[];
   ais: PhoneAi[];
+  claudeModels: ClaudeModel[];
   commands: (SavedPrompt & { parameters: string[] })[];
 }
 

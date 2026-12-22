@@ -326,6 +326,42 @@ class ChatUiTest {
         assertTrue(percent.right <= stop.left && stop.right <= 800.dp)
     }
 
+    @Test
+    fun theModelOpensItsPickerAndSwitchesOnlyToAnotherOne() {
+        val chat = showComposer(SampleData.chatWithModel)
+        val facts = compose.onNode(hasContentDescription("Model Opus 5.6") and hasClickAction())
+        facts.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assert(hasContentDescription(context62)).performClick()
+        compose.onNodeWithText("For this chat only.", substring = true).assertIsDisplayed()
+        compose.onNode(hasText("Opus 5.6") and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals("Opus 5.6", chat.state.value.session!!.model) }
+        facts.performClick()
+        compose.onNodeWithText("Haiku").performClick()
+        compose.runOnIdle { assertEquals("Haiku", chat.state.value.session!!.model) }
+        compose.onNodeWithText("For this chat only.", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theModelCannotChangeDuringATurnOrTwiceAtOnce() {
+        val working = SampleData.chatWithModel.session!!.copy(state = SessionState.Working)
+        val chat = showComposer(SampleData.chatWithModel.copy(session = working))
+        compose.onNodeWithContentDescription("Model Opus 5.6").performClick()
+        compose.onNodeWithText("when Claude finishes", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Haiku").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.runOnIdle { chat.state.value = SampleData.chatWithModel.copy(items = emptyList(), pendingAction = SessionAction.SwitchModel) }
+        compose.onNodeWithContentDescription("Switching the model").assertIsDisplayed()
+        compose.onNodeWithText("Send").assertIsNotEnabled()
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun aLongModelNameAtDoubleTextStaysBetweenToolsAndSend() {
+        val session = SampleData.chatWithModel.session!!.copy(model = "my-company-gateway/some-very-long-model")
+        showComposer(SampleData.chatWithModel.copy(session = session), fontScale = 2f)
+        val facts = compose.onNodeWithContentDescription("Model my-company", substring = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(compose.onNodeWithContentDescription("Quick commands").getUnclippedBoundsInRoot().right <= facts.left)
+        assertTrue(facts.right <= compose.onNodeWithText("Send").getUnclippedBoundsInRoot().left)
+    }
+
     private fun showComposer(sample: ChatState, fontScale: Float = 1f): SampleChat {
         val chat = SampleChat(sample.copy(items = emptyList(), hasOlder = false))
         compose.setContent {

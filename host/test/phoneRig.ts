@@ -49,6 +49,8 @@ export interface CliNote {
   typed?: string;
   submitted?: string;
   isStopped?: boolean;
+  model?: string;
+  scope?: "session" | "default";
   isQuestionShown?: boolean;
   decidedBy?: "hook" | "terminal";
   decision?: any;
@@ -304,6 +306,10 @@ export class PhoneRig {
     this.writeClaudeLimits(`${sessionId}.context`, context);
   }
 
+  writeClaudeModel(sessionId: string, modelId: string): void {
+    this.writeClaudeLimits(`${sessionId}.model`, { id: modelId });
+  }
+
   writeCodexLimits(measuredAtMs: number, rateLimits: object): void {
     const directory = path.join(this.home, ".codex", "sessions", ...rolloutDayDirs(Date.now(), 1)[0].split("/"));
     fs.mkdirSync(directory, { recursive: true });
@@ -398,6 +404,10 @@ export class Phone {
 
   prompt(sessionId: string, text: string, requestId: string = randomUUID()): Promise<Answer> {
     return this.post(`/v1/sessions/${sessionId}/prompt`, { text, requestId });
+  }
+
+  switchModel(sessionId: string, model: unknown, requestId: string = randomUUID()): Promise<Answer> {
+    return this.post(`/v1/sessions/${sessionId}/model`, { model, requestId });
   }
 
   answer(ask: { sessionId: string; askId: string }, body: object, requestId: string = randomUUID()): Promise<Answer> {

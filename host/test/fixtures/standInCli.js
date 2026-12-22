@@ -7,7 +7,7 @@ const [cli, home, logFile, ...args] = process.argv.slice(2);
 const note = (entry) => fs.appendFileSync(logFile, `${JSON.stringify({ cli, pid: process.pid, cwd: process.cwd(), ...entry })}\n`);
 const valueAfter = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
 let sessionId = valueAfter("--session-id") ?? valueAfter("--resume") ?? valueAfter("resume");
-const INPUTS = /\x1b\[200~([\s\S]*?)\x1b\[201~|\x1b|\x03|\x15|\r|\x7f|[^\x1b\x03\x15\r\x7f]+/g;
+const INPUTS = /\x1b\[200~([\s\S]*?)\x1b\[201~|\x1b\[[AB]|\x1b|\x03|\x15|\r|\x7f|[^\x1b\x03\x15\r\x7f]+/g;
 const QUESTION = "Allow this command? yes\r\n\u276f 1. Yes\r\n  2. No";
 const firstPrompt = args.at(-1) ?? "";
 const asksAtErase = firstPrompt.includes("ask-when-marker-erased");
@@ -150,8 +150,69 @@ function pressCtrlC() {
   }
 }
 
+// Claude's own model menu. A test asks for the question about a cached chat, or for a menu the host doesn't know, with a file in the home folder.
+const MODEL_ROWS = ["Default (recommended)  Opus 5.6", "Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5 \u2714"];
+let modelMenu;
+
+function drawModelMenu() {
+  const isUnknown = fs.existsSync(path.join(home, "model-menu-changed"));
+  const name = MODEL_ROWS[modelMenu.index].replace(" \u2714", "");
+  const lines = modelMenu.isConfirming
+    ? ["  Switch model?", "  Your next response will be slower and use more tokens", `  \u276f 1. Yes, switch to ${name}`, "    2. No, go back", "  enter to confirm \u00b7 esc to cancel"]
+    : [
+        "  Select model",
+        ...MODEL_ROWS.map((row, index) => `  ${index === modelMenu.index ? "\u276f" : " "} ${index + 1}.  ${row}   For some work`),
+        `  \u2191/\u2193 to navigate \u00b7 ${isUnknown ? "o to use it once" : "s to use this session only"} \u00b7 enter to save \u00b7 esc to cancel`,
+      ];
+  process.stdout.write(`\x1b[2J\x1b[H\u276f /model\r\n${lines.join("\r\n")}`);
+}
+
+function closeModelMenu(answer) {
+  modelMenu = undefined;
+  setStatus("idle");
+  process.stdout.write(`\x1b[2J\x1b[H\u276f /model\r\n${answer}\r\n\u276f `);
+}
+
+function finishModelSwitch(scope) {
+  const name = MODEL_ROWS[modelMenu.index].replace(" \u2714", "");
+  note({ model: name, scope });
+  closeModelMenu(`  \u23bf  Set model to ${name}${scope === "session" ? " for this session only" : " and saved as your default for new sessions"}`);
+}
+
+function receiveModelKey(key) {
+  if (key === "\x1b") {
+    if (modelMenu.isConfirming) {
+      modelMenu.isConfirming = false;
+      drawModelMenu();
+    } else {
+      closeModelMenu("  \u23bf  Kept the model");
+    }
+  } else if (modelMenu.isConfirming) {
+    if (key === "\r") {
+      finishModelSwitch(modelMenu.scope);
+    }
+  } else if (key === "\x1b[A" || key === "\x1b[B") {
+    modelMenu.index = Math.min(MODEL_ROWS.length - 1, Math.max(0, modelMenu.index + (key === "\x1b[A" ? -1 : 1)));
+    drawModelMenu();
+  } else if (key === "s" || key === "\r") {
+    modelMenu.scope = key === "s" ? "session" : "default";
+    modelMenu.isConfirming = fs.existsSync(path.join(home, "chat-is-cached"));
+    if (modelMenu.isConfirming) {
+      drawModelMenu();
+    } else {
+      finishModelSwitch(modelMenu.scope);
+    }
+  }
+}
+
 function submit(prompt) {
   note({ submitted: prompt });
+  if (prompt === "/model") {
+    modelMenu = { index: MODEL_ROWS.length - 1, isConfirming: false };
+    setStatus("waiting");
+    drawModelMenu();
+    return;
+  }
   if (TOOL_PROMPT.test(prompt)) {
     useTool(TOOL_PROMPT.exec(prompt)[1]);
     return;
@@ -236,6 +297,10 @@ function drawDraft() {
 function receive(key, pasted) {
   if (key === "\x03") {
     pressCtrlC();
+    return;
+  }
+  if (modelMenu !== undefined) {
+    receiveModelKey(key);
     return;
   }
   if (isAskingPermission) {

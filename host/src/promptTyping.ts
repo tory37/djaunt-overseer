@@ -40,7 +40,7 @@ function countOf(text: string, part: string): number {
   return text.split(part).length - 1;
 }
 
-function pause(waitMs: number): Promise<void> {
+export function pause(waitMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, waitMs));
 }
 

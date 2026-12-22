@@ -20,6 +20,9 @@ interface HostApi {
 
     suspend fun prompt(sessionId: String, request: PromptRequest)
 
+    /** Switches this session only, which can take some seconds. */
+    suspend fun switchModel(sessionId: String, request: SwitchModelRequest)
+
     /** Saves a file on the computer and answers with its path there. [open] runs on a background thread. */
     suspend fun uploadFile(name: String, open: () -> InputStream, onProgress: (sentBytes: Long) -> Unit): String
 

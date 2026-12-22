@@ -3,6 +3,7 @@ package com.djaunt.overseer.mobile.screens
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.djaunt.overseer.mobile.api.Ai
+import com.djaunt.overseer.mobile.api.ClaudeModel
 import com.djaunt.overseer.mobile.api.HostApi
 import com.djaunt.overseer.mobile.api.HostErrorCode
 import com.djaunt.overseer.mobile.api.HostException
@@ -55,6 +56,7 @@ data class FolderDraft(val place: String, val name: String = "") {
 /**
  * [folders] were used lately, and [projects] are all in the user's main folders. Either can be empty, and a folder can be in both.
  * [groups] are the user's own, and the session starts in the one with [groupId], or in Ungrouped when that is null.
+ * [modelAlias] is one of [claudeModels], or null for the user's own default. Only Claude takes it.
  * [places] is empty when no folder can be made. The session starts in [newFolder] if there is one, and otherwise in [folder].
  */
 data class NewSessionState(
@@ -64,9 +66,11 @@ data class NewSessionState(
     val places: List<String> = emptyList(),
     val newFolder: FolderDraft? = null,
     val ais: List<Ai> = emptyList(),
+    val claudeModels: List<ClaudeModel> = emptyList(),
     val commands: List<SavedCommand> = emptyList(),
     val folder: String? = null,
     val ai: Ai? = null,
+    val modelAlias: String? = null,
     val name: String = "",
     val prompt: String = "",
     val groups: List<PhoneGroup> = emptyList(),
@@ -77,6 +81,8 @@ data class NewSessionState(
         get() = name.trim().length <= MAX_SESSION_NAME_CHARS && !name.trim().startsWith("-") && name.none { it.isISOControl() }
     val isPromptAllowed: Boolean
         get() = prompt.trim().length <= MAX_FIRST_PROMPT_CHARS
+    val canChooseModel: Boolean
+        get() = ai == Ai.Claude && claudeModels.isNotEmpty()
     val hasFolder: Boolean
         get() = newFolder?.isNameAllowed ?: (folder != null)
     val canStart: Boolean
@@ -103,6 +109,8 @@ interface NewSessionScreenModel {
     fun setFolderName(name: String)
 
     fun chooseAi(ai: Ai)
+
+    fun chooseModel(alias: String?)
 
     fun setName(name: String)
 
@@ -133,7 +141,7 @@ class NewSessionViewModel(
         _state.update { it.copy(options = OptionsStatus.Loading) }
         viewModelScope.launch {
             try {
-                val (folders, offeredAis, commands, projects, places) = api.startOptions()
+                val (folders, offeredAis, commands, projects, places, claudeModels) = api.startOptions()
                 val ais = offeredAis - Ai.Unknown
                 val offeredFolders = folders + projects
                 _state.update {
@@ -144,6 +152,8 @@ class NewSessionViewModel(
                         places = places,
                         newFolder = it.newFolder?.takeIf { draft -> draft.place in places },
                         ais = ais,
+                        claudeModels = claudeModels,
+                        modelAlias = it.modelAlias?.takeIf { alias -> claudeModels.any { model -> model.alias == alias } },
                         commands = commands,
                         folder = it.folder?.takeIf { folder -> folder in offeredFolders } ?: offeredFolders.firstOrNull(),
                         ai = it.ai?.takeIf { ai -> ai in ais } ?: ais.firstOrNull(),
@@ -163,6 +173,8 @@ class NewSessionViewModel(
     override fun setFolderName(name: String) = _state.update { it.copy(newFolder = it.newFolder?.copy(name = name)) }
 
     override fun chooseAi(ai: Ai) = _state.update { it.copy(ai = ai) }
+
+    override fun chooseModel(alias: String?) = _state.update { it.copy(modelAlias = alias) }
 
     override fun setName(name: String) = _state.update { it.copy(name = name) }
 
@@ -194,6 +206,7 @@ class NewSessionViewModel(
             name = form.name.trim().ifEmpty { null },
             prompt = form.prompt.trim().ifEmpty { null },
             groupId = form.groupId,
+            model = form.modelAlias.takeIf { form.canChooseModel },
         )
         val request = lastTry?.takeIf { (triedContent) -> triedContent == content }?.second ?: newRequest()
         lastTry = content to request

@@ -128,6 +128,12 @@
       "projects": ["C:\\Code\\app"],
       "places": ["C:\\Code"],
       "ais": ["claude", "codex", "agy"],
+        "claudeModels": [
+          { "alias": "opus", "name": "Opus", "description": "Complex and everyday work" },
+          { "alias": "fable", "name": "Fable", "description": "The toughest challenges" },
+          { "alias": "sonnet", "name": "Sonnet", "description": "Simpler tasks" },
+          { "alias": "haiku", "name": "Haiku", "description": "Quick answers" }
+        ],
       "commands": [{ "name": "Triage", "prompt": "Triage {ticket link}", "parameters": ["ticket link"] }]
     },
     "GET /v1/sessions/:id/messages": {

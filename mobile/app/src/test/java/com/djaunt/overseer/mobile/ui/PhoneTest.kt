@@ -352,6 +352,38 @@ class PhoneTest {
         shot("chat-context-landscape") { chat.state.value = SampleData.chatWithContext.copy(hasOlder = false) }
     }
 
+    private fun modelPicker(suffix: String) {
+        nav.chat("1")
+        show()
+        for (design in OverseerTheme.entries) {
+            shot("chat-model$suffix") {
+                theme = design
+                chat.state.value = SampleData.chatWithModel.copy(hasOlder = false)
+            }
+            compose.onNodeWithContentDescription("Model Opus 5.6").performClick()
+            shot("model-picker$suffix")
+            icon("Close")
+        }
+    }
+
+    @Test fun modelPicker() = modelPicker("")
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun modelPickerDoubleText() {
+        scale = 2f
+        modelPicker("-large")
+    }
+
+    @Test @Config(qualifiers = "w800dp-h320dp-land-mdpi")
+    fun modelPickerLandscape() = modelPicker("-landscape")
+
+    @Test fun newSessionModel() {
+        show()
+        shot("new-session-model") { nav.go(Page.Create) }
+        compose.onNodeWithText("Default").performScrollTo().performClick()
+        shot("new-session-model-picker")
+    }
+
     private fun removalThemes(suffix: String = "") {
         val running = SampleData.chat.copy(hasOlder = false)
         nav.chat("1")
