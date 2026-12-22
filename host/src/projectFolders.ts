@@ -31,8 +31,9 @@ async function foldersIn(parent: string): Promise<string[] | undefined> {
     .sort((one, other) => one.localeCompare(other));
 }
 
+// Never follows a .git that is a link, since it can lead to a network folder.
 function isRepository(folder: string): Promise<boolean> {
-  return fs.promises.access(path.join(folder, ".git")).then(() => true, () => false);
+  return fs.promises.lstat(path.join(folder, ".git")).then(() => true, () => false);
 }
 
 async function isCategory(innerFolders: string[]): Promise<boolean> {

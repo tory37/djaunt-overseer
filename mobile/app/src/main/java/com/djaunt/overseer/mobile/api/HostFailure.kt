@@ -1,7 +1,7 @@
 package com.djaunt.overseer.mobile.api
 
 sealed interface HostFailure {
-    /** No VPN runs on the phone, so nothing was sent. */
+    /** No VPN carries this app, so nothing was sent. */
     data object TailscaleOff : HostFailure
 
     /** No answer: the computer is off or asleep, or Overseer Mobile is off. A request that changes something may still have run. */
@@ -21,6 +21,9 @@ sealed interface HostFailure {
 
     /** The phone couldn't write a file from the computer, such as when its storage is full. */
     data object PhoneStorageFull : HostFailure
+
+    /** This phone deleted its copies of the computer's files, such as after an unpairing, while this one was still wanted. */
+    data object FileCleared : HostFailure
 
     /** [message] is written by the host, to be shown. */
     data class Refused(val code: HostErrorCode, val message: String) : HostFailure

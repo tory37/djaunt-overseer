@@ -85,7 +85,7 @@ class HostEndToEndTest {
     fun start() {
         rig = HostRig()
         store = PairedPcStore(folder.root.resolve("pcs.json"), testCipher())
-        connection = HostConnection(store, ::apiOf, isActive, MutableStateFlow(true), scope)
+        connection = HostConnection(store, ::apiOf, isActive, MutableStateFlow(true), onRevoked = {}, scope)
         outbox = PromptOutbox(scope, OutboxFile(folder.root.resolve("outbox.json")), apiOf = { apiOf(selectedPc()) })
         askDesk = AskDesk(scope, connection, apiOf = { apiOf(selectedPc()) })
         fileTray = FileTray(scope, apiOf = { apiOf(selectedPc()) })

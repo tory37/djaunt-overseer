@@ -16,6 +16,7 @@ import com.djaunt.overseer.mobile.pairing.PairedPcStore
 import kotlin.math.min
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val CLOSED_ASKS_BUFFERED = 32
@@ -68,7 +70,8 @@ class HostConnection(
     private val store: PairedPcStore,
     private val apiOf: (PairedPc) -> HostApi?,
     private val isActive: Flow<Boolean>,
-    private val isTailscaleOn: StateFlow<Boolean>,
+    private val isTailscaleOn: Flow<Boolean>,
+    private val onRevoked: suspend () -> Unit,
     scope: CoroutineScope,
     private val delays: ReconnectDelays = ReconnectDelays(),
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -149,7 +152,7 @@ class HostConnection(
         while (true) {
             val failure = followOnce(api) { failuresInARow = 0 }
             if (failure == HostFailure.Revoked) {
-                store.forgetToken(pc.id)
+                forgetRevoked(pc)
                 return
             }
             _status.value = ConnectionStatus.Offline(failure)
@@ -157,6 +160,12 @@ class HostConnection(
             failuresInARow += 1
             _status.value = ConnectionStatus.Offline(failure, isRetrying = true)
         }
+    }
+
+    // A computer that removed its last phone closes its port, so a later start may never hear again that this one was removed.
+    private suspend fun forgetRevoked(pc: PairedPc) = withContext(NonCancellable) {
+        runCatching { onRevoked() }
+        store.forgetToken(pc.id)
     }
 
     private suspend fun followOnce(api: HostApi, onFirstList: () -> Unit): HostFailure {

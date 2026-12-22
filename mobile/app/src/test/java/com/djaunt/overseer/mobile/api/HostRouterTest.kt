@@ -1,9 +1,12 @@
 package com.djaunt.overseer.mobile.api
 
+import com.djaunt.overseer.mobile.FakeVpn
 import com.djaunt.overseer.mobile.PC_ADDRESS
 import com.djaunt.overseer.mobile.PC_NAME
-import java.net.InetAddress
 import java.net.UnknownHostException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
@@ -15,15 +18,15 @@ import org.junit.Test
 
 class HostRouterTest {
     private var dnsAnswer: List<String> = emptyList()
-    private var isTailscaleOn = true
+    private var unroutedAddress: String? = null
     private val askedNames = mutableListOf<String>()
-    private val router = HostRouter(
-        isTailscaleOn = { isTailscaleOn },
-        lookUp = { name ->
+    private val vpn = MutableStateFlow<VpnNetwork?>(
+        FakeVpn(hasRoute = { it.hostAddress != unroutedAddress }) { name ->
             askedNames += name
-            dnsAnswer.map { InetAddress.getByName(it) }.ifEmpty { throw UnknownHostException(name) }
+            dnsAnswer
         },
     )
+    private val router = HostRouter(vpn, CoroutineScope(Dispatchers.Unconfined))
 
     private fun dialedAddress(route: HostRoute) = router.dns.lookup(route.baseUrl.toHttpUrl().host).single().hostAddress
 
@@ -63,6 +66,17 @@ class HostRouterTest {
     }
 
     @Test
+    fun anAddressTheVpnHasNoRouteToIsNeverDialed() = runTest {
+        dnsAnswer = listOf("100.64.0.7", "fd7a:115c:a1e0::7")
+        unroutedAddress = "100.64.0.7"
+        assertEquals("fd7a:115c:a1e0:0:0:0:0:7", dialedAddress(router.routeTo(HostAddress(PC_NAME, PC_ADDRESS, 47653))))
+        dnsAnswer = listOf("100.64.0.7")
+        assertEquals(PC_ADDRESS, dialedAddress(router.routeTo(HostAddress(PC_NAME, PC_ADDRESS, 47653))))
+        unroutedAddress = PC_ADDRESS
+        assertEquals(HostFailure.Unreachable, failureOf(HostAddress(null, PC_ADDRESS, 47653)))
+    }
+
+    @Test
     fun aBareAddressNeedsNoDnsAndIpv6GetsBrackets() = runTest {
         assertEquals("$PC_ADDRESS:47653", router.routeTo(HostAddress(null, PC_ADDRESS, 47653)).hostHeader)
         assertEquals("[fd7a:115c:a1e0::7]:47653", router.routeTo(HostAddress(null, "fd7a:115c:a1e0::7", 47653)).hostHeader)
@@ -71,7 +85,7 @@ class HostRouterTest {
 
     @Test
     fun nothingIsLookedUpOrDialedWithTailscaleOff() = runTest {
-        isTailscaleOn = false
+        vpn.value = null
         assertEquals(HostFailure.TailscaleOff, failureOf(HostAddress(PC_NAME, PC_ADDRESS, 47653)))
         assertTrue(askedNames.isEmpty())
         for (name in listOf("example.com", "address-08080808.ts.net", "address-zz.ts.net", PC_NAME)) {

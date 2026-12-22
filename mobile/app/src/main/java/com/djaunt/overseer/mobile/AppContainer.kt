@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.sync.Semaphore
 
 /** A session to show because the user tapped its notification. [isOtherPc]: its computer wasn't the selected one until now. */
@@ -59,7 +60,7 @@ class AppContainer(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val tailscale = TailscaleWatch(context)
-    private val client = HostClient(HostRouter(isTailscaleOn = { tailscale.isOn.value }))
+    private val client = HostClient(HostRouter(tailscale.vpn, scope + Dispatchers.IO))
     private val store = PairedPcStore(File(context.noBackupFilesDir, "paired-pcs.json"), TokenCipher())
     private val isInFront = MutableStateFlow(false)
 
@@ -67,12 +68,12 @@ class AppContainer(context: Context) {
     val appLock = AppLock(preferences, canAskOwner = { canAskPhoneOwner(context) })
 
     private val isUsable = combine(isInFront, appLock.state) { isInFront, lock -> isInFront && lock.gate == LockGate.Open }
-    private val connection = HostConnection(store, ::apiOf, isUsable, tailscale.isOn, scope)
+    private val fileCache = FileCache(File(context.cacheDir, "files"), File(context.cacheDir, "shared")).also { scope.launch { it.sweep() } }
+    private val connection = HostConnection(store, ::apiOf, isUsable, tailscale.isOn, onRevoked = fileCache::clear, scope)
     private val outbox = PromptOutbox(scope, OutboxFile(File(context.noBackupFilesDir, "outbox.json")), apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) }, ::isWorking)
 
     private val askDesk = AskDesk(scope, connection, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
     private val fileTray = FileTray(scope, apiOf = { pcId -> pcWithId(pcId)?.let(::apiOf) })
-    private val fileCache = FileCache(File(context.cacheDir, "files"), File(context.cacheDir, "shared")).also { scope.launch { it.sweep() } }
     private val unmetered = UnmeteredCheck(context)
     private val thumbnailDownloads = Semaphore(THUMBNAIL_DOWNLOADS_AT_ONCE)
 

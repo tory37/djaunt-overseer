@@ -1,6 +1,8 @@
 package com.djaunt.overseer.mobile.connection
 
 import com.djaunt.overseer.mobile.api.FileVersion
+import com.djaunt.overseer.mobile.api.HostException
+import com.djaunt.overseer.mobile.api.HostFailure
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -35,7 +37,10 @@ class FileCache(
     private val diskDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val locks = ConcurrentHashMap<String, Mutex>()
-    private val trimLock = Mutex()
+    private val changeLock = Mutex()
+
+    @Volatile
+    private var clearCount = 0
 
     /** Whether [copyOf] would answer without downloading. */
     suspend fun hasCopy(sessionId: String, path: String, wanted: FileVersion): Boolean = withContext(diskDispatcher) {
@@ -49,15 +54,20 @@ class FileCache(
      */
     suspend fun copyOf(sessionId: String, path: String, wanted: FileVersion, download: suspend (into: File) -> Long?): File {
         val key = keyOf(sessionId, path)
+        val clearCountAtStart = clearCount
         return locks.getOrPut(key) { Mutex() }.withLock {
             withContext(diskDispatcher) {
                 val copy = File(dir, key)
                 val known = if (copy.isFile) knownVersionsOf(key) else emptyList()
                 if (known.none { it.matches(wanted) }) {
-                    writeVersions(key, (fetch(copy, known, download) + wanted).distinct())
+                    try {
+                        fetch(copy, known, wanted, clearCountAtStart, download)
+                    } catch (error: Exception) {
+                        throw if (clearCount != clearCountAtStart && isStorageFailure(error)) HostException(HostFailure.FileCleared, error) else error
+                    }
                 }
                 copy.setLastModified(now())
-                trimLock.withLock { trim(keep = copy) }
+                changeLock.withLock { trim(keep = copy) }
                 copy
             }
         }
@@ -65,11 +75,14 @@ class FileCache(
 
     /** A copy under the file's own [name], so the app that gets it sees that name. */
     suspend fun shareableCopyOf(copy: File, name: String): File = withContext(diskDispatcher) {
-        dropOldSharedCopies()
-        val folder = File(sharedDir, copy.name)
-        File(folder, shareableNameOf(name)).also {
-            copy.copyTo(it, overwrite = true)
-            folder.setLastModified(now())
+        changeLock.withLock {
+            if (!copy.isFile) throw HostException(HostFailure.FileCleared)
+            dropOldSharedCopies()
+            val folder = File(sharedDir, copy.name)
+            File(folder, shareableNameOf(name)).also {
+                copy.copyTo(it, overwrite = true)
+                folder.setLastModified(now())
+            }
         }
     }
 
@@ -79,8 +92,10 @@ class FileCache(
         dropOldSharedCopies()
     }
 
+    /** A download that still runs fails, so it can't bring its file back. */
     suspend fun clear() = withContext(diskDispatcher) {
-        trimLock.withLock {
+        changeLock.withLock {
+            clearCount += 1
             dir.deleteRecursively()
             sharedDir.deleteRecursively()
         }
@@ -90,19 +105,22 @@ class FileCache(
         sharedDir.listFiles()?.filter { now() - it.lastModified() > SHARED_COPY_LIFETIME_MS }?.forEach { it.deleteRecursively() }
     }
 
-    /** Answers the versions known to give the copy now, its real one first. An unchanged file keeps the copy and what it knew. */
-    private suspend fun fetch(copy: File, known: List<FileVersion>, download: suspend (into: File) -> Long?): List<FileVersion> {
+    /** Saves the versions known to give the copy now, its real one first. An unchanged file keeps the copy and what it knew. */
+    private suspend fun fetch(copy: File, known: List<FileVersion>, wanted: FileVersion, clearCountAtStart: Int, download: suspend (into: File) -> Long?) {
         dir.mkdirs()
         val part = File.createTempFile(copy.name, PART_SUFFIX, dir)
         try {
             val modifiedAtMs = download(part)
             val fetched = FileVersion(part.length(), modifiedAtMs)
-            if (fetched == known.firstOrNull()) {
-                return known
+            changeLock.withLock {
+                if (clearCount != clearCountAtStart) throw IOException("The cache was emptied during the download")
+                val isUnchanged = fetched == known.firstOrNull()
+                if (!isUnchanged) {
+                    copy.delete()
+                    if (!part.renameTo(copy)) throw IOException("Couldn't keep the downloaded file")
+                }
+                writeVersions(copy.name, ((if (isUnchanged) known else listOf(fetched)) + wanted).distinct())
             }
-            copy.delete()
-            if (!part.renameTo(copy)) throw IOException("Couldn't keep the downloaded file")
-            return listOf(fetched)
         } finally {
             part.delete()
         }
@@ -133,6 +151,9 @@ class FileCache(
         }
     }
 }
+
+private fun isStorageFailure(error: Exception) =
+    error is IOException || (error as? HostException)?.failure == HostFailure.PhoneStorageFull
 
 /** An unknown time matches any, because an older computer never says it: then only the size tells. */
 private fun FileVersion.matches(wanted: FileVersion) =

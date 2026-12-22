@@ -2,15 +2,20 @@ package com.djaunt.overseer.mobile.connection
 
 import com.djaunt.overseer.mobile.ConnectionFixture
 import com.djaunt.overseer.mobile.MainDispatcherRule
+import com.djaunt.overseer.mobile.api.FileVersion
+import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PairAnswer
 import com.djaunt.overseer.mobile.phoneSession
 import com.djaunt.overseer.mobile.testHost
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -102,6 +107,54 @@ class HostConnectionTest {
         pc.store.add(testHost(), PairAnswer("phone-2", "token", "PC", 1))
         runCurrent()
         assertEquals(2, pc.api.connections.size)
+    }
+
+    @Test
+    fun aRevokedPhoneLosesTheComputersFilesButKeepsUnsentPrompts() = withComputer { pc ->
+        val copy = pc.fileCache.copyOf("s1", "C:\\app\\a.txt", FileVersion(1, null)) {
+            it.writeText("a")
+            null
+        }
+        val shared = pc.fileCache.shareableCopyOf(copy, "a.txt")
+        pc.api.promptAnswers += Result.failure(HostException(HostFailure.TailscaleOff))
+        pc.outbox.send(pc.pcId!!, "s1", "unsent")
+        runCurrent()
+        assertTrue(copy.isFile && shared.isFile)
+        pc.api.connections.single().end(HostFailure.Revoked)
+        runCurrent()
+        assertFalse(copy.exists() || shared.exists())
+        assertNull(pc.store.tokenOf(pc.pcId))
+        assertEquals(listOf("unsent"), pc.outbox.prompts.value.map { it.text })
+        assertEquals(listOf("unsent"), pc.openOutbox().prompts.value.map { it.text })
+    }
+
+    @Test
+    fun aRevokedPhoneForgetsItsTokenEvenWhenTheAppIsHiddenOrTheFilesDontClear() {
+        val isCleared = CompletableDeferred<Unit>()
+        var isClearingFinished = false
+        val waiting: suspend () -> Unit = {
+            isCleared.await()
+            isClearingFinished = true
+        }
+        val interruptions = listOf(waiting, { throw IOException() })
+        for (interruption in interruptions) {
+            withComputer { pc ->
+                pc.onRevoked = interruption
+                pc.api.promptAnswers += Result.failure(HostException(HostFailure.TailscaleOff))
+                pc.outbox.send(pc.pcId!!, "s1", "unsent")
+                pc.api.connections.single().end(HostFailure.Revoked)
+                runCurrent()
+                pc.isActive.value = false
+                runCurrent()
+                isCleared.complete(Unit)
+                runCurrent()
+                assertNull(pc.store.tokenOf(pc.pcId))
+                assertEquals(ConnectionStatus.Offline(HostFailure.Revoked), pc.connection.status.value)
+                assertEquals(listOf("unsent"), pc.openOutbox().prompts.value.map { it.text })
+            }
+            folder.root.listFiles()?.forEach { it.deleteRecursively() }
+        }
+        assertTrue(isClearingFinished)
     }
 
     @Test

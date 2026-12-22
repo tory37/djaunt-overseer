@@ -6,6 +6,7 @@ const MAX_SUMMARY_CHARS = 200;
 // The field that says what a tool call does, in the order the CLIs' tools are likely to have one.
 const SUMMARY_FIELDS = ["description", "command", "cmd", "file_path", "path", "AbsolutePath", "CommandLine", "pattern", "query", "url", "prompt"];
 const CLAUDE_NOTICE_TEXT = /^\s*<(?:local-command-stdout|local-command-stderr|bash-stdout|bash-stderr|task-notification)>/;
+const CLAUDE_TASK_NOTICE_TEXT = /^\s*<task-notification>/;
 const CLAUDE_NOTICE_SUBTYPES = new Set(["compact_boundary", "informational", "api_error", "away_summary", "scheduled_task_fire", "local_command"]);
 const CLAUDE_SIGN_IN_ERROR = "authentication_failed";
 const CLAUDE_INTERRUPTION = "[Request interrupted by user";
@@ -82,6 +83,11 @@ function taggedText(text: string, tag: string): string | undefined {
 
 function claudeUserMessages(recordedText: string): Draft[] {
   const text = recordedText.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "");
+  // Checked first: output can hold any text, and a command inside it is not the user's.
+  if (CLAUDE_NOTICE_TEXT.test(text)) {
+    const taskSummary = CLAUDE_TASK_NOTICE_TEXT.test(text) ? taggedText(text, "summary") : undefined;
+    return textMessage("notice", taskSummary ?? withoutTags(text));
+  }
   const commandName = taggedText(text, "command-name");
   if (commandName !== undefined) {
     return textMessage("user", `${commandName} ${taggedText(text, "command-args") ?? ""}`);
@@ -89,9 +95,6 @@ function claudeUserMessages(recordedText: string): Draft[] {
   const shellInput = taggedText(text, "bash-input");
   if (shellInput !== undefined) {
     return textMessage("user", `! ${shellInput}`);
-  }
-  if (CLAUDE_NOTICE_TEXT.test(text)) {
-    return textMessage("notice", taggedText(text, "summary") ?? withoutTags(text));
   }
   return textMessage(text.startsWith(CLAUDE_INTERRUPTION) ? "notice" : "user", text);
 }

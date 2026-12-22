@@ -45,34 +45,133 @@ import androidx.compose.ui.unit.sp
 import com.djaunt.overseer.mobile.theme.ThemeColors
 import kotlinx.coroutines.launch
 import org.commonmark.ext.gfm.tables.TableBlock
+import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.ext.gfm.tables.TableHead
+import org.commonmark.ext.gfm.tables.TableRow
 import org.commonmark.ext.gfm.tables.TablesExtension
+import org.commonmark.internal.InlineParserImpl
+import org.commonmark.node.Block
 import org.commonmark.node.BlockQuote
 import org.commonmark.node.BulletList
 import org.commonmark.node.Code
+import org.commonmark.node.Document
 import org.commonmark.node.Emphasis
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.HardLineBreak
 import org.commonmark.node.Heading
 import org.commonmark.node.HtmlBlock
 import org.commonmark.node.HtmlInline
+import org.commonmark.node.Image
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Link
+import org.commonmark.node.ListBlock
 import org.commonmark.node.Node
 import org.commonmark.node.OrderedList
+import org.commonmark.node.Paragraph
 import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.ThematicBreak
 import org.commonmark.node.Text as MarkdownText
+import org.commonmark.parser.InlineParser
+import org.commonmark.parser.InlineParserContext
+import org.commonmark.parser.InlineParserFactory
 import org.commonmark.parser.Parser
+import org.commonmark.parser.SourceLine
+import org.commonmark.parser.block.AbstractBlockParserFactory
+import org.commonmark.parser.block.BlockStart
+import org.commonmark.parser.block.MatchedBlockParser
+import org.commonmark.parser.block.ParserState
 
-private val parser = Parser.builder().extensions(listOf(TablesExtension.create())).build()
+// Far above what people and AIs write, and far below what crashes or freezes a phone.
+internal const val MAX_NESTING_LEVELS = 16
+internal const val MAX_TABLE_COLUMNS = 50
+internal const val MAX_DRAWN_PIECES = 5_000
+
+// Compose's time for one text grows with the square of its links.
+internal const val MAX_LINKS_IN_TEXT = 200
+
+// The parser calls itself once per level of styles and links, so one paragraph can't have more marks than this many levels need.
+private const val MAX_INLINE_MARKS = 1_000
+private const val INLINE_MARKS = "*_[<"
+
+private class UndrawableException : Exception()
+
+/** Ends the parse of one document early when it can't be drawn, because the parser's own work and memory have no limit. */
+private class ParseGuard : AbstractBlockParserFactory(), InlineParserFactory {
+    private var line: SourceLine? = null
+    private var blockStartsInLine = 0
+    private var parsedPieces = 0
+
+    /** The parser asks once for each block that a line opens inside the one before. */
+    override fun tryStart(state: ParserState, matchedBlockParser: MatchedBlockParser): BlockStart? {
+        if (state.line !== line) {
+            line = state.line
+            blockStartsInLine = 0
+        }
+        blockStartsInLine += 1
+        if (blockStartsInLine > MAX_NESTING_LEVELS + 1) throw UndrawableException()
+        return BlockStart.none()
+    }
+
+    /** A table fills every row up to the width of its header, so its cells are counted while the parser makes them. */
+    override fun create(context: InlineParserContext): InlineParser {
+        val inlineParser = InlineParserImpl(context)
+        return InlineParser { lines, block ->
+            parsedPieces += 1
+            if (parsedPieces > MAX_DRAWN_PIECES) throw UndrawableException()
+            if (lines.content.count { it in INLINE_MARKS } > MAX_INLINE_MARKS) {
+                block.appendChild(MarkdownText(lines.content))
+            } else {
+                inlineParser.parse(lines, block)
+            }
+        }
+    }
+}
+
+private fun drawableDocument(source: String): Node? {
+    val guard = ParseGuard()
+    val parser = Parser.builder().extensions(listOf(TablesExtension.create())).customBlockParserFactory(guard).inlineParserFactory(guard).build()
+    return try {
+        parser.parse(source).takeIf(::isDrawable)
+    } catch (_: UndrawableException) {
+        null
+    }
+}
 
 // Keep recent parse trees across lazy item recycling, bounded by the length of their source.
 internal class MarkdownDocuments : LruCache<String, Node>(256 * 1024) {
-    override fun create(key: String): Node = parser.parse(key)
+    override fun create(key: String): Node = drawableDocument(key) ?: plainDocument(key)
     override fun sizeOf(key: String, value: Node) = key.length.coerceAtLeast(1)
 }
+
+/** This walk makes no calls per level, so any depth is safe. */
+private fun isDrawable(document: Node): Boolean {
+    var node = document
+    var level = 0
+    var pieces = 0
+    var linksInText = 0
+    while (true) {
+        if (node.addsLevel()) level += 1
+        if (node.isDrawnApart()) pieces += 1
+        if (node is Link) linksInText += 1 else if (node is Block || node is TableCell) linksInText = 0
+        if (level > MAX_NESTING_LEVELS || pieces > MAX_DRAWN_PIECES || linksInText > MAX_LINKS_IN_TEXT) return false
+        if (node is TableRow && node.children().count() > MAX_TABLE_COLUMNS) return false
+        var next = node.firstChild
+        while (next == null) {
+            if (node === document) return true
+            if (node.addsLevel()) level -= 1
+            next = node.next
+            if (next == null) node = node.parent
+        }
+        node = next
+    }
+}
+
+private fun Node.addsLevel() = this is BlockQuote || this is ListBlock || this is Emphasis || this is StrongEmphasis || this is Link || this is Image
+
+private fun Node.isDrawnApart() = this is Block || this is TableRow || this is TableCell || this is Link
+
+private fun plainDocument(source: String) = Document().apply { appendChild(Paragraph().apply { appendChild(MarkdownText(source)) }) }
 
 private fun Node.children() = generateSequence(firstChild) { it.next }
 
@@ -174,10 +273,10 @@ private fun AnnotatedString.Builder.appendChildren(parent: Node, colors: ThemeCo
                 val uri = node.destination.toUri()
                 val style = TextLinkStyles(SpanStyle(color = colors.info, textDecoration = TextDecoration.Underline))
                 if (links && uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank()) {
-                    val start = length
-                    withLink(LinkAnnotation.Url(node.destination, style)) { appendChildren(node, colors, links) }
+                    val words = buildAnnotatedString { appendChildren(node, colors, links) }
+                    withLink(LinkAnnotation.Url(node.destination, style)) { append(words) }
                     // The words of a link can name another site than the one it opens.
-                    if (uri.userInfo != null || toAnnotatedString().text.substring(start) != node.destination) append(" (${uri.host})")
+                    if (uri.userInfo != null || words.text != node.destination) append(" (${uri.host})")
                 } else {
                     appendChildren(node, colors, links)
                 }

@@ -152,6 +152,21 @@ class FileCacheTest {
     }
 
     @Test
+    fun aDownloadThatRunsDuringAClearLeavesNothing() = runBlocking {
+        val cache = cache()
+        val result = runCatching {
+            cache.copyOf("session", "C:\\app\\a.txt", FileVersion(5, 1_000)) { part ->
+                cache.clear()
+                part.parentFile!!.mkdirs()
+                part.writeText("a.txt")
+                1_000
+            }
+        }
+        assertEquals(HostFailure.FileCleared, (result.exceptionOrNull() as HostException).failure)
+        assertEquals(emptyList<String>(), folder.root.resolve("files").list().orEmpty().toList())
+    }
+
+    @Test
     fun aLongNameIsCutTo255BytesAndKeepsItsExtension() {
         val long = "é".repeat(200) + ".png"
         val cut = shareableNameOf(long)
