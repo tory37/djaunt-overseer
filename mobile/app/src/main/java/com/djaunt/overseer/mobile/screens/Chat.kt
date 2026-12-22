@@ -65,6 +65,15 @@ sealed interface ChatStatus {
 
 enum class SessionAction { SwitchModel, Stop, Suspend, Resume, Remove, TakeOver, CancelTakeOver }
 
+/** Whether [ChatState.commands] and [ChatState.claudeModels] are what the computer offers now. */
+sealed interface ChoicesStatus {
+    data object Loading : ChoicesStatus
+
+    data object Ready : ChoicesStatus
+
+    data class Failed(val failure: HostFailure) : ChoicesStatus
+}
+
 /** What the computer says before the user confirms a take over. */
 sealed interface TakeOverAdvice {
     data object Checking : TakeOverAdvice
@@ -93,6 +102,7 @@ data class ChatState(
     val actionFailure: HostFailure? = null,
     val commands: List<SavedCommand> = emptyList(),
     val claudeModels: List<ClaudeModel> = emptyList(),
+    val choices: ChoicesStatus = ChoicesStatus.Loading,
     val asks: List<AskCard> = emptyList(),
     val takeOverAdvice: TakeOverAdvice = TakeOverAdvice.Checking,
     val attachments: List<Attachment> = emptyList(),
@@ -173,6 +183,7 @@ private data class ChatProgress(
     val actionFailure: HostFailure? = null,
     val commands: List<SavedCommand> = emptyList(),
     val claudeModels: List<ClaudeModel> = emptyList(),
+    val choices: ChoicesStatus = ChoicesStatus.Loading,
     val takeOverAdvice: TakeOverAdvice = TakeOverAdvice.Checking,
     val isRemoved: Boolean = false,
 )
@@ -299,11 +310,13 @@ class ChatViewModel(
     override fun dismissActionFailure() = progress.update { it.copy(actionFailure = null) }
 
     override fun loadChoices() {
+        progress.update { it.copy(choices = ChoicesStatus.Loading) }
         viewModelScope.launch {
-            failureOf {
+            val failure = failureOf {
                 val options = api.startOptions()
                 progress.update { it.copy(commands = options.commands, claudeModels = options.claudeModels) }
             }
+            progress.update { it.copy(choices = failure?.let(ChoicesStatus::Failed) ?: ChoicesStatus.Ready) }
         }
     }
 
@@ -425,6 +438,7 @@ class ChatViewModel(
         actionFailure = progress.actionFailure,
         commands = progress.commands,
         claudeModels = progress.claudeModels,
+        choices = progress.choices,
         takeOverAdvice = progress.takeOverAdvice,
         isRemoved = progress.isRemoved,
         asks = asks.filter { (ask) -> ask.sessionId == sessionId || session?.hasId(ask.sessionId) == true },

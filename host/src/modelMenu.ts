@@ -12,12 +12,15 @@ const MENU_WAIT_MS = 6_000;
 const MOVE_WAIT_MS = 1_000;
 const SWITCH_WAIT_MS = 6_000;
 const CLOSE_WAIT_MS = 1_000;
+const LATE_MENU_WAIT_MS = 2_000;
 const MAX_ROWS = 15;
 // The confirmation goes back to the menu, and the menu to the prompt.
 const MAX_DIALOGS = 3;
 // The row "More models" has its own.
 const MENU_END = /(stousethissessiononly·entertosave|entertoexpand)·esctocancel$/;
 const CONFIRMATION_END = /1\.Yes,switchto.*entertoconfirm·esctocancel$/s;
+// A menu that a newer Claude draws with other keys.
+const UNKNOWN_MENU = /❯\/modelSelectmodel.*esctocancel$/s;
 
 export type ModelSwitch = "switched" | "notAtPrompt" | "failed";
 
@@ -73,7 +76,8 @@ async function chooseRow(typing: Typing, startRow: string, modelName: string): P
   for (let step = 0; step < MAX_ROWS && !row.startsWith("1."); step++) {
     const rowAbove = await moveFrom(typing, row, UP);
     if (rowAbove === undefined) {
-      break;
+      // The key can still be on its way, so the row on the screen isn't certain.
+      return false;
     }
     row = rowAbove;
   }
@@ -118,12 +122,19 @@ async function useMenu(typing: Typing, modelName: string): Promise<boolean> {
   return (await waitForScreen(typing, (text) => isSwitchedOn(text, modelName) || undefined, SWITCH_WAIT_MS)) === true;
 }
 
-// Also when the phone was cut off: an open menu would block the session.
+// Escape would deny a permission question, so it needs a screen that shows Claude's model menu.
+async function isMenuOpen(typing: Typing): Promise<boolean> {
+  const text = await screenText(typing);
+  return modelDialogOn(text) !== undefined || (!typing.signal.aborted && UNKNOWN_MENU.test(withoutLayout(text)));
+}
+
+// Also when the phone was cut off: an open menu would block the session, even one that opens after that.
 async function closeDialogs(typing: Typing): Promise<void> {
-  for (let dialogs = 0; dialogs < MAX_DIALOGS && !typing.session.isStopping; dialogs++) {
-    if (modelDialogOn(await screenText(typing)) === undefined) {
-      return;
-    }
+  const deadlineMs = Date.now() + LATE_MENU_WAIT_MS;
+  while (!(await isMenuOpen(typing)) && Date.now() < deadlineMs) {
+    await pause(POLL_MS);
+  }
+  for (let dialogs = 0; dialogs < MAX_DIALOGS && !typing.session.isStopping && (await isMenuOpen(typing)); dialogs++) {
     typing.session.type(ESCAPE);
     await pause(CLOSE_WAIT_MS);
   }

@@ -44,7 +44,8 @@ const MAX_NAME_CHARS = 100;
 const MAX_FIRST_PROMPT_CHARS = 8_000;
 const MAX_PROMPT_CHARS = 100_000;
 const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
-const MENU_CLOSE_MS = 1_000;
+const MENU_CLOSE_MS = 2_000;
+const MENU_CHECK_MS = 100;
 const FOLDER_RETRY_MS = 5_000;
 const NEW_SESSION_TITLES: Record<PhoneAi, string> = { claude: "New session", codex: "GPT", agy: "Antigravity" };
 
@@ -252,15 +253,9 @@ export class PhoneSessions {
         throw new PhoneError("modelNotSwitched", "Claude is working. Switch the model when it's done.");
       }
       const outcome = await switchModel(typing, name);
-      // Claude says it waits while its menu is open, and closing the menu would look like a finished turn.
-      await watch.check();
-      if (outcome === "failed" && this.isAskingInTerminal(hostSession) && !this.options.asks.isWaiting(hostSession)) {
-        // A menu that a newer Claude draws in another way would stay open and block the session.
-        hostSession.type(ESCAPE);
-        await pause(MENU_CLOSE_MS);
-        await watch.check();
+      if (outcome !== "notAtPrompt") {
+        await this.forgetMenu(hostSession);
       }
-      watch.markSeen(this.currentIdOf(hostSession));
       return outcome;
     });
     permit.throwIfAborted();
@@ -270,6 +265,18 @@ export class PhoneSessions {
     if (result !== "switched") {
       throw this.notAtPrompt(hostSession);
     }
+  }
+
+  // Claude says it waits while its menu is open, so closing the menu would look like a finished turn.
+  private async forgetMenu(hostSession: HostSession): Promise<void> {
+    const { watch } = this.options;
+    const deadlineMs = Date.now() + MENU_CLOSE_MS;
+    await watch.check();
+    while (this.isAskingInTerminal(hostSession) && Date.now() < deadlineMs) {
+      await pause(MENU_CHECK_MS);
+      await watch.check();
+    }
+    watch.markSeen(this.currentIdOf(hostSession));
   }
 
   stopTurn(sessionId: string): void {

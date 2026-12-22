@@ -95,6 +95,7 @@ class ChatTest {
         chat.loadChoices()
         runCurrent()
         assertEquals(listOf(opus), chat.state.value.claudeModels)
+        assertEquals(ChoicesStatus.Ready, chat.state.value.choices)
 
         pc.api.actionAnswers += listOf(Result.success(Unit), refused(HostErrorCode.ModelNotSwitched))
         chat.switchModel(opus)

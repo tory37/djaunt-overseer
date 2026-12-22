@@ -36,6 +36,7 @@ import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.screens.ChatItem
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.ChatStatus
+import com.djaunt.overseer.mobile.screens.ChoicesStatus
 import com.djaunt.overseer.mobile.screens.FileContent
 import com.djaunt.overseer.mobile.screens.FileViewerState
 import com.djaunt.overseer.mobile.screens.FolderDraft
@@ -149,7 +150,7 @@ object SampleData {
         ClaudeModel("haiku", "Haiku", "Quick answers"),
     )
 
-    val chat = ChatState(ChatStatus.Showing, sessionRowOf(sessions[0]), refundChat, hasOlder = true, commands = commands, claudeModels = claudeModels)
+    val chat = ChatState(ChatStatus.Showing, sessionRowOf(sessions[0]), refundChat, hasOlder = true, commands = commands, claudeModels = claudeModels, choices = ChoicesStatus.Ready)
     val chatWithContext = chat.copy(session = chat.session!!.copy(context = ContextUse(62.0, 248_300)))
     val chatNearlyFull = chat.copy(session = chat.session!!.copy(context = ContextUse(93.0, 372_100)))
     val chatCompacting = chatNearlyFull.copy(session = chatNearlyFull.session!!.copy(isCompacting = true))

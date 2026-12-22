@@ -187,7 +187,7 @@ internal fun ChatBody(
         CommandSheet(state.commands, "Send", { commands = false }, model::sendPrompt, state::canSend)
     }
     if (isChoosingModel && canCompose) {
-        ModelSheet(state, { isChoosingModel = false }, model::switchModel)
+        ModelSheet(state, { isChoosingModel = false }, model::loadChoices, model::switchModel)
     }
     state.actionFailure?.let {
         Sheet("Action failed", model::dismissActionFailure) { Text(it.messageForUser()) }
