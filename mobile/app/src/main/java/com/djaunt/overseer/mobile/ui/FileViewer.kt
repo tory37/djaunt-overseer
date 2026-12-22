@@ -111,6 +111,7 @@ internal fun FileViewer(model: SessionFilesScreenModel, back: () -> Unit, pair: 
                 }
                 is FileContent.Image -> ZoomableImage(content.localFile, file?.name.orEmpty())
                 is FileContent.Text -> if (content.look == TextLook.Markdown) MarkdownFile(content) else TextFile(content, file?.name.orEmpty())
+                is FileContent.Page -> if (file != null) HtmlFile(model, file, content) { TextFile(content.code, file.name) }
                 is FileContent.Other -> OtherFile(file, content.sizeBytes, share)
             }
         }

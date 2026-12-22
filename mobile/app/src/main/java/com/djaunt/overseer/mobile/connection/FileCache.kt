@@ -49,17 +49,17 @@ class FileCache(
     }
 
     /**
-     * The copy, downloaded once when no version it is known to give matches [wanted]. [download] fills the file it gets and answers
+     * The copy, downloaded once when no version it is known to give matches [wanted], or always when that is null. [download] fills the file it gets and answers
      * when the computer's file last changed, if it says.
      */
-    suspend fun copyOf(sessionId: String, path: String, wanted: FileVersion, download: suspend (into: File) -> Long?): File {
+    suspend fun copyOf(sessionId: String, path: String, wanted: FileVersion?, download: suspend (into: File) -> Long?): File {
         val key = keyOf(sessionId, path)
         val clearCountAtStart = clearCount
         return locks.getOrPut(key) { Mutex() }.withLock {
             withContext(diskDispatcher) {
                 val copy = File(dir, key)
                 val known = if (copy.isFile) knownVersionsOf(key) else emptyList()
-                if (known.none { it.matches(wanted) }) {
+                if (wanted == null || known.none { it.matches(wanted) }) {
                     try {
                         fetch(copy, known, wanted, clearCountAtStart, download)
                     } catch (error: Exception) {
@@ -106,7 +106,7 @@ class FileCache(
     }
 
     /** Saves the versions known to give the copy now, its real one first. An unchanged file keeps the copy and what it knew. */
-    private suspend fun fetch(copy: File, known: List<FileVersion>, wanted: FileVersion, clearCountAtStart: Int, download: suspend (into: File) -> Long?) {
+    private suspend fun fetch(copy: File, known: List<FileVersion>, wanted: FileVersion?, clearCountAtStart: Int, download: suspend (into: File) -> Long?) {
         dir.mkdirs()
         val part = File.createTempFile(copy.name, PART_SUFFIX, dir)
         try {
@@ -114,12 +114,12 @@ class FileCache(
             val fetched = FileVersion(part.length(), modifiedAtMs)
             changeLock.withLock {
                 if (clearCount != clearCountAtStart) throw IOException("The cache was emptied during the download")
-                val isUnchanged = fetched == known.firstOrNull()
+                val isUnchanged = fetched == known.firstOrNull() && (wanted != null || modifiedAtMs != null)
                 if (!isUnchanged) {
                     copy.delete()
                     if (!part.renameTo(copy)) throw IOException("Couldn't keep the downloaded file")
                 }
-                writeVersions(copy.name, ((if (isUnchanged) known else listOf(fetched)) + wanted).distinct())
+                writeVersions(copy.name, ((if (isUnchanged) known else listOf(fetched)) + listOfNotNull(wanted)).distinct())
             }
         } finally {
             part.delete()

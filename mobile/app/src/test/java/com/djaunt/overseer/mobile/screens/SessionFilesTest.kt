@@ -95,6 +95,32 @@ class SessionFilesTest {
     }
 
     @Test
+    fun anHtmlFileIsAPageWithItsCode() {
+        val page = FileReference("C:\\app\\plan.HTML", "plan.HTML", FileKind.Text, 11)
+        api.files[page.path] = Result.success("<h1>Hi</h1>".toByteArray())
+        val files = files()
+        files.open(page)
+        val content = files.viewer.value.content as FileContent.Page
+        assertEquals("<h1>Hi</h1>", content.code.text)
+        assertEquals(content.localFile, content.downloadedCopy)
+    }
+
+    @Test
+    fun aFileThatOnlyAPageNamesIsReadAgainEachTime() = runBlocking {
+        val path = "C:\\app\\style.css"
+        val linked = FileReference(path, "style.css", FileKind.Text, UNKNOWN_SIZE)
+        val files = files()
+        for (css in listOf("a{}", "b{}")) {
+            api.files[path] = Result.success(css.toByteArray())
+            assertEquals(css, files.newestCopy(path).readText())
+        }
+        for (css in listOf("c{}", "d{}")) {
+            api.files[path] = Result.success(css.toByteArray())
+            assertEquals(css, files.localCopy(linked).readText())
+        }
+    }
+
+    @Test
     fun longMarkdownShowsAsPlainTextWithItsLinesReady() {
         val long = FileReference("C:\\app\\long.md", "long.md", FileKind.Text, MAX_MARKDOWN_CHARS + 2L)
         api.files[long.path] = Result.success(("#".repeat(MAX_MARKDOWN_CHARS) + "\nx").toByteArray())
