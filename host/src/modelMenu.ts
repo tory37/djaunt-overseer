@@ -130,7 +130,7 @@ async function isMenuOpen(typing: Typing): Promise<boolean> {
 
 // Also when the phone was cut off: an open menu would block the session, even one that opens after that.
 async function closeDialogs(typing: Typing): Promise<void> {
-  const deadlineMs = Date.now() + LATE_MENU_WAIT_MS;
+  const deadlineMs = Date.now() + (typing.signal.aborted ? MENU_WAIT_MS : LATE_MENU_WAIT_MS);
   while (!(await isMenuOpen(typing)) && Date.now() < deadlineMs) {
     await pause(POLL_MS);
   }

@@ -72,7 +72,7 @@ describe("the keys for Claude's model menu", () => {
     const box = new PromptBox(
       (shown) => {
         shown.signal.aborted = true;
-        setTimeout(() => shown.show(menu(1)), 500);
+        setTimeout(() => shown.show(menu(1)), 3_000);
       },
       (shown, key) => key === ESCAPE && shown.show("❯ "),
     );
