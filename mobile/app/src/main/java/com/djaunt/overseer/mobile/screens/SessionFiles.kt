@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.djaunt.overseer.mobile.api.FileKind
 import com.djaunt.overseer.mobile.api.FileReference
+import com.djaunt.overseer.mobile.api.FileVersion
 import com.djaunt.overseer.mobile.api.FolderEntry
 import com.djaunt.overseer.mobile.api.FolderListing
 import com.djaunt.overseer.mobile.api.HostApi
@@ -33,6 +34,9 @@ const val THUMBNAIL_DOWNLOADS_AT_ONCE = 2
 private const val MAX_LINE_CHARS = 1000
 private const val TAB_WIDTH = 4
 private val MARKDOWN_EXTENSIONS = setOf("md", "markdown")
+val HTML_EXTENSIONS = setOf("html", "htm")
+/** The size of a file that only a link names. */
+const val UNKNOWN_SIZE = -1L
 // What a computer without the files routes answers for any request it doesn't know.
 private const val UNKNOWN_REQUEST_MESSAGE = "There is no such request"
 
@@ -80,6 +84,11 @@ sealed interface FileContent {
             get() = sizeBytes > MAX_TEXT_BYTES
     }
 
+    data class Page(val code: Text) : FileContent {
+        val localFile: File
+            get() = code.localFile
+    }
+
     data class Other(val localFile: File, val sizeBytes: Long) : FileContent
 }
 
@@ -87,6 +96,7 @@ val FileContent.downloadedCopy: File?
     get() = when (this) {
         is FileContent.Image -> localFile
         is FileContent.Text -> localFile
+        is FileContent.Page -> localFile
         is FileContent.Other -> localFile
         FileContent.Loading, is FileContent.Failed -> null
     }
@@ -109,7 +119,12 @@ private val WIDE_CODE_POINTS = listOf(
 
 private fun isWide(codePoint: Int) = codePoint >= WIDE_CODE_POINTS.first().first && WIDE_CODE_POINTS.any { codePoint in it }
 
-data class FileViewerState(val file: FileReference? = null, val content: FileContent = FileContent.Loading)
+/** With [isPageTrusted], the HTML page in [content] may run its scripts and use the web. Opening any file starts without it. */
+data class FileViewerState(
+    val file: FileReference? = null,
+    val content: FileContent = FileContent.Loading,
+    val isPageTrusted: Boolean = false,
+)
 
 /** The files of one session, read only: its folder, and the file the viewer shows. */
 interface SessionFilesScreenModel {
@@ -131,8 +146,14 @@ interface SessionFilesScreenModel {
 
     fun retryFile()
 
+    /** Lets the page that shows now run its scripts and use the web, until any file is opened. */
+    fun trustPage()
+
     /** The file on this phone, downloaded when its copy is missing or old. Throws [HostException]. */
     suspend fun localCopy(file: FileReference): File
+
+    /** What the computer has now at [path], whatever copy this phone holds. Throws [HostException]. */
+    suspend fun newestCopy(path: String): File
 
     /** An image for a chip, or null when fetching it by itself would cost too much: over 5 MB, or not cached on a metered network. */
     suspend fun thumbnailCopy(file: FileReference): File?
@@ -204,8 +225,15 @@ class SessionFilesViewModel(
         viewerState.value.file?.let(::open)
     }
 
-    override suspend fun localCopy(file: FileReference): File = try {
-        cache.copyOf(sessionId, file.path, file.version) { api.downloadFile(sessionId, file.path, it) }
+    override fun trustPage() = viewerState.update { it.copy(isPageTrusted = it.content is FileContent.Page) }
+
+    override suspend fun localCopy(file: FileReference): File =
+        copyOf(file.path, file.version.takeIf { file.sizeBytes != UNKNOWN_SIZE })
+
+    override suspend fun newestCopy(path: String): File = copyOf(path, wanted = null)
+
+    private suspend fun copyOf(path: String, wanted: FileVersion?): File = try {
+        cache.copyOf(sessionId, path, wanted) { api.downloadFile(sessionId, path, it) }
     } catch (error: IOException) {
         throw HostException(HostFailure.PhoneStorageFull, error)
     }
@@ -240,15 +268,19 @@ class SessionFilesViewModel(
 
     private suspend fun contentOf(file: FileReference, localFile: File): FileContent = when (file.kind) {
         FileKind.Image -> FileContent.Image(localFile)
-        FileKind.Text -> withContext(diskDispatcher) { textOf(file, localFile) }
+        FileKind.Text -> withContext(diskDispatcher) {
+            textOf(file, localFile).let { if (extensionOf(file) in HTML_EXTENSIONS) FileContent.Page(it) else it }
+        }
         FileKind.Other -> FileContent.Other(localFile, withContext(diskDispatcher) { localFile.length() })
     }
 }
 
+private fun extensionOf(file: FileReference) = file.name.substringAfterLast('.', "").lowercase()
+
 private fun textOf(file: FileReference, localFile: File): FileContent.Text {
     val bytes = readStart(localFile, MAX_TEXT_BYTES)
     val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
-    val isMarkdown = file.name.substringAfterLast('.', "").lowercase() in MARKDOWN_EXTENSIONS
+    val isMarkdown = extensionOf(file) in MARKDOWN_EXTENSIONS
     val look = when {
         !isMarkdown -> TextLook.Plain
         text.length <= MAX_MARKDOWN_CHARS -> TextLook.Markdown

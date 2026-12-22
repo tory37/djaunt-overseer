@@ -353,6 +353,7 @@ object SampleData {
     val fileImage = FileReference("$FILES_FOLDER\\.agents\\output\\refund-flow.png", "refund-flow.png", FileKind.Image, 1_404_823)
     val fileMarkdown = FileReference("$FILES_FOLDER\\docs\\retry-policy.md", "retry-policy.md", FileKind.Text, 2_310)
     val fileLog = FileReference("$FILES_FOLDER\\logs\\refund-tests.log", "refund-tests.log", FileKind.Text, 3_400_000)
+    val fileHtml = FileReference("$FILES_FOLDER\\.agents\\output\\features\\refunds\\plan.html", "plan.html", FileKind.Text, 1_900)
     val fileOther = FileReference("$FILES_FOLDER\\exports\\ledger.sqlite", "ledger.sqlite", FileKind.Other, 8_912_896)
 
     val chatWithFiles = chat.copy(
@@ -411,6 +412,11 @@ object SampleData {
     val viewerUnreachable = FileViewerState(fileImage, FileContent.Failed(HostFailure.Unreachable))
     val viewerMarkdown = FileViewerState(fileMarkdown, FileContent.Text(File(fileMarkdown.name), fileMarkdownText, emptyList(), fileMarkdown.sizeBytes, TextLook.Markdown))
     val viewerLog = FileViewerState(fileLog, FileContent.Text(File(fileLog.name), fileLogText, displayLinesOf(fileLogText), fileLog.sizeBytes, TextLook.Plain))
+    private const val FILE_HTML_CODE = "<!doctype html>\n<title>Refund plan</title>\n<h1>Refund plan</h1>"
+    val viewerHtml = FileViewerState(
+        fileHtml,
+        FileContent.Page(FileContent.Text(File(fileHtml.name), FILE_HTML_CODE, displayLinesOf(FILE_HTML_CODE), fileHtml.sizeBytes, TextLook.Plain)),
+    )
     val viewerOther = FileViewerState(fileOther, FileContent.Other(File(fileOther.name), fileOther.sizeBytes))
 
     private fun folderEntry(

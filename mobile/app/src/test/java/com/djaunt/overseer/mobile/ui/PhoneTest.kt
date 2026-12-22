@@ -786,6 +786,13 @@ class PhoneTest {
                 shot("file-$name$suffix")
                 back()
             }
+            shot("file-html$suffix") {
+                nav.go(Page.File)
+                files.viewer.value = SampleData.viewerHtml
+            }
+            tap("Code")
+            shot("file-html-code$suffix")
+            back()
             shot("file-failed$suffix") {
                 nav.go(Page.File)
                 files.viewer.value = SampleData.viewerUnreachable
