@@ -253,6 +253,19 @@ class ChatTest {
     }
 
     @Test
+    fun aPromptThatHoldsPasteTagsItselfIsConfirmed() = withComputer { pc ->
+        val prompt = "Explain this:\n" + recordedAsPasted("one\ntwo")
+        for (recorded in listOf(prompt, recordedAsPasted(prompt).replaceFirst("8de1", "77aa").replaceAfterLast("id=", "\"77aa\">"))) {
+            pc.api.promptAnswers += Result.success(Unit)
+            pc.outbox.send(pc.pcId!!, SESSION, prompt)
+            runCurrent()
+            assertEquals(1, pc.outbox.prompts.value.size)
+            pc.outbox.confirmShown(pc.pcId, setOf(SESSION), listOf(userMessage("m", recorded)), areNew = true)
+            assertTrue(pc.outbox.prompts.value.isEmpty())
+        }
+    }
+
+    @Test
     fun aMessageWithTheSameTextNeverDropsAPromptThatWasNotSent() = withComputer { pc ->
         val pcId = pc.pcId!!
         pc.api.promptAnswers += refused<Unit>(HostErrorCode.NotAtPrompt)

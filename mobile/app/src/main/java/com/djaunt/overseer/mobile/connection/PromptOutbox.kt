@@ -98,7 +98,7 @@ class PromptOutbox(
         for (message in messages) {
             val arrived = _prompts.value.filter { prompt ->
                 val delivery = deliveryById[prompt.id]
-                prompt.pcId == pcId && prompt.sessionId in sessionIds && isSameText(prompt.text, message.textWithoutPasteTags) &&
+                prompt.pcId == pcId && prompt.sessionId in sessionIds && isShownBy(message, prompt.text) &&
                     delivery?.mayHaveArrived == true && (areNew || isNoOlder(message, delivery))
             }
             (arrived.find { it.status == SendStatus.Sent } ?: arrived.firstOrNull())?.let { discard(it.id) }
@@ -170,6 +170,9 @@ class PromptOutbox(
             deliveryById[prompt.id]?.let { SavedPrompt(prompt.id, prompt.pcId, prompt.sessionId, prompt.text, it.request.requestId, it.createdAtMs) }
         })
     }
+
+    private fun isShownBy(message: ChatMessage.User, sent: String) =
+        isSameText(sent, message.text) || isSameText(sent, message.textWithoutPasteTags)
 
     private fun isSameText(sent: String, shown: String) = sent.trim().replace(WHITESPACE, " ") == shown.trim().replace(WHITESPACE, " ")
 }
