@@ -98,7 +98,7 @@ class PromptOutbox(
         for (message in messages) {
             val arrived = _prompts.value.filter { prompt ->
                 val delivery = deliveryById[prompt.id]
-                prompt.pcId == pcId && prompt.sessionId in sessionIds && isSameText(prompt.text, message.text) &&
+                prompt.pcId == pcId && prompt.sessionId in sessionIds && isSameText(prompt.text, message.textWithoutPasteTags) &&
                     delivery?.mayHaveArrived == true && (areNew || isNoOlder(message, delivery))
             }
             (arrived.find { it.status == SendStatus.Sent } ?: arrived.firstOrNull())?.let { discard(it.id) }

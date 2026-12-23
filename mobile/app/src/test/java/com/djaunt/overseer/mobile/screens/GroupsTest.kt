@@ -11,6 +11,7 @@ import com.djaunt.overseer.mobile.api.MoveRequest
 import com.djaunt.overseer.mobile.api.PhoneGroup
 import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.phoneSession
+import com.djaunt.overseer.mobile.recordedAsPasted
 import com.djaunt.overseer.mobile.refused
 import com.djaunt.overseer.mobile.userMessage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -186,6 +187,20 @@ class GroupsTest {
         assertEquals(listOf("/compact"), outbox.prompts.value.map { it.text })
         pc.isWorking = false
         advanceTimeBy(20_000)
+        assertTrue(outbox.prompts.value.isEmpty())
+    }
+
+    @Test
+    fun aQueuedPromptOfSeveralLinesLeavesWhenTheChatShowsItAsPasted() = runTest(main.dispatcher) {
+        val pc = ConnectionFixture(this, folder.root)
+        val outbox = pc.openOutbox()
+        val prompt = "Fix these:\n\n- the door\n- the ramp\n- the score"
+        pc.api.promptAnswers += Result.success(Unit)
+        pc.isWorking = true
+        outbox.send(pc.pcId!!, "a", prompt)
+        advanceTimeBy(60_000)
+        assertEquals(listOf(true), outbox.prompts.value.map { it.isQueued })
+        outbox.confirmShown(pc.pcId, setOf("a"), listOf(userMessage("1.0", recordedAsPasted(prompt))), areNew = true)
         assertTrue(outbox.prompts.value.isEmpty())
     }
 }

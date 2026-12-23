@@ -19,6 +19,9 @@ import kotlinx.serialization.modules.polymorphic
 const val PROTOCOL_VERSION = 1
 const val DEFAULT_PORT = 47653
 
+// Claude Code records a prompt of several lines inside these tags.
+private val PASTED_CONTENT = Regex("""<pasted_content id="([^"]+)">\n([\s\S]*?)\n</pasted_content id="\1">""")
+
 val HostJson = Json {
     ignoreUnknownKeys = true
     serializersModule = SerializersModule {
@@ -457,7 +460,10 @@ sealed interface ChatMessage {
 
     @Serializable
     @SerialName("user")
-    data class User(override val id: String, override val atMs: Long?, val text: String, val isTruncated: Boolean = false) : ChatMessage
+    data class User(override val id: String, override val atMs: Long?, val text: String, val isTruncated: Boolean = false) : ChatMessage {
+        val textWithoutPasteTags: String
+            get() = text.replace(PASTED_CONTENT) { it.groupValues[2] }
+    }
 
     @Serializable
     @SerialName("assistant")

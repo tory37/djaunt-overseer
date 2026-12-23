@@ -20,6 +20,7 @@ import com.djaunt.overseer.mobile.api.TakeOverStage
 import com.djaunt.overseer.mobile.api.TakeOverTime
 import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.phoneSession
+import com.djaunt.overseer.mobile.recordedAsPasted
 import com.djaunt.overseer.mobile.refused
 import com.djaunt.overseer.mobile.unanswered
 import com.djaunt.overseer.mobile.userMessage
@@ -237,6 +238,18 @@ class ChatTest {
         assertEquals(2, pc.outbox.prompts.value.size)
         pc.outbox.confirmShown(pc.pcId, setOf(SESSION), listOf(userMessage("a", "one"), userMessage("b", "two")), areNew = true)
         assertEquals(listOf("two"), pc.outbox.prompts.value.map { it.text })
+    }
+
+    @Test
+    fun theChatShowsAPastedMessageWithoutClaudesTags() {
+        fun shown(text: String) = (chatItemsOf(listOf(userMessage("m", text))).single() as ChatItem.FromUser).text
+        val pasted = recordedAsPasted("one\n\n  two $1\nthree")
+        assertEquals("one\n\n  two $1\nthree", shown(pasted))
+        assertEquals("Look at\n\none\n\n  two $1\nthree\n\nand fix it", shown("Look at\n\n$pasted\n\nand fix it"))
+        assertEquals("a\nb", shown(recordedAsPasted("a") + "\n" + recordedAsPasted("b")))
+        for (typed in listOf("What is <pasted_content id=\"1\">?", "<pasted_content id=\"1\">\nx\n</pasted_content id=\"2\">")) {
+            assertEquals(typed, shown(typed))
+        }
     }
 
     @Test

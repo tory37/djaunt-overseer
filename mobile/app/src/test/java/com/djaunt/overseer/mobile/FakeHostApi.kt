@@ -234,6 +234,9 @@ fun <T> refused(code: HostErrorCode): Result<T> = Result.failure(HostException(H
 
 fun userMessage(id: String, text: String = id) = ChatMessage.User(id, atMs = null, text = text)
 
+/** Claude Code records a prompt of several lines like this. */
+fun recordedAsPasted(text: String) = "<pasted_content id=\"8de1\">\n$text\n</pasted_content id=\"8de1\">"
+
 fun phoneSession(
     id: String,
     title: String = id,
