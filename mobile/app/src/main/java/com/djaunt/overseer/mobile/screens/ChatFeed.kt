@@ -64,7 +64,7 @@ fun chatItemsOf(messages: List<ChatMessage>): List<ChatItem> {
     val callIds = messages.filterIsInstance<ChatMessage.ToolCall>().mapTo(mutableSetOf()) { it.callId }
     return messages.mapNotNull { message ->
         when (message) {
-            is ChatMessage.User -> ChatItem.FromUser(message.id, message.atMs, message.text, message.isTruncated)
+            is ChatMessage.User -> ChatItem.FromUser(message.id, message.atMs, message.textWithoutPasteTags, message.isTruncated)
             is ChatMessage.Assistant -> ChatItem.FromAi(message.id, message.atMs, message.text, message.isTruncated, message.needsSignIn, message.files)
             is ChatMessage.Notice -> ChatItem.Notice(message.id, message.atMs, message.text, message.isTruncated)
             is ChatMessage.ToolCall -> toolUseOf(message, resultByCallId[message.callId])
