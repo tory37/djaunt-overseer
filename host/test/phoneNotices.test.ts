@@ -43,7 +43,7 @@ describe("a question while the app is closed", () => {
     expect((await turnOn()).body).toEqual({ canNotify: true });
     const sessionId = await startAndAsk();
     await waitForPush("needsAnswer");
-    expect(rig.pushes).toEqual([{ pushToken: PUSH_TOKEN, data: { kind: "needsAnswer", phoneId: phone.phoneId, sessionId }, lifetimeSeconds: 3600 }]);
+    expect(rig.pushes).toEqual([{ pushToken: PUSH_TOKEN, data: { kind: "needsAnswer", phoneId: phone.phoneId, sessionId }, lifetimeSeconds: 86_400 }]);
     await settle();
     const live = await phone.live();
     const { asks } = await live.sees("asks", (event) => event.asks.length === 1);
@@ -62,6 +62,23 @@ describe("a question while the app is closed", () => {
     expect(rig.pushes).toEqual([]);
     live.socket.terminate();
     await waitForPush("needsAnswer");
+    expect((await phone.get("/v1/asks")).body.asks).toHaveLength(1);
+  });
+
+  it("is told once more while it stays open, and again only if that fails", async () => {
+    await rig.stopHost();
+    rig.askReminderMs = 1_500;
+    await rig.startHost();
+    await waitUntil(async () => (await phone.get("/v1/status").catch(() => undefined))?.status === 200, "the host");
+    await turnOn();
+    await startAndAsk();
+    await waitForPush("needsAnswer");
+    rig.pushResult = "failed";
+    await waitUntil(() => rig.pushes.length === 2, "the reminder");
+    rig.pushResult = "sent";
+    await waitUntil(() => rig.pushes.length === 3, "the reminder again");
+    await settle();
+    expect(rig.pushes).toHaveLength(3);
     expect((await phone.get("/v1/asks")).body.asks).toHaveLength(1);
   });
 

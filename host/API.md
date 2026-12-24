@@ -245,7 +245,7 @@ Answers:
 
 Every question needs an answer. With `isMultiSelect: false` that is one option or a text. Otherwise it is any number of options, and a text if wanted.
 
-The first answer wins. `askGone` means the ask was answered, moved or closed already, or belongs to another session. The host holds an ask only while a phone has a live connection or can be notified (see "Notifications"), for 10 minutes at most, and never while its VS Code tab is in front. Opening the session's terminal or typing in it moves the ask to the terminal, also when a phone does that. Nothing but an answer ever allows or denies: an ask that ends in any other way is asked in the terminal as usual.
+The first answer wins. `askGone` means the ask was answered, moved or closed already, or belongs to another session. The host holds an ask only while a phone has a live connection or can be notified (see "Notifications"), for 7 days at most, and never while its VS Code tab is in front. Opening the session's terminal or typing in it moves the ask to the terminal, also when a phone does that. Nothing but an answer ever allows or denies: an ask that ends in any other way is asked in the terminal as usual.
 
 ### Signing in to Claude
 
@@ -277,6 +277,7 @@ Each is a data message, so the app shows it in its own words:
 - `kind`: `needsAnswer` (Claude asks something that the phone can answer), `finished` (a hosted session's turn ended) or `test`, which has no `sessionId`.
 - `phoneId` tells the app which of its paired computers sent it.
 - Google can read these fields. Nothing a person wrote is ever in them.
+- `needsAnswer` comes once more if the question is still open 10 minutes after it was asked, or later if a phone has a live connection then.
 - None is sent while any phone has a live connection. `finished` isn't sent either while someone uses a terminal tab in VS Code.
 - The host forgets a token that Firebase calls dead.
 

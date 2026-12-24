@@ -3,7 +3,7 @@ import { PairedPhones } from "./pairedPhones";
 import { PhoneError } from "./phoneProtocol";
 
 // A notice that arrives later than this is no longer worth an interruption.
-const LIFETIME_SECONDS = { needsAnswer: 60 * 60, finished: 4 * 60 * 60, test: 60 };
+const LIFETIME_SECONDS = { needsAnswer: 24 * 60 * 60, finished: 4 * 60 * 60, test: 60 };
 const PUSH_TOKEN_PATTERN = /^[\w:.-]{20,4096}$/;
 
 type NoticeKind = keyof typeof LIFETIME_SECONDS;

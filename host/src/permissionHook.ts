@@ -1,4 +1,5 @@
 import * as fs from "fs";
+import { Socket } from "net";
 import { launchShellCommand, quoteForShell } from "../../src/claudeLaunch";
 import { HostConnection } from "./hostConnection";
 import { readHostEndpoint } from "./hostEndpoint";
@@ -8,7 +9,8 @@ import { isAskDecision, SessionLaunch } from "./protocol";
 
 export const PERMISSION_HOOK_COMMAND = "permission-hook";
 export const ASK_KEY_ENV_VAR = "OVERSEER_ASK_KEY";
-export const ASK_HOLD_LIMIT_MS = 10 * 60_000;
+// Claude wants a limit for every hook. This one is for a question that nobody ever comes back to. Node's timers end at 24 days.
+export const ASK_HOLD_LIMIT_MS = 7 * 24 * 60 * 60_000;
 // Each one ends only if the one before it did not.
 const HOOK_LIMIT_MS = ASK_HOLD_LIMIT_MS + 10_000;
 const CLAUDE_TIMEOUT_SECONDS = (HOOK_LIMIT_MS + 10_000) / 1_000;
@@ -60,6 +62,19 @@ async function readHookInput(): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+// After the PC slept, a timer can end before what the host sent since is read. So one silent check is not enough.
+export function closeWhenSilent(socket: Pick<Socket, "bytesRead" | "destroy">, limitMs: number): NodeJS.Timeout {
+  let bytesSeen = socket.bytesRead;
+  let silentChecks = 0;
+  return setInterval(() => {
+    silentChecks = socket.bytesRead === bytesSeen ? silentChecks + 1 : 0;
+    bytesSeen = socket.bytesRead;
+    if (silentChecks >= 2) {
+      socket.destroy();
+    }
+  }, limitMs);
+}
+
 async function askHost(directory: string): Promise<string> {
   const askKey = process.env[ASK_KEY_ENV_VAR];
   const request = parsePermissionRequest(await readHookInput());
@@ -69,6 +84,8 @@ async function askHost(directory: string): Promise<string> {
     return "";
   }
   const connection = await HostConnection.open(endpoint, process.pid, HOST_SILENCE_LIMIT_MS);
+  connection.socket.setTimeout(0);
+  closeWhenSilent(connection.socket, HOST_SILENCE_LIMIT_MS);
   const { decision } = await connection.request({ type: "askPhone", askKey, content });
   return isAskDecision(decision) ? hookOutputOf(decision, request, content) : "";
 }
