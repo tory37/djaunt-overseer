@@ -62,20 +62,28 @@ sealed interface ChatItem {
 fun chatItemsOf(messages: List<ChatMessage>): List<ChatItem> {
     val resultByCallId = messages.filterIsInstance<ChatMessage.ToolResult>().associateBy { it.callId }
     val callIds = messages.filterIsInstance<ChatMessage.ToolCall>().mapTo(mutableSetOf()) { it.callId }
+    val rowIdByCallId = buildMap {
+        for (message in messages) {
+            if (message is ChatMessage.ToolCall) put(message.callId, message.id)
+            if (message is ChatMessage.ToolResult && message.callId !in callIds) put(message.callId, message.id)
+        }
+    }
+    // A result's row turns into its call's row when an older page brings the call, so both go by the call.
+    fun toolKey(callId: String, id: String) = if (callId.isNotEmpty() && rowIdByCallId[callId] == id) "call-$callId" else id
     return messages.mapNotNull { message ->
         when (message) {
             is ChatMessage.User -> ChatItem.FromUser(message.id, message.atMs, message.textWithoutPasteTags, message.isTruncated)
             is ChatMessage.Assistant -> ChatItem.FromAi(message.id, message.atMs, message.text, message.isTruncated, message.needsSignIn, message.files)
             is ChatMessage.Notice -> ChatItem.Notice(message.id, message.atMs, message.text, message.isTruncated)
-            is ChatMessage.ToolCall -> toolUseOf(message, resultByCallId[message.callId])
-            is ChatMessage.ToolResult -> if (message.callId in callIds) null else toolUseOf(message)
+            is ChatMessage.ToolCall -> toolUseOf(toolKey(message.callId, message.id), message, resultByCallId[message.callId])
+            is ChatMessage.ToolResult -> if (message.callId in callIds) null else toolUseOf(toolKey(message.callId, message.id), message)
             is ChatMessage.Unknown -> null
         }
     }
 }
 
-private fun toolUseOf(call: ChatMessage.ToolCall, result: ChatMessage.ToolResult?) = ChatItem.ToolUse(
-    key = call.id,
+private fun toolUseOf(key: String, call: ChatMessage.ToolCall, result: ChatMessage.ToolResult?) = ChatItem.ToolUse(
+    key = key,
     atMs = call.atMs,
     name = call.name,
     summary = call.summary,
@@ -86,8 +94,8 @@ private fun toolUseOf(call: ChatMessage.ToolCall, result: ChatMessage.ToolResult
     files = call.files,
 )
 
-private fun toolUseOf(result: ChatMessage.ToolResult) = ChatItem.ToolUse(
-    key = result.id,
+private fun toolUseOf(key: String, result: ChatMessage.ToolResult) = ChatItem.ToolUse(
+    key = key,
     atMs = result.atMs,
     name = null,
     summary = "",

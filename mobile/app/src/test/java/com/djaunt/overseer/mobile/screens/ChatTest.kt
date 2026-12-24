@@ -143,6 +143,18 @@ class ChatTest {
     }
 
     @Test
+    fun aToolRowKeepsItsKeyWhenItsCallArrivesWithAnOlderPage() {
+        fun call(id: String, callId: String) = ChatMessage.ToolCall(id, null, callId, "Read", "", "{}")
+        fun result(id: String, callId: String) = ChatMessage.ToolResult(id, null, callId, "ok", isError = false)
+        fun keysOf(vararg messages: ChatMessage) = chatItemsOf(messages.toList()).map { it.key }
+        val newest = arrayOf(result("3", "c1"), userMessage("4"))
+        assertEquals(keysOf(*newest), keysOf(call("2", "c1"), *newest))
+        assertEquals(keysOf(*newest), keysOf(call("0", "c1"), result("1", "c1"), *newest).takeLast(2))
+        val oddIds = keysOf(call("1", ""), call("2", ""), call("3", "c1"), call("4", "c1"), result("5", ""))
+        assertEquals(oddIds.size, oddIds.toSet().size)
+    }
+
+    @Test
     fun aReplacedChatIsLoadedAgain() = withComputer { pc ->
         val chat = openChat(pc, page("m1", before = "b1"))
         pc.api.addPage(null, page("n1", before = "b2"))

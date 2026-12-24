@@ -725,8 +725,7 @@ class PhoneTest {
         states.forEach { (name, state) ->
             compose.runOnIdle { chat.state.value = state }
             if (state.outgoing.isNotEmpty()) {
-                val last = state.items.size + if (state.hasOlder) 1 else 0
-                compose.onNodeWithTag("history").performScrollToIndex(last)
+                compose.onNodeWithTag("history").performScrollToIndex(state.items.size)
             }
             shot(name)
         }
