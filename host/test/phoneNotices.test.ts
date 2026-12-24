@@ -65,7 +65,7 @@ describe("a question while the app is closed", () => {
     expect((await phone.get("/v1/asks")).body.asks).toHaveLength(1);
   });
 
-  it("is told once more while it stays open, also when that reminder fails", async () => {
+  it("is told once more while it stays open, and again only if that fails", async () => {
     await rig.stopHost();
     rig.askReminderMs = 1_500;
     await rig.startHost();
@@ -75,8 +75,10 @@ describe("a question while the app is closed", () => {
     await waitForPush("needsAnswer");
     rig.pushResult = "failed";
     await waitUntil(() => rig.pushes.length === 2, "the reminder");
+    rig.pushResult = "sent";
+    await waitUntil(() => rig.pushes.length === 3, "the reminder again");
     await settle();
-    expect(pushKinds()).toEqual(["needsAnswer", "needsAnswer"]);
+    expect(rig.pushes).toHaveLength(3);
     expect((await phone.get("/v1/asks")).body.asks).toHaveLength(1);
   });
 

@@ -94,7 +94,7 @@ export class PhoneAsks {
     let settle: PendingAsk["settle"] = () => undefined;
     const decision = new Promise<AskDecision | undefined>((resolve) => (settle = resolve));
     const limitTimer = setTimeout(() => this.close(askId, "expired"), this.options.holdLimitMs);
-    const reminderTimer = setTimeout(() => this.remindOf(session), this.options.reminderMs);
+    const reminderTimer = this.remindLater(askId);
     this.pending.set(askId, { askId, session, content, askedAtMs: Date.now(), limitTimer, reminderTimer, isNotified: false, settle });
     this.options.onChange();
     this.notifyIfUnseen();
@@ -164,10 +164,19 @@ export class PhoneAsks {
     }
   }
 
-  // The question stays open even if this can't be sent: the phone was told once already, or had it on its screen.
-  private remindOf(session: HostSession): void {
-    if (!this.options.isPhoneConnected()) {
-      void this.options.notifyPhones(this.options.sessionIdOf(session));
+  private remindLater(askId: string): NodeJS.Timeout {
+    return setTimeout(() => void this.remindOf(askId), this.options.reminderMs);
+  }
+
+  // One reminder has to arrive. It waits while a phone has the question on its screen, and a failed one is sent again.
+  private async remindOf(askId: string): Promise<void> {
+    const ask = this.pending.get(askId);
+    if (ask === undefined) {
+      return;
+    }
+    const isSent = !this.options.isPhoneConnected() && (await this.options.notifyPhones(this.options.sessionIdOf(ask.session)));
+    if (!isSent && this.pending.has(askId)) {
+      ask.reminderTimer = this.remindLater(askId);
     }
   }
 
