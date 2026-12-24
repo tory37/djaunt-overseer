@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostEndpoint, newHostEndpoint, writeHostEndpoint } from "../src/hostEndpoint";
 import { claudeSettingsPath } from "../src/hostFiles";
 import { quotedWords } from "../src/carriedOptions";
-import { withPermissionHook, writeClaudeSettings } from "../src/permissionHook";
+import { ASK_HOLD_LIMIT_MS, withPermissionHook, writeClaudeSettings } from "../src/permissionHook";
 import { HELPER_SCRIPT } from "./phoneRig";
 
 const STRAY_HOST = path.join(__dirname, "fixtures", "strayHost.js");
@@ -125,6 +125,8 @@ describe("a hosted launch", () => {
     expect(hooks.PermissionRequest).toHaveLength(1);
     const [hook] = hooks.PermissionRequest[0].hooks;
     expect(hook).toMatchObject({ type: "command", command: "node.exe", args: ["C:\\it's here\\cli.js", "permission-hook", directory] });
-    expect(hook.timeout).toBeGreaterThan(120);
+    expect(hook.timeout * 1_000).toBeGreaterThan(ASK_HOLD_LIMIT_MS);
+    const longestNodeTimerMs = 2 ** 31 - 1;
+    expect(hook.timeout * 1_000).toBeLessThan(longestNodeTimerMs);
   });
 });

@@ -45,6 +45,7 @@ const CHECKS_SKIPPED_BEFORE_NOTICE = 3;
 const FINISHED_REST_MS = 5_000;
 const USAGE_CHECK_MS = 60_000;
 const PHONE_RETURN_MS = 10_000;
+const ASK_REMINDER_MS = 10 * 60_000;
 const INSTALLED_CLIS_CACHE_MS = 5 * 60_000;
 const TAKE_OVER_CHECK_MS = 2_000;
 const SIGN_IN_LIFETIME_MS = 10 * 60_000;
@@ -67,6 +68,7 @@ export interface PhoneServiceOptions {
   askAgyUsage: () => Promise<AgyUsageAnswer>;
   usageCheckMs: number;
   askHoldLimitMs: number;
+  askReminderMs: number;
   phoneReturnMs: number;
   outsidePrograms: OutsidePrograms;
   takeOverCheckMs: number;
@@ -104,6 +106,7 @@ export function phoneServiceOptions(): Omit<PhoneServiceOptions, "directory" | "
     askAgyUsage,
     usageCheckMs: USAGE_CHECK_MS,
     askHoldLimitMs: ASK_HOLD_LIMIT_MS,
+    askReminderMs: ASK_REMINDER_MS,
     phoneReturnMs: PHONE_RETURN_MS,
     outsidePrograms: windowsPrograms,
     takeOverCheckMs: TAKE_OVER_CHECK_MS,
@@ -164,6 +167,7 @@ export class PhoneService implements PhoneAccess {
     });
     this.asks = new PhoneAsks({
       holdLimitMs: options.askHoldLimitMs,
+      reminderMs: options.askReminderMs,
       phoneReturnMs: options.phoneReturnMs,
       isPhoneConnected: () => this.link !== undefined && this.phones.count > 0 && (this.server?.liveCount ?? 0) > 0,
       canNotifyPhone: () => this.link?.state.kind === "open" && this.notices.canReachPhone,

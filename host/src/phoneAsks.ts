@@ -20,12 +20,14 @@ interface PendingAsk {
   content: AskContent;
   askedAtMs: number;
   limitTimer: NodeJS.Timeout;
+  reminderTimer: NodeJS.Timeout;
   isNotified: boolean;
   settle: (decision: AskDecision | undefined) => void;
 }
 
 export interface PhoneAsksOptions {
   holdLimitMs: number;
+  reminderMs: number;
   phoneReturnMs: number;
   isPhoneConnected: () => boolean;
   // A phone that isn't connected can still be told to come and answer.
@@ -92,7 +94,8 @@ export class PhoneAsks {
     let settle: PendingAsk["settle"] = () => undefined;
     const decision = new Promise<AskDecision | undefined>((resolve) => (settle = resolve));
     const limitTimer = setTimeout(() => this.close(askId, "expired"), this.options.holdLimitMs);
-    this.pending.set(askId, { askId, session, content, askedAtMs: Date.now(), limitTimer, isNotified: false, settle });
+    const reminderTimer = setTimeout(() => this.remindOf(session), this.options.reminderMs);
+    this.pending.set(askId, { askId, session, content, askedAtMs: Date.now(), limitTimer, reminderTimer, isNotified: false, settle });
     this.options.onChange();
     this.notifyIfUnseen();
     return { decision, withdraw: () => this.close(askId, "withdrawn") };
@@ -161,6 +164,13 @@ export class PhoneAsks {
     }
   }
 
+  // The question stays open even if this can't be sent: the phone was told once already, or had it on its screen.
+  private remindOf(session: HostSession): void {
+    if (!this.options.isPhoneConnected()) {
+      void this.options.notifyPhones(this.options.sessionIdOf(session));
+    }
+  }
+
   // Claude never waits for a phone that nobody could tell.
   private async notifyOf(ask: PendingAsk): Promise<void> {
     ask.isNotified = true;
@@ -177,6 +187,7 @@ export class PhoneAsks {
     }
     this.pending.delete(askId);
     clearTimeout(ask.limitTimer);
+    clearTimeout(ask.reminderTimer);
     ask.settle(decision);
     this.options.onClosed({ askId, sessionId: this.options.sessionIdOf(ask.session), outcome }, ask.content);
     this.options.onChange();

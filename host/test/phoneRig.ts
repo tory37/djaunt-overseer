@@ -112,6 +112,7 @@ export class PhoneRig {
   isTailscaleInstalled = true;
   clockOffsetMs = 0;
   askHoldLimitMs = 60_000;
+  askReminderMs = 60_000;
   agyUsage: AgyUsageAnswer = { gap: "notInstalled" };
   agyUsageAsks = 0;
   hasPushKey = false;
@@ -191,6 +192,7 @@ export class PhoneRig {
       claudeSignInProgram: async () => ({ file: process.execPath, args: ["-e", SIGN_IN_STAND_IN, this.signInLog] }),
       finishedRestMs: 200,
       askHoldLimitMs: this.askHoldLimitMs,
+      askReminderMs: this.askReminderMs,
       phoneReturnMs: this.phoneReturnMs,
       outsidePrograms: {
         inspect: (identity) => this.programs.inspect(identity),
