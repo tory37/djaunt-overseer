@@ -13,6 +13,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.djaunt.overseer.mobile.screens.TerminalOutput
@@ -54,10 +57,18 @@ internal class TerminalPage(
     private var port: WebMessagePort? = null
     private var output: Job? = null
     private var closed = false
+    private var webView: WebView? = null
+
+    /** The web engine has work that it answers in a moment, unless it stalled: starting the page, or drawing the first screen. */
+    var isWaitingForEngine by mutableStateOf(true)
+        private set
+    var hasDrawn by mutableStateOf(false)
+        private set
     private val styleNonce = Base64.getEncoder().encodeToString(ByteArray(18).also { SecureRandom().nextBytes(it) })
 
     @SuppressLint("SetJavaScriptEnabled")
     fun open(context: Context) = WebView(context).apply {
+        this@TerminalPage.webView = this
         setBackgroundColor(colors.bg.toArgb())
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
@@ -103,10 +114,10 @@ internal class TerminalPage(
             override fun onMessage(port: WebMessagePort, message: WebMessage) {
                 if (closed) return
                 val data = JSONObject(message.data ?: return)
-                if (data.has("input")) {
-                    onInput(data.getString("input"))
-                } else {
-                    fit(data.getInt("cols"), data.getInt("rows"), port)
+                when {
+                    data.has("input") -> onInput(data.getString("input"))
+                    data.has("drawn") -> waitUntilVisible(view)
+                    else -> fit(data.getInt("cols"), data.getInt("rows"), port)
                 }
             }
         })
@@ -133,13 +144,34 @@ internal class TerminalPage(
             model.resize(cols, rows)
             return
         }
+        isWaitingForEngine = false
         model.attach(cols, rows)
         output = scope.launch {
-            model.output.collect { channel.postMessage(WebMessage(it.terminalData())) }
+            var hasOutput = false
+            model.output.collect {
+                if (!hasOutput) isWaitingForEngine = true
+                hasOutput = true
+                channel.postMessage(WebMessage(it.terminalData()))
+            }
         }
     }
 
+    private fun waitUntilVisible(view: WebView) = view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+        override fun onComplete(requestId: Long) {
+            // A late answer must not end the wait of a page that is being replaced: that wait opens the next page.
+            if (closed) return
+            isWaitingForEngine = false
+            hasDrawn = true
+        }
+    })
+
+    /** Every web view of the app shares one engine, so a new view would stall too. Android starts a new engine for it. */
+    fun stopEngine() {
+        webView?.webViewRenderProcess?.terminate()
+    }
+
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        if (closed) return true
         close()
         onClosed()
         return true

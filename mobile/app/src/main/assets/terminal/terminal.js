@@ -41,7 +41,13 @@ window.addEventListener("message", event => {
     userInput = false;
   });
 
-  port.onmessage = message => terminal.write(message.data);
+  // Frames stop when the web engine stalls, so the app learns that the first screen was really drawn.
+  const tellDrawn = () => requestAnimationFrame(() => requestAnimationFrame(() => port.postMessage(JSON.stringify({ drawn: true }))));
+  let hasOutput = false;
+  port.onmessage = message => {
+    terminal.write(message.data, hasOutput ? undefined : tellDrawn);
+    hasOutput = true;
+  };
   new ResizeObserver(() => {
     if (!container.clientWidth || !container.clientHeight) return;
     fit.fit();

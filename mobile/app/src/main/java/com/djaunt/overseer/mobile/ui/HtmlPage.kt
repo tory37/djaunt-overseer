@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -118,7 +119,7 @@ internal fun HtmlFile(
                 }
                 AndroidView(
                     factory = client::open,
-                    modifier = Modifier.fillMaxSize().testTag("html-page"),
+                    modifier = Modifier.fillMaxSize().clipToBounds().testTag("html-page"),
                     onReset = null,
                     onRelease = {
                         client.close()

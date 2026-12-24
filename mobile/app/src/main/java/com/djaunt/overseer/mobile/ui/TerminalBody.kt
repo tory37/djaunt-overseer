@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -27,7 +28,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -37,11 +40,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.djaunt.overseer.mobile.screens.TerminalKey
 import com.djaunt.overseer.mobile.screens.TerminalScreenModel
 import com.djaunt.overseer.mobile.screens.TerminalStatus
 import com.djaunt.overseer.mobile.screens.controlSequenceOf
+import kotlinx.coroutines.delay
+
+internal const val ENGINE_STALL_MS = 8_000L
+// A new page could still join an engine that is stopping.
+private const val ENGINE_STOP_MS = 500L
 
 @Composable
 fun TerminalBody(model: TerminalScreenModel, modifier: Modifier, standIn: (@Composable (TerminalScreenModel, Modifier) -> Unit)? = null) {
@@ -50,6 +61,7 @@ fun TerminalBody(model: TerminalScreenModel, modifier: Modifier, standIn: (@Comp
     var failed by remember(model) { mutableStateOf(false) }
     var closed by remember(model) { mutableStateOf(false) }
     var attempt by remember(model) { mutableIntStateOf(0) }
+    var hasRestarted by remember(model) { mutableStateOf(false) }
 
     fun typeInput(text: String) {
         val input = if (ctrl) controlInput(text) else text
@@ -57,11 +69,37 @@ fun TerminalBody(model: TerminalScreenModel, modifier: Modifier, standIn: (@Comp
         failed = !model.type(input)
     }
 
+    val scope = rememberCoroutineScope()
+    val colors = palette
+    val fontSize = with(LocalDensity.current) { type.code.fontSize.toDp().value }
+    val page = if (standIn != null || closed) null else remember(model, attempt) {
+        TerminalPage(model, scope, colors, fontSize, ::typeInput) { closed = true }
+    }
+    if (page != null && page.isWaitingForEngine) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(page, lifecycle) {
+            // Android pauses the engine in the background, so only the time on screen counts.
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                delay(ENGINE_STALL_MS)
+                page.close()
+                page.stopEngine()
+                delay(ENGINE_STOP_MS)
+                if (hasRestarted) closed = true else attempt++
+                failed = false
+                hasRestarted = true
+            }
+        }
+    }
+
     val message = when (val state = status) {
         is TerminalStatus.Ended -> "Terminal closed. Exit code ${state.exitCode}."
         is TerminalStatus.Unavailable -> state.failure.messageForUser()
         TerminalStatus.Connecting -> "Connecting..."
-        TerminalStatus.Attached -> if (failed) "Input did not reach the PC." else null
+        TerminalStatus.Attached -> when {
+            failed -> "Input did not reach the PC."
+            page?.hasDrawn == false -> "Connecting..."
+            else -> null
+        }
     }
     BoxWithConstraints(modifier.background(palette.bg)) {
         val compact = maxHeight < 240.dp
@@ -83,6 +121,7 @@ fun TerminalBody(model: TerminalScreenModel, modifier: Modifier, standIn: (@Comp
                     if (closed || status is TerminalStatus.Ended || status is TerminalStatus.Unavailable) {
                         Action("Retry") {
                             closed = false
+                            hasRestarted = false
                             failed = false
                             attempt++
                         }
@@ -92,17 +131,12 @@ fun TerminalBody(model: TerminalScreenModel, modifier: Modifier, standIn: (@Comp
             val screen = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp, vertical = if (compact) 0.dp else 16.dp)
             when {
                 standIn != null -> standIn(model, screen)
-                closed -> Box(screen)
-                else -> key(model, attempt) {
-                    val scope = rememberCoroutineScope()
-                    val colors = palette
-                    val fontSize = with(LocalDensity.current) { type.code.fontSize.toDp().value }
-                    val page = remember {
-                        TerminalPage(model, scope, colors, fontSize, ::typeInput) { closed = true }
-                    }
+                page == null -> Box(screen)
+                else -> key(page) {
                     AndroidView(
                         factory = page::open,
-                        modifier = screen,
+                        // A web view without a finished frame fills all it can reach with its background.
+                        modifier = screen.clipToBounds().testTag("terminal-page"),
                         onReset = null,
                         onRelease = {
                             page.close()
