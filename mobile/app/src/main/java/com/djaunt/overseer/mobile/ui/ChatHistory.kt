@@ -36,10 +36,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.djaunt.overseer.mobile.api.HostFailure
@@ -55,7 +57,6 @@ import java.text.DateFormat
 import java.util.Date
 
 private const val ROWS_LEFT_WHEN_LOADING_OLDER = 10
-private val LOADING_OLDER_SPACE = 32.dp
 
 // Compare the previous layout with the incoming content before LazyColumn measures it.
 private class HistoryAnchor {
@@ -92,10 +93,11 @@ internal fun ChatHistory(
     val anchor = remember { HistoryAnchor() }
     val documents = remember { MarkdownDocuments() }
     val nearTop by remember { derivedStateOf { list.firstVisibleItemIndex <= ROWS_LEFT_WHEN_LOADING_OLDER } }
-    val isAtTop by remember { derivedStateOf { !list.canScrollBackward } }
+    val isAtTop by remember { derivedStateOf { list.layoutInfo.totalItemsCount > 0 && !list.canScrollBackward } }
     // Stays after the last page, because taking the space away would move the text the user reads.
     var hasLoadingSpace by remember { mutableStateOf(false) }
     if (state.hasOlder && !hasLoadingSpace) hasLoadingSpace = true
+    val loadingSpace = if (hasLoadingSpace) with(LocalDensity.current) { type.control.lineHeight.toDp() } + 12.dp else 0.dp
     if (nearTop && state.hasOlder && !state.didOlderFail && !state.isLoadingOlder) {
         LaunchedEffect(state.items.firstOrNull()?.key) {
             // A page that just arrived counts only once the list has laid it out.
@@ -119,7 +121,7 @@ internal fun ChatHistory(
                 LazyColumn(
                     Modifier.fillMaxSize().testTag("history"),
                     state = list,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp + if (hasLoadingSpace) LOADING_OLDER_SPACE else 0.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp + loadingSpace),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     if (canRetryOlder) {
@@ -144,7 +146,11 @@ internal fun ChatHistory(
                 }
                 // Not a row of the list: the list would keep it in view and push the messages the user reads away.
                 if (isAtTop && state.hasOlder && !state.didOlderFail) {
-                    Text("Loading older messages…", Modifier.padding(start = 16.dp, top = 16.dp), color = palette.muted, style = type.control)
+                    Text(
+                        "Loading older messages…",
+                        Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                        color = palette.muted, style = type.control, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             if (showJump) {

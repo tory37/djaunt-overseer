@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
@@ -542,6 +543,21 @@ class ChatUiTest {
         compose.onNodeWithTag("history").performScrollToIndex(0)
         compose.onNodeWithText("Message 941").assertIsDisplayed()
         assertEquals(2, chat.requests)
+    }
+
+    @Test
+    fun theLoadingTextNeverCoversAMessageWithLargeText() {
+        val chat = PagedChat()
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                PhoneTheme(OverseerTheme.Comic) {
+                    ChatHistory(chat.state.collectAsStateWithLifecycle().value, chat, {}, Modifier.width(320.dp).height(300.dp))
+                }
+            }
+        }
+        compose.onNodeWithTag("history").performScrollToIndex(0)
+        val loading = compose.onNodeWithText("Loading older messages…").fetchSemanticsNode().boundsInRoot
+        assertTrue(loading.bottom <= topOf("Message 971"))
     }
 
     @Test
