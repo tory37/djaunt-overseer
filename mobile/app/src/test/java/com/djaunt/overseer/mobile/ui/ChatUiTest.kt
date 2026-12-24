@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -504,6 +505,73 @@ class ChatUiTest {
             chat.state.value = chat.state.value.copy(items = (1..130).map(::message), hasOlder = false)
         }
         assertEquals(before, anchor.fetchSemanticsNode().positionInRoot)
+    }
+
+    /** Pages of 30 messages. A page arrives only when the test says so. */
+    private inner class PagedChat(private val chat: SampleChat = SampleChat(SampleData.chat.copy(items = (971..1000).map(::message), hasOlder = true))) :
+        ChatScreenModel by chat {
+        var requests = 0
+
+        override fun loadOlder() {
+            requests++
+            chat.state.value = chat.state.value.copy(isLoadingOlder = true, didOlderFail = false)
+        }
+
+        fun receivePage() = compose.runOnIdle {
+            val oldest = 1000 - chat.state.value.items.size
+            chat.state.value = chat.state.value.copy(items = (oldest - 29..oldest).map(::message) + chat.state.value.items)
+            chat.state.value = chat.state.value.copy(isLoadingOlder = false)
+        }
+
+        fun fail() = compose.runOnIdle { chat.state.value = chat.state.value.copy(isLoadingOlder = false, didOlderFail = true) }
+    }
+
+    private fun topOf(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+
+    @Test
+    fun aPageThatArrivesAtTheVeryTopKeepsTheReadersPlaceAndLoadsNoFurther() {
+        val chat = PagedChat()
+        showHistory(chat)
+        compose.onNodeWithTag("history").performScrollToIndex(0)
+        compose.onNodeWithText("Loading older messages…").assertIsDisplayed()
+        val before = topOf("Message 971")
+        chat.receivePage()
+        assertEquals(before, topOf("Message 971"))
+        compose.onNodeWithText("Loading older messages…").assertDoesNotExist()
+        assertEquals(1, chat.requests)
+        compose.onNodeWithTag("history").performScrollToIndex(0)
+        compose.onNodeWithText("Message 941").assertIsDisplayed()
+        assertEquals(2, chat.requests)
+    }
+
+    @Test
+    fun aPageThatArrivesDuringADragDoesNotStopIt() {
+        val chat = PagedChat()
+        showHistory(chat)
+        val history = compose.onNodeWithTag("history")
+        history.performScrollToIndex(0)
+        history.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, viewConfiguration.touchSlop + 20f))
+        }
+        val before = topOf("Message 971")
+        chat.receivePage()
+        history.performTouchInput { moveBy(Offset(0f, 60f)) }
+        assertEquals(before + 60f, topOf("Message 971"), 1f)
+        history.performTouchInput { up() }
+        assertEquals(1, chat.requests)
+    }
+
+    @Test
+    fun aFailedPageOffersRetryAtTheTopWithoutAskingAgainByItself() {
+        val chat = PagedChat()
+        showHistory(chat)
+        compose.onNodeWithTag("history").performScrollToIndex(0)
+        chat.fail()
+        assertEquals(1, chat.requests)
+        compose.onNodeWithTag("history").performScrollToIndex(0)
+        compose.onNodeWithText("Retry older messages").performClick()
+        assertEquals(2, chat.requests)
     }
 
     private fun showHistory(model: ChatScreenModel) {
