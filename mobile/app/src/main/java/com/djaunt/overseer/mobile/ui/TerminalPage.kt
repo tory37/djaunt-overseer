@@ -62,6 +62,8 @@ internal class TerminalPage(
     /** The web engine has work that it answers in a moment, unless it stalled: starting the page, or drawing the first screen. */
     var isWaitingForEngine by mutableStateOf(true)
         private set
+    var hasDrawn by mutableStateOf(false)
+        private set
     private val styleNonce = Base64.getEncoder().encodeToString(ByteArray(18).also { SecureRandom().nextBytes(it) })
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -156,7 +158,10 @@ internal class TerminalPage(
 
     private fun waitUntilVisible(view: WebView) = view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
         override fun onComplete(requestId: Long) {
+            // A late answer must not end the wait of a page that is being replaced: that wait opens the next page.
+            if (closed) return
             isWaitingForEngine = false
+            hasDrawn = true
         }
     })
 

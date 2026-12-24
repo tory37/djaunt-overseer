@@ -85,6 +85,7 @@ fun TerminalBody(model: TerminalScreenModel, modifier: Modifier, standIn: (@Comp
                 page.stopEngine()
                 delay(ENGINE_STOP_MS)
                 if (hasRestarted) closed = true else attempt++
+                failed = false
                 hasRestarted = true
             }
         }
@@ -96,7 +97,7 @@ fun TerminalBody(model: TerminalScreenModel, modifier: Modifier, standIn: (@Comp
         TerminalStatus.Connecting -> "Connecting..."
         TerminalStatus.Attached -> when {
             failed -> "Input did not reach the PC."
-            page?.isWaitingForEngine == true -> "Connecting..."
+            page?.hasDrawn == false -> "Connecting..."
             else -> null
         }
     }
