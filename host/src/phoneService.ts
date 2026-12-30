@@ -185,7 +185,10 @@ export class PhoneService implements PhoneAccess {
     this.trustQuestions = new TrustQuestions({
       hostedSessions: () => host.hostedSessions(),
       sessionOf: (sessionId) => host.sessionOf(sessionId),
-      hasClaudeStarted: (hosted) => this.watch.statusOf(this.watch.currentIdOf(hosted)) !== undefined,
+      hasStarted: (hosted) => {
+        const currentId = this.watch.currentIdOf(hosted);
+        return hosted.cli === "codex" ? !isCliLaunchId(currentId) : this.watch.statusOf(currentId) !== undefined;
+      },
       isInFront: (session) => host.isInFront(session),
       hold: (session, content) => this.holdAsk(session, content),
       log: options.log,

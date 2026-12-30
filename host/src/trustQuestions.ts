@@ -4,16 +4,47 @@ import { withoutLayout } from "./promptTyping";
 import { AskContent, HostedSession } from "./protocol";
 import { visibleLine } from "./visibleText";
 
+const UP = "\x1b[A";
 const DOWN = "\x1b[B";
 const ENTER = "\r";
 const ANSWER_WAIT_MS = 5_000;
 const POLL_MS = 50;
-// Claude's whole question, without spaces and at the very end of the screen. The sign in front of a choice is its cursor.
-// Words that Claude adds, such as a warning about this folder, make it another question, which only the terminal shows.
-const QUESTION = new RegExp(
-  "^[\\s\\S]*Trustthisfolder\\?(.+?)Filesherecanruncodewithoutasking\\.(?:Learnmore(?::https://code\\.claude\\.com/[\\w/-]*)?)?" +
-    "(❯?)No,exit(❯?)Yes,Itrustthisfolderentertoconfirm·esctocancel$",
-);
+
+interface TrustQuestion {
+  // The whole question, without spaces and at the very end of the screen. The sign in front of a choice is its cursor.
+  // Words that the AI adds, such as a warning about this folder, make it another question, which only the terminal shows.
+  pattern: RegExp;
+  keyToYes: string;
+  meaning: string;
+}
+
+const CLAUDE_QUESTION: TrustQuestion = {
+  pattern: new RegExp(
+    "^[\\s\\S]*Trustthisfolder\\?(?<folder>.+?)Filesherecanruncodewithoutasking\\.(?:Learnmore(?::https://code\\.claude\\.com/[\\w/-]*)?)?" +
+      "(?<no>❯?)No,exit(?<yes>❯?)Yes,Itrustthisfolderentertoconfirm·esctocancel$",
+  ),
+  keyToYes: DOWN,
+  meaning: "Files in this folder can run code on the computer without asking, now and in later sessions. Deny ends this session.",
+};
+
+const CODEX_QUESTION: TrustQuestion = {
+  pattern: new RegExp(
+    "^[\\s\\S]*Folderaccess(?<folder>.+?)Trustthisfolder\\?Codexcanread,edit,andrunfileshere,subjecttoyourpermissionsettings\\." +
+      "Foldersettingscanruncodeautomatically,evenwithoutamodelrequest\\.Continueonlyifyoutrustthesefiles\\.Yourtrustdecisionwillbesaved\\." +
+      "(?<yes>›?)1\\.Trustandcontinue(?<no>›?)2\\.BacktoAgentCommandCenterentercontinue·escback·ctrl\\+cquit$",
+  ),
+  keyToYes: UP,
+  meaning:
+    "Codex can read, edit and run files in this folder, subject to your permission settings. The folder's settings can run code " +
+    "automatically, now and in later sessions. Deny ends this session.",
+};
+
+function questionOf(cli: string | undefined): TrustQuestion | undefined {
+  if (cli === undefined) {
+    return CLAUDE_QUESTION;
+  }
+  return cli === "codex" ? CODEX_QUESTION : undefined;
+}
 
 type Choice = "yes" | "no";
 type Screen = Pick<HostSession, "screen" | "type" | "isStopping" | "end">;
@@ -21,29 +52,29 @@ type Screen = Pick<HostSession, "screen" | "type" | "isStopping" | "end">;
 export interface TrustQuestionsOptions {
   hostedSessions: () => HostedSession[];
   sessionOf: (sessionId: string) => HostSession;
-  // Claude writes a file about itself only after the question, so a chat that quotes the question can't pass for it.
-  hasClaudeStarted: (hosted: HostedSession) => boolean;
+  // An AI writes a file about its session only after the question, so a chat that quotes the question can't pass for it.
+  hasStarted: (hosted: HostedSession) => boolean;
   isInFront: (session: HostSession) => boolean;
   hold: (session: HostSession, content: AskContent) => HeldAsk | undefined;
   log: (message: string) => void;
 }
 
-// Undefined also when Claude asks about another folder than this one.
-export async function trustChoiceOn(session: Pick<HostSession, "screen">, folder: string): Promise<Choice | undefined> {
-  const [, askedFolder, noCursor, yesCursor] = QUESTION.exec(withoutLayout((await session.screen()).text)) ?? [];
-  if (noCursor === yesCursor || askedFolder?.toLowerCase() !== withoutLayout(folder).toLowerCase()) {
+// Undefined also when the AI asks about another folder than this one.
+export async function trustChoiceOn(session: Pick<HostSession, "screen">, folder: string, cli?: string): Promise<Choice | undefined> {
+  const { groups } = questionOf(cli)?.pattern.exec(withoutLayout((await session.screen()).text)) ?? {};
+  if (groups === undefined || groups.no === groups.yes || groups.folder.toLowerCase() !== withoutLayout(folder).toLowerCase()) {
     return undefined;
   }
-  return yesCursor ? "yes" : "no";
+  return groups.yes ? "yes" : "no";
 }
 
-// Presses Enter only while Yes is seen to be chosen, because Claude starts on No. It moves once: a slow Claude would take
-// a second press as a move back. While Claude draws the question again, neither choice is marked for a moment.
-async function chooseYes(session: Screen, folder: string): Promise<boolean> {
+// Presses Enter only while Yes is seen to be chosen, because Claude starts on No. It moves once: a slow AI would take
+// a second press as a move back. While the question is drawn again, neither choice is marked for a moment.
+async function chooseYes(session: Screen, folder: string, cli: string | undefined, keyToYes: string): Promise<boolean> {
   const deadlineMs = Date.now() + ANSWER_WAIT_MS;
   let hasMoved = false;
   while (Date.now() < deadlineMs) {
-    const choice = await trustChoiceOn(session, folder);
+    const choice = await trustChoiceOn(session, folder, cli);
     if (session.isStopping) {
       return false;
     }
@@ -52,7 +83,7 @@ async function chooseYes(session: Screen, folder: string): Promise<boolean> {
       return true;
     }
     if (choice === "no" && !hasMoved) {
-      session.type(DOWN);
+      session.type(keyToYes);
       hasMoved = true;
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
@@ -60,8 +91,7 @@ async function chooseYes(session: Screen, folder: string): Promise<boolean> {
   return false;
 }
 
-function contentFor(folder: string): AskContent {
-  const meaning = "Files in this folder can run code on the computer without asking, now and in later sessions. Deny ends this session.";
+function contentFor(folder: string, meaning: string): AskContent {
   const fields = [
     { name: "Folder", text: visibleLine(folder) },
     { name: "What it means", text: meaning },
@@ -70,7 +100,7 @@ function contentFor(folder: string): AskContent {
   return { kind: "permission", ...shown, isCut: false, isFolderTrust: true };
 }
 
-// Before Claude starts in a folder for the first time, it asks in its terminal whether to trust it. No hook tells about that.
+// Before Claude or Codex starts in a folder for the first time, it asks in its terminal whether to trust it. No hook tells about that.
 export class TrustQuestions {
   private readonly askedSessions = new WeakSet<HostSession>();
   // Kept, because the file of a running Claude can be out of reach for a moment.
@@ -81,18 +111,19 @@ export class TrustQuestions {
   constructor(private readonly options: TrustQuestionsOptions) {}
 
   async check(): Promise<void> {
-    const { hostedSessions, sessionOf, hasClaudeStarted } = this.options;
-    const claudes = hostedSessions().filter(({ cli }) => cli === undefined);
-    claudes.filter(hasClaudeStarted).forEach(({ sessionId }) => this.startedSessions.add(sessionOf(sessionId)));
-    const sessions = new Set(claudes.map(({ sessionId }) => sessionOf(sessionId)).filter((session) => !this.startedSessions.has(session)));
+    const { hostedSessions, sessionOf, hasStarted } = this.options;
+    const askers = hostedSessions().filter(({ cli }) => questionOf(cli) !== undefined);
+    askers.filter(hasStarted).forEach(({ sessionId }) => this.startedSessions.add(sessionOf(sessionId)));
+    const sessions = new Set(askers.map(({ sessionId }) => sessionOf(sessionId)).filter((session) => !this.startedSessions.has(session)));
     const gone = [...this.held.keys()].filter((session) => !sessions.has(session));
     gone.forEach((session) => this.held.get(session)?.withdraw());
     await Promise.all([...sessions].map((session) => this.checkSession(session)));
   }
 
   private async checkSession(session: HostSession): Promise<void> {
-    const folder = session.describe()?.cwd;
-    if (folder === undefined || (await trustChoiceOn(session, folder)) === undefined) {
+    const { cwd: folder, cli } = session.describe() ?? {};
+    const question = questionOf(cli);
+    if (folder === undefined || question === undefined || (await trustChoiceOn(session, folder, cli)) === undefined) {
       this.miss(session);
       return;
     }
@@ -101,11 +132,11 @@ export class TrustQuestions {
     if (session.isStopping || this.askedSessions.has(session) || this.options.isInFront(session)) {
       return;
     }
-    const held = this.options.hold(session, contentFor(folder));
+    const held = this.options.hold(session, contentFor(folder, question.meaning));
     if (held !== undefined) {
       this.askedSessions.add(session);
       this.held.set(session, held);
-      void this.applyAnswer(session, folder, held).catch((error: Error) => this.options.log(`the trust question failed: ${error.name}`));
+      void this.applyAnswer(session, held, () => chooseYes(session, folder, cli, question.keyToYes)).catch((error: Error) => this.options.log(`the trust question failed: ${error.name}`));
     }
   }
 
@@ -119,12 +150,12 @@ export class TrustQuestions {
     this.missedSessions.add(session);
   }
 
-  private async applyAnswer(session: HostSession, folder: string, held: HeldAsk): Promise<void> {
+  private async applyAnswer(session: HostSession, held: HeldAsk, allow: () => Promise<boolean>): Promise<void> {
     const decision = await held.decision;
     this.held.delete(session);
     if (decision?.kind === "deny") {
       session.end("a phone");
-    } else if (decision?.kind === "allow" && !(await chooseYes(session, folder))) {
+    } else if (decision?.kind === "allow" && !(await allow())) {
       this.askedSessions.delete(session);
       this.options.log("the trust question was allowed, but its terminal didn't take the answer");
     }

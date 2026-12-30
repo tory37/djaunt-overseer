@@ -233,7 +233,8 @@ export class PhoneSessions {
 
   private notAtPrompt(hostSession: HostSession): PhoneError {
     if (this.options.asks.isWaiting(hostSession)) {
-      return new PhoneError("notAtPrompt", "Claude is waiting for an answer. Answer it first.");
+      const aiName = hostSession.describe()?.cli === "codex" ? "Codex" : "Claude";
+      return new PhoneError("notAtPrompt", `${aiName} is waiting for an answer. Answer it first.`);
     }
     if (this.isAskingInTerminal(hostSession)) {
       return new PhoneError("notAtPrompt", "Claude is asking something in its terminal. Answer it there first.");

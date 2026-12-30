@@ -101,7 +101,7 @@ In sidebar order. Sessions the sidebar doesn't have yet come last, with `group: 
 - `isHosted: false`: read-only. Only the chat can be read. A suspended session can be resumed and a running one taken over (see "Taking over"); both make it hosted.
 - `takeOver`: missing, or how a take over of this session goes (see "Taking over").
 - `launchId`: a new Codex or Antigravity session has no id of its own until its first prompt. Until then `sessionId` is the launch id. Both ids work in every request.
-- `needsAnswer: true`: Claude waits for an answer that a phone can give (see "Asks"). The field is missing otherwise, and `state` keeps its own value.
+- `needsAnswer: true`: the session waits for an answer that a phone can give (see "Asks"). The field is missing otherwise, and `state` keeps its own value.
 - `isCompacting: true`: Claude is compacting the chat. The field is missing otherwise, and `state` is `working` meanwhile. It needs Overseer's compact hooks in Claude's settings.
 - `context`: `{"usedPercent": 18, "tokens": 70002}`, how full the chat's context is. For Claude, 100 is where it compacts by itself. Missing while the host doesn't know: for Antigravity, for a session outside the host, before the first answer, and between a compaction and the next answer.
 - `model`: such as `Opus 5.6`, or Claude's own id for a model without such a name. Missing while the host doesn't know it: for the other AIs, for a session outside the host, and until Claude's status line has run.
@@ -219,7 +219,7 @@ Refused files are never named, listed or sent:
 
 ### Asks
 
-An ask is a permission request or a question from a hosted Claude session. Codex and Antigravity ask in their terminals only.
+An ask is a permission request or a question from a hosted Claude session, or the question of a hosted Claude or Codex session whether to trust its folder. Everything else that Codex and Antigravity ask stays in their terminals.
 
 ```json
 {"askId": "...", "sessionId": "...", "askedAtMs": 1767323041000, "folder": "C:\\Code\\app", "agentName": null,
@@ -233,7 +233,7 @@ An ask is a permission request or a question from a hosted Claude session. Codex
 - `isCut: true`: the input is too long to send whole, and the cut fields have `isCut` too. Such an ask can be denied, but to allow it the user must open the terminal (`askTooLong`).
 - The text can come from a hostile file. The host replaces characters that are invisible or change the reading order with a mark such as `⟨U+202E⟩`. It does not mark letters that only look like other letters. Show everything as plain text, never as Markdown or links.
 - `agentName` is the subagent that asks, or `null`.
-- Before Claude starts in a folder for the first time, it asks whether to trust it. That comes as a `permission` with `isFolderTrust: true`. `allow` trusts the folder for good, so never call it a one-time permission, and `deny` ends the session. When Claude's question has other words than the host knows, or names another folder, it stays in the terminal.
+- Before Claude or Codex starts in a folder for the first time, it asks whether to trust it. That comes as a `permission` with `isFolderTrust: true`, and its `fields` say what trust means for that AI. `allow` trusts the folder for good, so never call it a one-time permission, and `deny` ends the session. When the question has other words than the host knows, or names another folder, it stays in the terminal.
 
 Answers:
 
