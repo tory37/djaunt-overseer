@@ -8,7 +8,16 @@ import { createHostDir, HOST_DIR_ENV_VAR, HostEndpoint, newHostEndpoint, writeHo
 import { HostedSession, HostMessage } from "../../host/src/protocol";
 import { newNonce, signInProof } from "../../host/src/signIn";
 import { onDidChangeHostedSessions, readHostedSessions, refreshHostedSessions } from "../../src/hostedSessions";
-import { checkTabsAndHost, isSessionRunningHere, killSession, matchTerminalsToSessions, noteEndedTerminals, sessionIdOfTerminal } from "../../src/terminals";
+import {
+  adoptCliTerminals,
+  checkTabsAndHost,
+  endOtherCliSession,
+  isSessionRunningHere,
+  killSession,
+  matchTerminalsToSessions,
+  noteEndedTerminals,
+  sessionIdOfTerminal,
+} from "../../src/terminals";
 import * as fakeVscode from "../fakes/vscode";
 
 interface HostTestRequest {
@@ -140,6 +149,72 @@ describe("refreshHostedSessions", () => {
     listReplies[0]();
     await older;
     expect(isSessionRunningHere("a")).toBe(false);
+  });
+});
+
+describe("ending a Codex session that the host still knows by its launch id", () => {
+  const launchedAtMs = Date.now() - 30_000;
+  const hexTime = (launchedAtMs + 1_000).toString(16).padStart(12, "0");
+  const chatId = `${hexTime.slice(0, 8)}-${hexTime.slice(8)}-7a1b-8a1b-0a1b2c3d4e5f`;
+  let endedIds: string[];
+  let isHostSilent: boolean;
+  let isEndRefused: boolean;
+  let tab: fakeVscode.FakeTerminal;
+
+  beforeEach(async () => {
+    vi.stubEnv(HOST_DIR_ENV_VAR, directory);
+    createHostDir(directory);
+    writeHostEndpoint(directory, endpoint);
+    fakeVscode.fake.reset();
+    endedIds = [];
+    isHostSilent = false;
+    isEndRefused = false;
+    const launchId = `codex-launch-${path.basename(path.dirname(directory))}`;
+    const launch: HostedSession = { ...HOSTED, sessionId: launchId, launchId, startedAtMs: launchedAtMs, answeredAtMs: [], clientPids: [] };
+    await serveFakeHost((request) => {
+      const { type, requestId, sessionId } = request as HostTestRequest & { sessionId: string };
+      if (isHostSilent) {
+        return undefined;
+      }
+      if (type === "list") {
+        return { type: "reply", requestId, sessions: endedIds.includes(launchId) ? [] : [launch] };
+      }
+      if (type === "rename" || (type === "end" && isEndRefused)) {
+        return { type: "error", requestId, message: "The host refused." };
+      }
+      if (type === "end") {
+        endedIds.push(sessionId);
+      }
+      return answerAsHost(request);
+    });
+    tab = new fakeVscode.FakeTerminal({ env: { OVERSEER_SESSION_ID: launchId, OVERSEER_CLI: "codex", [HOST_DIR_ENV_VAR]: directory } });
+    fakeVscode.window.terminals = [tab];
+    await refreshHostedSessions();
+    adoptCliTerminals([{ sessionId: chatId, kind: "codex", cwd: "/work" } as never]);
+    expect(sessionIdOfTerminal(tab as never)).toBe(chatId);
+  });
+
+  it("ends its program, with or without a tab", async () => {
+    tab.dispose();
+    expect(isSessionRunningHere(chatId)).toBe(true);
+    expect(await endOtherCliSession(chatId, "Codex work")).toBe(true);
+    expect(endedIds).toEqual([expect.stringContaining("codex-launch-")]);
+  });
+
+  it("says so and keeps the tab when the host does not end it", async () => {
+    isEndRefused = true;
+    expect(await endOtherCliSession(chatId, "Codex work")).toBe(false);
+    expect(fakeVscode.fake.errors).toEqual([expect.stringContaining("may still be running")]);
+    expect(fakeVscode.window.terminals).toEqual([tab]);
+  });
+
+  it("never takes a closed viewer for an ended program while the host is silent", async () => {
+    endedIds.push(`codex-launch-${path.basename(path.dirname(directory))}`);
+    await refreshHostedSessions();
+    isHostSilent = true;
+    expect(await endOtherCliSession(chatId, "Codex work")).toBe(false);
+    expect(fakeVscode.fake.errors).toEqual([expect.stringContaining("may still be running")]);
+    expect(fakeVscode.window.terminals).toEqual([tab]);
   });
 });
 

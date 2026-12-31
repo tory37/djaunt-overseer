@@ -93,6 +93,7 @@ enum class HostErrorCode(override val wireName: String) : WireNamed {
     NotHosted("notHosted"),
     NotRunning("notRunning"),
     PairingRefused("pairingRefused"),
+    ScreenChanged("screenChanged"),
     SignInFailed("signInFailed"),
     TakeOverStarted("takeOverStarted"),
     TooLarge("tooLarge"),
@@ -167,6 +168,7 @@ data class PhoneSession(
     val state: SessionState,
     val isHosted: Boolean,
     val needsAnswer: Boolean = false,
+    val needsScreen: Boolean = false,
     val isCompacting: Boolean = false,
     val context: ContextUse? = null,
     val model: String? = null,
@@ -284,6 +286,61 @@ data class StartAnswer(val sessionId: String)
 
 @Serializable
 data class PromptRequest(val requestId: String, val text: String)
+
+/** What a hosted session's terminal shows. Both input and the screen can hold secrets, so neither shows in a log. */
+@Serializable
+data class ShownScreen(val screenId: String, val text: String) {
+    override fun toString() = "ShownScreen"
+}
+
+@Serializable
+enum class ScreenKey {
+    @SerialName("up")
+    Up,
+
+    @SerialName("down")
+    Down,
+
+    @SerialName("left")
+    Left,
+
+    @SerialName("right")
+    Right,
+
+    @SerialName("enter")
+    Enter,
+
+    @SerialName("escape")
+    Escape,
+
+    @SerialName("tab")
+    Tab,
+
+    @SerialName("space")
+    Space,
+}
+
+/** Has either a [key] or a [text]. The computer types it only while the screen of [screenId] still shows. */
+@Serializable
+data class ScreenInputRequest(val requestId: String, val screenId: String, val key: ScreenKey? = null, val text: String? = null) {
+    override fun toString() = "ScreenInputRequest"
+}
+
+/** What the terminal view never got to: loading its page, reporting its size, or drawing its first output. */
+@Serializable
+enum class TerminalStallStage {
+    @SerialName("page")
+    Page,
+
+    @SerialName("size")
+    Size,
+
+    @SerialName("draw")
+    Draw,
+}
+
+@Serializable
+data class TerminalStallRequest(val stage: TerminalStallStage)
 
 @Serializable
 data class AskField(val name: String, val text: String, val isCut: Boolean = false)

@@ -2,7 +2,7 @@
   "name": "djaunt-overseer",
   "displayName": "Overseer",
   "description": "Mission control for Claude CLI sessions: find, group, suspend, and resume them from any repo; track each one's PRs, tickets, and workstreams; and watch them work in a pixel office.",
-  "version": "0.0.91",
+  "version": "0.0.92",
   "publisher": "djaunt",
   "private": true,
   "license": "UNLICENSED",
@@ -889,12 +889,12 @@
       "view/item/context": [
         {
           "command": "overseer.resumeSession",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^session\\.(suspended|elsewhere)(\\.|$)/",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|codexSession|agySession)\\.(suspended|elsewhere)(\\.|$)/",
           "group": "inline@1"
         },
         {
           "command": "overseer.resumeSession",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^session\\.(suspended|elsewhere)(\\.|$)/",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|codexSession|agySession)\\.(suspended|elsewhere)(\\.|$)/",
           "group": "1_session@1"
         },
         {
@@ -914,17 +914,17 @@
         },
         {
           "command": "overseer.moveToWorkspace",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|terminal|group)\\./",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|codexSession|agySession|terminal|group)\\./",
           "group": "8_workspace@1"
         },
         {
           "command": "overseer.unpinSession",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^session\\./",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|codexSession|agySession)\\./",
           "group": "9_remove@1"
         },
         {
           "command": "overseer.killSession",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^session\\./",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session\\.|(codexSession|agySession)\\.(running|working)(\\.|$))/",
           "group": "9_remove@2"
         },
         {
@@ -939,22 +939,22 @@
         },
         {
           "command": "overseer.suspendSession",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^session\\.(running|working)(\\.|$)/",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|codexSession|agySession)\\.(running|working)(\\.|$)/",
           "group": "inline@1"
         },
         {
           "command": "overseer.suspendSession",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^session\\.(running|working)(\\.|$)/",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|codexSession|agySession)\\.(running|working)(\\.|$)/",
           "group": "1_session@2"
         },
         {
           "command": "overseer.renameSession",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^session\\./",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|codexSession|agySession)\\./",
           "group": "3_edit@1"
         },
         {
           "command": "overseer.unlockTitle",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^session\\..*\\.titleLocked$/",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|codexSession|agySession)\\..*\\.titleLocked$/",
           "group": "3_edit@2"
         },
         {
@@ -969,12 +969,12 @@
         },
         {
           "command": "overseer.setSessionStatus",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^session\\./",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|codexSession|agySession)\\./",
           "group": "3_edit@3"
         },
         {
           "command": "overseer.openRepoInScm",
-          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^session\\./",
+          "when": "view =~ /^overseer\\.(sessions|terminals)$/ && viewItem =~ /^(session|codexSession|agySession)\\./",
           "group": "5_open@1"
         },
         {

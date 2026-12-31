@@ -64,7 +64,7 @@ Mission control for Claude CLI sessions in VS Code. Find, group, suspend, and re
 - **Kill and Remove** (right-click) closes the terminal, ends the process, and unpins it. The transcript stays, so All Sessions can still resume it.
 - **Remove from Sidebar** only unpins.
 - Hovering over a session shows its name, state, and status. Everything else is in the Session sidebar.
-- Right-click a session for its actions, in groups: Resume or Suspend and Handoff; the **Claude** submenu (Compact, Clear Context, Switch Model, Show Cost, Commands), shown when the session runs here and is idle; Rename, Unlock Title, and Set Status; Update Now, Recheck, and Flag; Open Repo; Move to Workspace; the **Pixel Guy** submenu; and Remove or Kill.
+- Right-click a session for its actions, in groups: Resume or Suspend and Handoff; the **Claude** submenu (Compact, Clear Context, Switch Model, Show Cost, Commands), shown when the session runs here and is idle; Rename, Unlock Title, and Set Status; Update Now, Recheck, and Flag; Open Repo; Move to Workspace; the **Pixel Guy** submenu; and Remove or Kill. A GPT or Antigravity session has the ones that work for it: Resume or Suspend, Rename, Unlock Title, Set Status, Open Repo, Move to Workspace, Remove, and Kill while it runs in Overseer.
 
 ### Handoff
 - **Handoff…** (right-click a session) asks the session to write a handoff document, so a fresh session can pick up the work. It asks for extra rules first, like "include the test plan". Leave it empty to skip.
@@ -269,8 +269,8 @@ Decorative only. They read nothing and do nothing.
 ## Install
 
 ```bash
-curl -LO https://github.com/tory37/djaunt-overseer/releases/latest/download/djaunt-overseer-0.0.91.vsix
-code --install-extension djaunt-overseer-0.0.91.vsix
+curl -LO https://github.com/tory37/djaunt-overseer/releases/latest/download/djaunt-overseer-0.0.92.vsix
+code --install-extension djaunt-overseer-0.0.92.vsix
 ```
 
 If `code` isn't on your PATH, use `"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"`.
@@ -328,7 +328,7 @@ npm install
 npm ci --prefix host
 npm test
 npm run package
-code --install-extension djaunt-overseer-0.0.91.vsix --force
+code --install-extension djaunt-overseer-0.0.92.vsix --force
 ```
 
 Not affiliated with Anthropic.

@@ -13,16 +13,24 @@ import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.QuestionAnswer
 import com.djaunt.overseer.mobile.connection.AskCard
 import com.djaunt.overseer.mobile.connection.AskStatus
+import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.connection.accepts
 import com.djaunt.overseer.mobile.screens.ChatScreenModel
 import com.djaunt.overseer.mobile.screens.ChatState
 import com.djaunt.overseer.mobile.screens.SessionAction
+import com.djaunt.overseer.mobile.screens.SessionScreenModel
 import kotlinx.coroutines.delay
 
 private const val TAP_GUARD_MS = 500L
 internal const val MAX_DENIAL_LENGTH = 4_000
 
 internal val ChatState.openAsks get() = asks.filterNot { it.status is AskStatus.Closed }
+
+internal val ChatState.hasBlockedPrompt get() = outgoing.any { (it.status as? SendStatus.Failed)?.needsTerminal == true }
+
+/** An open ask comes first: the computer types nothing until it is answered. */
+internal val ChatState.offersScreen
+    get() = openAsks.isEmpty() && session?.canOpenTerminal == true && (session.needsScreen || hasBlockedPrompt)
 
 internal class AskEntry : ViewModel() {
     val drafts = AskDrafts()
@@ -57,11 +65,17 @@ internal fun ColumnScope.Conversation(
     pcName: String,
     drafts: AskDrafts,
     signIn: () -> Unit,
+    screen: SessionScreenModel?,
 ) {
     val pending = state.openAsks
     val current = pending.find { it.ask.askId == drafts.selected } ?: pending.firstOrNull()
     val closed = state.asks.filter { it.status is AskStatus.Closed }
-    val card = if (state.pendingAction == SessionAction.Remove) null else current ?: closed.lastOrNull()
+    val isEnding = state.pendingAction == SessionAction.Remove
+    val card = if (isEnding) null else current ?: closed.lastOrNull()
+    val offeredScreen = screen?.takeIf { !isEnding && state.offersScreen }
+    val screenDraft = remember(offeredScreen) { ScreenDraft() }
+    val request = if (card == null && offeredScreen == null) null else OpenRequest(card, offeredScreen != null)
+    val aiName = state.session?.ai?.displayName ?: "AI"
     val draft = card?.let { drafts.entries.getOrPut(it.ask) { AskDraft(it.ask) } }
     val offline = state.connectionFailure != null
     val canOpen = !offline && state.session?.canOpenTerminal == true
@@ -70,7 +84,7 @@ internal fun ColumnScope.Conversation(
         if (drafts.selected != current?.ask?.askId) drafts.selected = null
     }
 
-    ChatHistory(state, model, terminal, Modifier.weight(1f).fillMaxWidth(), card, signIn) {
+    ChatHistory(state, model, terminal, Modifier.weight(1f).fillMaxWidth(), request, signIn) { viewport ->
         if (card != null && draft != null) key(card.ask) {
             Column(Modifier.semantics { isTraversalGroup = true }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 closed.filterNot { it == card }.forEach {
@@ -96,20 +110,26 @@ internal fun ColumnScope.Conversation(
                         }
                     }
                 }
-                AskPaper(card, draft, online = !offline)
+                AskPaper(card, draft, aiName, online = !offline)
             }
+        }
+        if (offeredScreen != null) {
+            SessionScreenPanel(
+                offeredScreen, Modifier.fillMaxWidth().padding(top = if (card == null) 0.dp else 16.dp),
+                aiName, viewport, canOpen, terminal, needsAnswer = state.session?.needsScreen == true, draft = screenDraft,
+            )
         }
     }
     if (current == null && card != null) {
         val outcome = (card.status as AskStatus.Closed).outcome
         val inTerminal = outcome == AskOutcome.Expired || outcome == AskOutcome.MovedToTerminal
         Dock {
-            Action("Back to chat", Modifier.weight(1f), primary = !inTerminal) { model.dismissAsk(card.ask.askId) }
-            if (inTerminal) Action("Open terminal", Modifier.weight(1f), true, canOpen, onClick = terminal)
+            Action("Back to chat", Modifier.weight(1f), primary = !inTerminal || offeredScreen != null) { model.dismissAsk(card.ask.askId) }
+            if (inTerminal && offeredScreen == null) Action("Open terminal", Modifier.weight(1f), true, canOpen, onClick = terminal)
         }
     } else if (current != null && draft != null) {
         key(current, offline, pcName, model) {
-            AskActions(current, draft, model, pcName, offline, canOpen, terminal)
+            AskActions(current, draft, model, aiName, pcName, offline, canOpen, terminal)
         }
     }
 }
@@ -130,6 +150,7 @@ private fun AskActions(
     card: AskCard,
     draft: AskDraft,
     model: ChatScreenModel,
+    aiName: String,
     pcName: String,
     offline: Boolean,
     canOpen: Boolean,
@@ -194,10 +215,10 @@ private fun AskActions(
             DisposableEffect(Unit) { onDispose { visible = false } }
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 val scope = when {
-                    ask.isFolderTrust -> "Claude will trust this folder for good and won’t ask about it again."
-                    ask.toolName == "ExitPlanMode" -> "Claude can proceed with this plan."
-                    ask.fields.any { it.name == "command" } -> "Claude can run this command once."
-                    else -> "Claude can use this tool once."
+                    ask.isFolderTrust -> "$aiName will trust this folder for good and won’t ask about it again."
+                    ask.toolName == "ExitPlanMode" -> "$aiName can proceed with this plan."
+                    ask.fields.any { it.name == "command" } -> "$aiName can run this command once."
+                    else -> "$aiName can use this tool once."
                 }
                 Text(scope, style = type.body)
                 PermissionDetails(ask, confirm = true)

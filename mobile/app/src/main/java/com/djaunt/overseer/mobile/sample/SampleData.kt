@@ -45,8 +45,11 @@ import com.djaunt.overseer.mobile.screens.NewSessionState
 import com.djaunt.overseer.mobile.screens.OptionsStatus
 import com.djaunt.overseer.mobile.screens.PcListState
 import com.djaunt.overseer.mobile.screens.PcRow
+import com.djaunt.overseer.mobile.screens.ScreenContent
+import com.djaunt.overseer.mobile.screens.ScreenNotice
 import com.djaunt.overseer.mobile.screens.SessionListState
 import com.djaunt.overseer.mobile.screens.SessionListStatus
+import com.djaunt.overseer.mobile.screens.SessionScreenState
 import com.djaunt.overseer.mobile.screens.SignInState
 import com.djaunt.overseer.mobile.screens.TextLook
 import com.djaunt.overseer.mobile.screens.displayLinesOf
@@ -200,6 +203,25 @@ object SampleData {
     val chatWithBlockedPrompt = chat.copy(
         outgoing = listOf(outgoing(SendStatus.Failed(HostFailure.Refused(HostErrorCode.NotAtPrompt, "The session isn't waiting for a prompt.")))),
     )
+
+    /** GPT asks something before its chat has started. Pass a `screen...` state to the panel. */
+    val chatWithScreen = ChatState(
+        ChatStatus.Empty, sessionRowOf(session("8", "GPT", null, null, Ai.Gpt, "webhooks", SessionState.Idle).copy(needsScreen = true)),
+    )
+
+    private const val SCREEN_TEXT = "> You are in C:\\Code\\webhooks\n\n" +
+        "  Set up the sandbox before the first command runs? Commands can then change files in this folder only.\n\n" +
+        "  1. Yes, set it up\n> 2. Not now\n  3. Quit\n\n  Press enter to continue"
+    val screen = SessionScreenState(ScreenContent.Showing(SCREEN_TEXT))
+    val screenLoading = SessionScreenState()
+    val screenSending = screen.copy(isSending = true)
+    val screenChanged = screen.copy(notice = ScreenNotice.ScreenChanged)
+    val screenInputUnconfirmed = screen.copy(notice = ScreenNotice.InputFailed(HostFailure.Unreachable))
+    val screenInputRefused = screen.copy(
+        notice = ScreenNotice.InputFailed(HostFailure.Refused(HostErrorCode.NotAtPrompt, "Codex is waiting for an answer. Answer it first.")),
+    )
+    val screenUnreachable = SessionScreenState(ScreenContent.Failed(HostFailure.Unreachable))
+    val screenHostTooOld = SessionScreenState(ScreenContent.Failed(HostFailure.HostTooOld))
 
     val permissionAsk = PhoneAsk.Permission(
         askId = "ask-1",

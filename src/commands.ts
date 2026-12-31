@@ -20,6 +20,7 @@ import {
   attachBackgroundSession,
   attachHostedSession,
   attachTmuxPane,
+  endOtherCliSession,
   findSessionTerminal,
   findTerminalByPid,
   isNonClaudeRow,
@@ -34,10 +35,11 @@ import {
   startNewAgySession,
   startNewCodexSession,
   startNewSession,
+  unpairedLaunchesThatMayRun,
 } from "./terminals";
 import { withoutNonClaudeSessions } from "./codexLaunch";
 import { newAgySessionCommand } from "./agyLaunch";
-import { isAgySession } from "./agyTranscript";
+import { cliSessionOfRow } from "./cliSessions";
 import { isCodexSession } from "./codexRollout";
 import { endClaudeProcess, EndResult } from "./endClaudeProcess";
 import { LiveSession } from "./liveParse";
@@ -52,7 +54,7 @@ import { SessionFocusTracker } from "./sessionFocus";
 import { SessionPreview } from "./sessionPreview";
 import { askStatusReason, configuredStatuses, pickSessionStatus, shownSessionStatus } from "./sessionStatusView";
 import { ShownSessionTitle } from "./sessionTitle";
-import { busySessions, confirmStopBusySessions, runningClaudeSessions, suspendSessions } from "./suspend";
+import { busySessions, confirmStopBusySessions, runningSessionsHere, suspendSessions } from "./suspend";
 import { TerminalTabPositions } from "./terminalTabOrder";
 import { TicketStartFields, ticketSessionName, ticketStartPrompt } from "./jiraTicketsView";
 import { TreeNode } from "./tree";
@@ -70,6 +72,8 @@ export interface CommandDependencies {
   sessionAnalyzer: SessionAnalyzer;
   sessionFocus: SessionFocusTracker;
   shownTitle: (sessionId: string) => ShownSessionTitle;
+  // Ties Codex and Antigravity launches to their sessions with what the host knows now.
+  adoptCliSessions: () => Promise<void>;
   log: vscode.OutputChannel;
 }
 
@@ -87,6 +91,7 @@ const OTHER_WINDOW_DETAIL =
   "VS Code can't focus a terminal in another window or app, so switch to it there. Resuming it here would run two copies of the same conversation, so fork a copy with its own session ID instead.";
 const SUSPEND_ANYWAY_CHOICE = "Suspend Anyway";
 const RESUME_ANYWAY_CHOICE = "Resume Anyway";
+const SHOW_RUNNING_CHOICE = "Show Running Session";
 // Codex has no per-session process to ask, so a session written to this recently may still be open in another client.
 const CODEX_OTHER_CLIENT_RECENT_MS = 5 * 60_000;
 const DOUBLE_CLICK_WINDOW_MS = 400;
@@ -122,6 +127,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     sessionPreview,
     pinnedSessions,
     shownTitle,
+    adoptCliSessions,
     log,
   } = dependencies;
 
@@ -224,9 +230,23 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     void vscode.window.showInformationMessage(`Overseer: flagged "${title.text}". Logged to ${tildePath(flagsFile)}.`);
   };
 
+  const cliSessionOf = (sessionId: string): LiveSession | undefined =>
+    cliSessionOfRow(sessionId, liveMonitor.get(sessionId), registry.pinnedCliSessions());
+
+  const pinCliRows = async (sessionIds: string[]): Promise<void> => {
+    for (const cliSession of sessionIds.map(cliSessionOf).filter(isDefined)) {
+      await registry.pinCliSession(cliSession.sessionId, cliSession);
+    }
+  };
+
+  const withCliFolder = (pinned: PinnedSession): PinnedSession => {
+    const cwd = cliSessionOf(pinned.sessionId)?.cwd;
+    return cwd === undefined ? pinned : { ...pinned, pending: { cwd, createdAtMs: 0 } };
+  };
+
   // A clicked session offers only its own repos; the palette offers every repo in the tree.
   const pickRepo = async (clicked?: TreeNode | string): Promise<string | undefined> => {
-    const clickedSessions = clicked === undefined ? [] : targetSessions(clicked);
+    const clickedSessions = clicked === undefined ? [] : targetSessions(clicked).map(withCliFolder);
     const sourceSessions = clickedSessions.length > 0 ? clickedSessions : pinnedSessions();
     const repos = await resolveRepos(sourceSessions, createGitRootResolver());
     if (repos.length === 0) {
@@ -321,16 +341,66 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }
   };
 
+  // A Codex session stays listed for a while after its program ended, so Overseer remembers the ones it ended itself.
+  const cliEndedAtMs = new Map<string, number>();
+
+  const endCliRow = async (pinned: PinnedSession): Promise<boolean> => {
+    const isEnded = await endOtherCliSession(pinned.sessionId, pinnedSessionTitle(pinned));
+    if (isEnded) {
+      cliEndedAtMs.set(pinned.sessionId, Date.now());
+    }
+    return isEnded;
+  };
+
+  // Returns whether Overseer may run the session in a terminal that it could not tie to it.
+  const tellIfUntied = (pinned: PinnedSession): boolean => {
+    const cliSession = cliSessionOf(pinned.sessionId);
+    const mayRunHere = cliSession !== undefined && unpairedLaunchesThatMayRun(cliSession).length > 0;
+    if (mayRunHere) {
+      void vscode.window.showInformationMessage(
+        `Overseer can't tell which of its terminals runs "${pinnedSessionTitle(pinned)}", or whether one does. If you see it in one, end it there.`,
+      );
+    }
+    return mayRunHere;
+  };
+
+  const openCliSession = async (sessionId: string, pinned: PinnedSession | undefined): Promise<void> => {
+    await adoptCliSessions();
+    const title = pinned === undefined ? shownTitle(sessionId).text : pinnedSessionTitle(pinned);
+    const shownTerminal = findSessionTerminal(sessionId) ?? (await attachHostedSession(sessionId, title, log));
+    const cliSession = cliSessionOf(sessionId);
+    if (shownTerminal !== undefined || cliSession === undefined) {
+      shownTerminal?.show();
+      return;
+    }
+    const [launchId] = unpairedLaunchesThatMayRun(cliSession);
+    if (launchId !== undefined) {
+      const choice = await vscode.window.showWarningMessage(
+        `"${title}" may be the chat of a session that Overseer already runs.`,
+        { modal: true, detail: "Overseer can't tell for sure. Resuming it could run two programs on the same conversation." },
+        SHOW_RUNNING_CHOICE,
+        RESUME_ANYWAY_CHOICE,
+      );
+      if (choice === SHOW_RUNNING_CHOICE) {
+        (findSessionTerminal(launchId) ?? (await attachHostedSession(launchId, title, log)))?.show();
+      }
+      if (choice !== RESUME_ANYWAY_CHOICE) {
+        return;
+      }
+    }
+    const isAlreadyAsked = launchId !== undefined;
+    await (isCodexSession(cliSession) ? openCodexSession(cliSession, title, isAlreadyAsked) : openAgySession(cliSession, title, isAlreadyAsked));
+  };
+
   // A busy Codex session is running in another client, and a second client on one thread could interleave its turns.
-  const openCodexSession = async (codexSession: LiveSession, pinned: PinnedSession | undefined): Promise<void> => {
-    const title = pinned === undefined ? "Codex" : pinnedSessionTitle(pinned);
+  const openCodexSession = async (codexSession: LiveSession, title: string, isAlreadyAsked: boolean): Promise<void> => {
     if (codexSession.status === "busy") {
       void vscode.window.showInformationMessage(`Overseer: "${title}" is mid-turn in another Codex window. Open it once it finishes.`);
       return;
     }
-    const wasRecentlyUsed =
-      codexSession.lastActivityMs !== undefined && Date.now() - codexSession.lastActivityMs < CODEX_OTHER_CLIENT_RECENT_MS;
-    if (findSessionTerminal(codexSession.sessionId) === undefined && wasRecentlyUsed) {
+    const { sessionId, lastActivityMs = 0 } = codexSession;
+    const wasUsedElsewhere = Date.now() - lastActivityMs < CODEX_OTHER_CLIENT_RECENT_MS && lastActivityMs > (cliEndedAtMs.get(sessionId) ?? 0);
+    if (wasUsedElsewhere && !isAlreadyAsked) {
       const choice = await vscode.window.showWarningMessage(
         `"${title}" was used in the last few minutes and may be open in another Codex client.`,
         { modal: true, detail: "Two clients on one session can interleave their turns." },
@@ -344,26 +414,27 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     resumeCodexSession(codexSession, title, log);
   };
 
-  // An Antigravity row exists only while some agy process holds the conversation, so with no terminal here it is open elsewhere.
-  const openAgySession = async (agySession: LiveSession, pinned: PinnedSession | undefined): Promise<void> => {
-    const title = pinned === undefined ? "Antigravity" : pinnedSessionTitle(pinned);
+  // An Antigravity session is live only while some agy process holds the conversation, so with no terminal here it is open elsewhere.
+  const openAgySession = async (agySession: LiveSession, title: string, isAlreadyAsked: boolean): Promise<void> => {
     if (agySession.status === "busy") {
       void vscode.window.showInformationMessage(`Overseer: "${title}" is mid-turn in another Antigravity window. Open it once it finishes.`);
       return;
     }
-    const choice = await vscode.window.showWarningMessage(
-      `"${title}" is open in another Antigravity window.`,
-      { modal: true, detail: "Switch to it there. Two windows on one conversation can interleave their turns." },
-      RESUME_ANYWAY_CHOICE,
-    );
-    if (choice !== RESUME_ANYWAY_CHOICE) {
-      return;
+    if (liveMonitor.get(agySession.sessionId) !== undefined && !isAlreadyAsked) {
+      const choice = await vscode.window.showWarningMessage(
+        `"${title}" is open in another Antigravity window.`,
+        { modal: true, detail: "Switch to it there. Two windows on one conversation can interleave their turns." },
+        RESUME_ANYWAY_CHOICE,
+      );
+      if (choice !== RESUME_ANYWAY_CHOICE) {
+        return;
+      }
     }
     sessionPreview.close();
     resumeAgySession(agySession, (await agyCommand()) ?? newAgySessionCommand(undefined), title, log);
   };
 
-  const isNonClaudeRowId = (sessionId: string): boolean => isNonClaudeRow(sessionId, liveMonitor.get(sessionId));
+  const isNonClaudeRowId = (sessionId: string): boolean => isNonClaudeRow(sessionId, cliSessionOf(sessionId));
 
   const pickDirectory = async (groupDirectories: string[], pickTitle: string): Promise<string | undefined> => {
     const workspaceDirectories = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
@@ -385,15 +456,16 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     return browsedFolders?.[0]?.fsPath;
   };
 
-  const suspendSessionsAfterAsking = async (pinnedSessions: PinnedSession[]): Promise<void> => {
-    const runningSessions = withoutNonClaudeSessions(runningClaudeSessions(pinnedSessions), isNonClaudeRowId);
+  const suspendSessionsAfterAsking = async (pinnedSessions: PinnedSession[], otherCliSessions: PinnedSession[] = []): Promise<void> => {
+    const runningSessions = withoutNonClaudeSessions(runningSessionsHere(pinnedSessions), isNonClaudeRowId);
     const isConfirmed = await confirmStopBusySessions(
-      busySessions(runningSessions, liveMonitor),
+      busySessions([...runningSessions, ...otherCliSessions], liveMonitor),
       SUSPEND_ANYWAY_CHOICE,
       "Suspending stops that work. The conversation up to now is kept and resumes later.",
     );
     if (isConfirmed) {
-      await suspendSessions(runningSessions);
+      await pinCliRows(otherCliSessions.map(({ sessionId }) => sessionId));
+      await Promise.all([suspendSessions(runningSessions), ...otherCliSessions.map(endCliRow)]);
     }
   };
 
@@ -573,6 +645,10 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
           continue;
         }
         const sessionId = sessionNode.pinned.sessionId;
+        if (cliSessionOf(sessionId) !== undefined) {
+          await openCliSession(sessionId, sessionNode.pinned);
+          continue;
+        }
         const meta = sessionNode.pinned.meta ?? (await findSessionMeta(sessionId));
         if (meta === undefined) {
           void vscode.window.showErrorMessage(`Overseer: no transcript found for session ${sessionId}.`);
@@ -583,7 +659,8 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }),
     vscode.commands.registerCommand("overseer.unpinSession", async (clickedNode?: TreeNode) => {
       for (const sessionNode of selectedSessionNodes(clickedNode)) {
-        await registry.unpin(sessionNode.pinned.sessionId);
+        const { sessionId } = sessionNode.pinned;
+        await (cliSessionOf(sessionId) === undefined ? registry.unpin(sessionId) : registry.hideCliSession(sessionId));
       }
     }),
     // The transcript stays on disk, so a killed session can still be resumed from All Sessions.
@@ -592,6 +669,15 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       for (const sessionNode of selectedSessionNodes(clickedNode)) {
         const sessionId = sessionNode.pinned.sessionId;
         const title = pinnedSessionTitle(sessionNode.pinned);
+        if (cliSessionOf(sessionId) !== undefined) {
+          await adoptCliSessions();
+          if (await endCliRow(sessionNode.pinned)) {
+            await registry.hideCliSession(sessionId);
+          } else if (!isSessionRunningHere(sessionId) && !tellIfUntied(sessionNode.pinned)) {
+            void vscode.window.showInformationMessage(`Overseer doesn't run "${title}", so end it where it runs.`);
+          }
+          continue;
+        }
         const isKilled = await killSession(sessionId, title, async () => {
           const terminal = findSessionTerminal(sessionId);
           const liveSession = liveSessions.get(sessionId);
@@ -629,6 +715,7 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       if (targetWorkspaceId === undefined) {
         return;
       }
+      await pinCliRows(sessionIds);
       if (groupNode?.group.kind === "user") {
         await registry.moveGroupToWorkspace(groupNode.group.ref.slice("user:".length), targetWorkspaceId);
       }
@@ -704,13 +791,8 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
         sessionTerminal.show();
         return;
       }
-      const liveSession = liveMonitor.get(sessionId);
-      if (liveSession !== undefined && isCodexSession(liveSession)) {
-        await openCodexSession(liveSession, pinned);
-        return;
-      }
-      if (liveSession !== undefined && isAgySession(liveSession)) {
-        await openAgySession(liveSession, pinned);
+      if (cliSessionOf(sessionId) !== undefined) {
+        await openCliSession(sessionId, pinned);
         return;
       }
       if (pinned !== undefined && pinned.terminal === undefined && pinned.pending === undefined) {
@@ -814,7 +896,14 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
       }
     }),
     vscode.commands.registerCommand("overseer.suspendSession", async (clicked?: TreeNode | string) => {
-      await suspendSessionsAfterAsking(targetSessions(clicked));
+      const sessions = targetSessions(clicked);
+      const cliSessions = sessions.filter(({ sessionId }) => cliSessionOf(sessionId) !== undefined);
+      if (cliSessions.length > 0) {
+        await adoptCliSessions();
+      }
+      const otherCliSessions = runningSessionsHere(cliSessions);
+      cliSessions.filter((pinned) => !otherCliSessions.includes(pinned)).forEach(tellIfUntied);
+      await suspendSessionsAfterAsking(sessions, otherCliSessions);
     }),
     vscode.commands.registerCommand("overseer.compactSession", (clicked?: TreeNode | string) =>
       sendToIdleSessions(targetSessions(clicked), "/compact"),

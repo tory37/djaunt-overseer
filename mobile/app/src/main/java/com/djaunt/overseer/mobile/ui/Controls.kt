@@ -157,6 +157,7 @@ fun Action(
 fun Field(
     value: String, edit: (String) -> Unit, hint: String, modifier: Modifier = Modifier,
     lines: Int = 1, enabled: Boolean = true, singleLine: Boolean = lines == 1, secret: Boolean = false,
+    isExact: Boolean = false,
     onDone: (() -> Unit)? = null,
 ) {
     val colors = palette
@@ -165,7 +166,8 @@ fun Field(
         textStyle = type.body.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
         singleLine = singleLine, maxLines = lines, enabled = enabled,
         keyboardOptions = when {
-            secret -> KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+            // Only a password keyboard neither suggests nor learns.
+            secret || isExact -> KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
             onDone != null -> KeyboardOptions(imeAction = ImeAction.Done)
             else -> KeyboardOptions.Default
         },

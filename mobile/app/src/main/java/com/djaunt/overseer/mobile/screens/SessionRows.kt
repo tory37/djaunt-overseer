@@ -8,7 +8,7 @@ import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.api.TakeOverStage
 
-/** [status] is the workflow badge the user set in the sidebar. [context] and [model] are null while the computer doesn't know them. [groupId] is null in Ungrouped. With [needsAnswer], the chat has an ask the user can answer. */
+/** [status] is the workflow badge the user set in the sidebar. [context] and [model] are null while the computer doesn't know them. [groupId] is null in Ungrouped. With [needsAnswer], the chat has an ask the user can answer, and with [needsScreen] the session asks something only its screen shows. */
 data class SessionRow(
     val id: String,
     val title: String,
@@ -18,6 +18,7 @@ data class SessionRow(
     val state: SessionState,
     val isHosted: Boolean,
     val needsAnswer: Boolean = false,
+    val needsScreen: Boolean = false,
     val isCompacting: Boolean = false,
     val context: ContextUse? = null,
     val model: String? = null,
@@ -26,6 +27,8 @@ data class SessionRow(
 ) {
     val isSuspended: Boolean
         get() = state == SessionState.Suspended
+    val isAsking: Boolean
+        get() = needsAnswer || needsScreen
 
     private val isBeingTakenOver: Boolean
         get() = takeOver?.stage == TakeOverStage.Running
@@ -36,7 +39,7 @@ data class SessionRow(
     val canPrompt: Boolean
         get() = isHosted
     val canSwitchModel: Boolean
-        get() = isHosted && ai == Ai.Claude && state != SessionState.Working && !needsAnswer
+        get() = isHosted && ai == Ai.Claude && state != SessionState.Working && !isAsking
     val canStop: Boolean
         get() = isHosted && state == SessionState.Working
     val canSuspend: Boolean
@@ -75,6 +78,7 @@ fun sessionRowOf(session: PhoneSession) = SessionRow(
     state = session.state,
     isHosted = session.isHosted,
     needsAnswer = session.needsAnswer,
+    needsScreen = session.needsScreen,
     isCompacting = session.isCompacting,
     context = session.context,
     model = session.model,
@@ -89,7 +93,9 @@ fun sessionGroupsOf(
     needsTerminal: Set<String> = emptySet(),
     groups: List<PhoneGroup> = emptyList(),
 ): List<SessionGroup> {
-    val (waiting, others) = sessions.partition { it.needsAnswer || it.state == SessionState.Ready || it.sessionId in needsTerminal }
+    val (waiting, others) = sessions.partition {
+        it.needsAnswer || it.needsScreen || it.state == SessionState.Ready || it.sessionId in needsTerminal
+    }
     val needsYou = waiting.map { SessionGroupKind.NeedsYou to it }
     val placed = others.map { session ->
         val kind = session.group?.let { SessionGroupKind.Sidebar(it, session.groupId) } ?: SessionGroupKind.NotInSidebar

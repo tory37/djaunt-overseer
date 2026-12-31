@@ -109,6 +109,18 @@ class HostClient(private val router: HostRouter) {
 
         override suspend fun prompt(sessionId: String, request: PromptRequest) = act(sessionId, "prompt", body = bodyOf(request))
 
+        override suspend fun screen(sessionId: String): ShownScreen = get("/v1/sessions") {
+            addPathSegment(sessionId).addPathSegment("screen")
+        }
+
+        override suspend fun sendScreenInput(sessionId: String, request: ScreenInputRequest): ShownScreen {
+            val url = request("/v1/sessions") { addPathSegment(sessionId).addPathSegment("screen").addPathSegment("input") }
+            return http.exchange(url.post(bodyOf(request)).build()) { decode(it) }
+        }
+
+        override suspend fun reportTerminalStall(stage: TerminalStallStage) =
+            http.exchange(request("/v1/terminal-stall").post(bodyOf(TerminalStallRequest(stage))).build()) { }
+
         override suspend fun switchModel(sessionId: String, request: SwitchModelRequest) = act(sessionId, "model", body = bodyOf(request))
 
         override suspend fun uploadFile(name: String, open: () -> InputStream, onProgress: (Long) -> Unit): String {

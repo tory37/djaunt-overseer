@@ -243,12 +243,40 @@ function submit(prompt) {
   }
 }
 
-// As Claude asks before it starts in a folder for the first time: on No, and drawn again in place for each key.
+// As Claude and Codex ask before they start in a folder for the first time, drawn again in place for each key. Claude starts on No, Codex on yes.
 const asksForTrust = fs.existsSync(path.join(process.cwd(), ".untrusted"));
-let trustChoice = asksForTrust ? "no" : undefined;
+let trustChoice = asksForTrust ? (cli === "codex" ? "yes" : "no") : undefined;
 const trustWarning = asksForTrust ? fs.readFileSync(path.join(process.cwd(), ".untrusted"), "utf8").split("\n").filter(Boolean) : [];
 
+function drawCodexTrustQuestion() {
+  const choice = (name, text) => `${trustChoice === name ? "\u203a" : " "} ${text}`;
+  const meaning = [
+    "  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings",
+    "  can run code automatically, even without a model request. Continue only if you trust these files. Your trust",
+    "  decision will be saved.",
+  ];
+  const choices = [choice("yes", "1. Trust and continue"), choice("no", "2. Back to Agent Command Center")];
+  const lines = ["  Folder access", `  ${process.cwd()}`, "", ...meaning, "", ...trustWarning, ...choices, "", "  enter continue \u00b7 esc back \u00b7 ctrl+c quit"];
+  process.stdout.write(`\x1b[2J\x1b[H${lines.join("\r\n")}`);
+}
+
+// Codex names its chat only now, long after its launch.
+function startCodexChat() {
+  const now = new Date();
+  const hexTime = now.getTime().toString(16).padStart(12, "0");
+  const id = `${hexTime.slice(0, 8)}-${hexTime.slice(8)}-7a1b-8a1b-0a1b2c3d4e5f`;
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, "0"));
+  const directory = path.join(home, ".codex", "sessions", ...day);
+  fs.mkdirSync(directory, { recursive: true });
+  const record = { timestamp: now.toISOString(), type: "session_meta", payload: { id, cwd: process.cwd(), originator: "codex-tui" } };
+  fs.writeFileSync(path.join(directory, `rollout-${id}.jsonl`), `${JSON.stringify(record)}\n`);
+}
+
 function drawTrustQuestion() {
+  if (cli === "codex") {
+    drawCodexTrustQuestion();
+    return;
+  }
   const choice = (name, text) => ` ${trustChoice === name ? "\u276f" : " "} ${text}`;
   const lines = ["\u2500".repeat(40), " Trust this folder?", "", ` ${process.cwd()}`, "", " Files here can run code without asking. Learn more", "", ...trustWarning];
   const choices = [choice("no", "No, exit"), choice("yes", "Yes, I trust this folder"), "", " enter to confirm \u00b7 esc to cancel"];
@@ -267,6 +295,9 @@ function receiveTrustKey(typed) {
     trustChoice = undefined;
     process.stdout.write("\x1b[2J\x1b[H");
     begin();
+    if (cli === "codex" && firstPrompt !== "") {
+      startCodexChat();
+    }
   }
 }
 

@@ -62,6 +62,7 @@ class PhoneTest {
     private val create = SampleNewSession()
     private val signIn = SampleClaudeSignIn()
     private val groups = SampleGroups()
+    private val screen = SampleSessionScreen()
     private val shotImage = File.createTempFile("refund-flow", ".png").apply {
         deleteOnExit()
         PhoneTest::class.java.getResourceAsStream("/head.png")!!.use { input -> outputStream().use { input.copyTo(it) } }
@@ -75,7 +76,7 @@ class PhoneTest {
         ),
     )
     private val models = Models(SamplePcList(), sessions, groups, pairing, lock, update, notifications,
-        { chat }, { SampleTerminal() }, { create }, { usage }, { signIn }, { files })
+        { chat }, { SampleTerminal() }, { create }, { usage }, { signIn }, { files }, { screen })
     private var theme by mutableStateOf(OverseerTheme.Comic)
     private var scale by mutableFloatStateOf(1f)
     private var helmetPose: HelmetPose? = null
@@ -593,6 +594,59 @@ class PhoneTest {
         compose.onNode(hasSetTextAction()).performTextInput("Run the tests only.")
         shot("ask-deny-message")
     }
+
+    private fun sessionScreens(suffix: String) {
+        show()
+        for (design in listOf(OverseerTheme.Comic, OverseerTheme.Parchment)) {
+            shot("screen-home$suffix") {
+                theme = design
+                nav.go(Page.Home)
+                val rows = SampleData.sessions.map { it.copy(needsScreen = it.sessionId == "4") }
+                sessions.state.value = SampleData.sessionList.copy(groups = sessionGroupsOf(rows, emptySet()))
+            }
+            compose.onNodeWithText("Needs answer").assertExists()
+            assertEquals(HelmetPose.Waiting, helmetPose)
+            compose.runOnIdle {
+                chat.state.value = SampleData.chatWithScreen
+                nav.chat("8")
+            }
+            val states = mapOf(
+                "showing" to SampleData.screen, "loading" to SampleData.screenLoading, "sending" to SampleData.screenSending,
+                "changed" to SampleData.screenChanged, "unconfirmed" to SampleData.screenInputUnconfirmed,
+                "refused" to SampleData.screenInputRefused, "unreachable" to SampleData.screenUnreachable,
+                "host-old" to SampleData.screenHostTooOld,
+            )
+            states.forEach { (name, state) ->
+                shot("screen-$name$suffix") { screen.state.value = state }
+                if (state.content is ScreenContent.Showing) {
+                    val keys = listOf(hasContentDescription("Up"), hasContentDescription("Down"), hasText("Enter"), hasText("Esc"),
+                        hasContentDescription("Left"), hasContentDescription("Right"), hasText("Tab"), hasText("Space"))
+                    keys.forEach { key ->
+                        val node = compose.onNode(key).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                            .assertWidthIsAtLeast(48.dp).fetchSemanticsNode()
+                        assertEquals(node.size.width.toFloat(), node.boundsInRoot.width, 1f)
+                        assertEquals(node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+                    }
+                }
+            }
+            shot("screen-blocked$suffix") {
+                chat.state.value = SampleData.chatWithBlockedPrompt
+                screen.state.value = SampleData.screen
+            }
+            assertEquals(HelmetPose.Waiting, helmetPose)
+        }
+    }
+
+    @Test fun sessionScreensPortrait() = sessionScreens("")
+
+    @Test @Config(qualifiers = "w360dp-h800dp-port-mdpi")
+    fun sessionScreensDoubleText() {
+        scale = 2f
+        sessionScreens("-large")
+    }
+
+    @Test @Config(qualifiers = "w915dp-h412dp-land-mdpi")
+    fun sessionScreensLandscape() = sessionScreens("-landscape")
 
     @Test fun notificationSettings() {
         nav.go(Page.Settings)

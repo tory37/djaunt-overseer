@@ -21,7 +21,9 @@ import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.PhoneSession
 import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.PromptRequest
+import com.djaunt.overseer.mobile.api.ScreenInputRequest
 import com.djaunt.overseer.mobile.api.SessionState
+import com.djaunt.overseer.mobile.api.ShownScreen
 import com.djaunt.overseer.mobile.api.SignInCodeRequest
 import com.djaunt.overseer.mobile.api.SignInLink
 import com.djaunt.overseer.mobile.api.StartOptions
@@ -29,6 +31,7 @@ import com.djaunt.overseer.mobile.api.StartRequest
 import com.djaunt.overseer.mobile.api.SwitchModelRequest
 import com.djaunt.overseer.mobile.api.TakeOverCheck
 import com.djaunt.overseer.mobile.api.TakeOverRequest
+import com.djaunt.overseer.mobile.api.TerminalStallStage
 import com.djaunt.overseer.mobile.api.UsageReport
 import java.io.File
 import java.io.InputStream
@@ -67,6 +70,11 @@ class FakeHostApi : HostApi {
     val prompts = mutableListOf<PromptRequest>()
     val promptAnswers = ArrayDeque<Result<Unit>>()
     val modelRequests = mutableListOf<SwitchModelRequest>()
+    var screen: suspend () -> ShownScreen = { unanswered<ShownScreen>().getOrThrow() }
+    var screenReads = 0
+    var onScreenInput: suspend (ScreenInputRequest) -> ShownScreen = { unanswered<ShownScreen>().getOrThrow() }
+    val screenInputs = mutableListOf<ScreenInputRequest>()
+    val stalls = mutableListOf<TerminalStallStage>()
     val answers = mutableListOf<AnswerRequest>()
     val answerResults = ArrayDeque<Result<Unit>>()
     val uploads = mutableListOf<String>()
@@ -125,6 +133,21 @@ class FakeHostApi : HostApi {
     override suspend fun prompt(sessionId: String, request: PromptRequest) {
         prompts += request
         (promptAnswers.removeFirstOrNull() ?: unanswered()).getOrThrow()
+    }
+
+    override suspend fun screen(sessionId: String): ShownScreen {
+        screenReads += 1
+        return screen()
+    }
+
+    override suspend fun sendScreenInput(sessionId: String, request: ScreenInputRequest): ShownScreen {
+        screenInputs += request
+        return onScreenInput(request)
+    }
+
+    override suspend fun reportTerminalStall(stage: TerminalStallStage) {
+        stalls += stage
+        refused<Unit>(HostErrorCode.NotFound).getOrThrow()
     }
 
     override suspend fun switchModel(sessionId: String, request: SwitchModelRequest) {

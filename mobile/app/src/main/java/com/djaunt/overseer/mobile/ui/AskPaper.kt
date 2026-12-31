@@ -56,7 +56,7 @@ internal val PhoneAsk.Permission.incomplete get() = isCut || fields.any { it.isC
 private val PhoneAsk.Permission.plan get() = toolName == "ExitPlanMode"
 
 @Composable
-private fun RequestHeading(ask: PhoneAsk) {
+private fun RequestHeading(ask: PhoneAsk, aiName: String) {
     val permission = ask is PhoneAsk.Permission
     val label = when {
         ask is PhoneAsk.Question -> "Question"
@@ -72,7 +72,7 @@ private fun RequestHeading(ask: PhoneAsk) {
     },
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Glyph(if (permission) "shield" else "question", palette.accent)
-        Text("CLAUDE · " + label.uppercase(), color = palette.accent, style = type.label,
+        Text("$aiName · $label".uppercase(), color = palette.accent, style = type.label,
             fontWeight = FontWeight.Bold, letterSpacing = 0.06.em)
     }
 }
@@ -122,7 +122,7 @@ internal fun PermissionDetails(ask: PhoneAsk.Permission, confirm: Boolean = fals
 }
 
 @Composable
-internal fun AskPaper(card: AskCard, draft: AskDraft, online: Boolean) {
+internal fun AskPaper(card: AskCard, draft: AskDraft, aiName: String, online: Boolean) {
     val ask = card.ask
     val enabled = online && card.canDeny
     val depth = LocalDesign.current.shadowOffsetDp.dp
@@ -133,7 +133,7 @@ internal fun AskPaper(card: AskCard, draft: AskDraft, online: Boolean) {
         }.background(palette.surface, corner).border(1.dp, palette.line, corner).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        RequestHeading(ask)
+        RequestHeading(ask, aiName)
         val status = card.status
         val notice = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
         when (status) {

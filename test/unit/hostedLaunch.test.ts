@@ -19,17 +19,23 @@ import { resolveLoginShell } from "../../src/loginShell";
 import {
   adoptCliTerminals,
   attachHostedSession,
+  endOtherCliSession,
   findSessionTerminal,
+  followAdoptedLaunches,
   forgetHostFailure,
   isSessionRunningHere,
   killSession,
   matchTerminalsToSessions,
+  nextCliAdoptionRetryMs,
   replaceTakenOverTab,
   resumeSession,
   sendSlashCommand,
+  sessionIdOfTerminal,
   sessionKeyboard,
+  startNewCodexSession,
   startNewSession,
   suspendSession,
+  unpairedLaunchesThatMayRun,
 } from "../../src/terminals";
 import { fake, FakeTerminal, window } from "../fakes/vscode";
 
@@ -141,7 +147,9 @@ beforeEach(() => {
   fs.writeFileSync(standIn, STAND_IN_CLI);
   fs.mkdirSync(path.join(workDir, "bin"));
   fs.writeFileSync(path.join(workDir, ".bash_profile"), LOGIN_PROFILE);
-  fs.writeFileSync(path.join(workDir, "bin", "claude"), `#!/bin/sh\nexec "${posix(process.execPath)}" "${posix(standIn)}" "${posix(cliLog)}" "$@"\n`);
+  for (const cli of ["claude", "codex"]) {
+    fs.writeFileSync(path.join(workDir, "bin", cli), `#!/bin/sh\nexec "${posix(process.execPath)}" "${posix(standIn)}" "${posix(cliLog)}" "$@"\n`);
+  }
   vi.stubEnv(HOST_DIR_ENV_VAR, hostDirectory);
   vi.stubEnv("HOME", workDir);
   fake.settings.set("overseer.mobile.enabled", true);
@@ -264,14 +272,90 @@ describe.runIf(CAN_RUN_HOST)("with the switch on and a running host", { timeout:
 
   it("pairs a Codex launch whose window is gone, and then runs it under its real id", async () => {
     const launchId = "codex-launch-1";
-    await askHost({ type: "start", launch: { ...standInLaunch(), sessionId: launchId, cli: "codex" } });
-    await refreshHostedSessions();
-    const startedHex = Date.now().toString(16).padStart(12, "0");
-    const codexId = `${startedHex.slice(0, 8)}-${startedHex.slice(8)}-7000-8000-000000000000`;
+    const codexId = await chatOfAnsweredCodexLaunch(launchId);
     adoptCliTerminals([{ sessionId: codexId, kind: "codex", cwd: workDir } as never]);
     await matchTerminalsToSessions(new Map(), {});
     expect(await readHostedSessions(hostDirectory)).toEqual([expect.objectContaining({ sessionId: codexId, launchId })]);
     expect(isSessionRunningHere(codexId)).toBe(true);
+  });
+
+  const codexIdAt = (atMs: number): string => {
+    const hexTime = atMs.toString(16).padStart(12, "0");
+    return `${hexTime.slice(0, 8)}-${hexTime.slice(8)}-7000-8000-000000000000`;
+  };
+
+  async function hostCodexLaunch(launchId: string): Promise<void> {
+    await askHost({ type: "start", launch: { ...standInLaunch(), sessionId: launchId, cli: "codex" } });
+    await refreshHostedSessions();
+  }
+
+  // The clocks of two processes can differ by some milliseconds.
+  async function chatOfAnsweredCodexLaunch(launchId: string): Promise<string> {
+    const program = "process.stdout.write('Trust this folder? Codex can read files here. enter continue \u00b7 esc back'); setInterval(() => {}, 1000)";
+    await askHost({ type: "start", launch: { ...standInLaunch(), args: ["-e", program], sessionId: launchId, cli: "codex" } });
+    await waitUntil(async () => (await readHostedSessions(hostDirectory))[0].trustAskedAtMs !== undefined, "the trust question");
+    await askHost({ type: "type", sessionId: launchId, data: "\r" });
+    await refreshHostedSessions();
+    return codexIdAt(Date.now() + 100);
+  }
+
+  it("shows the hosted program that runs a Codex chat, and starts no second one", async () => {
+    const codexId = await chatOfAnsweredCodexLaunch("codex-launch-2");
+    adoptCliTerminals([{ sessionId: codexId, kind: "codex", cwd: workDir } as never]);
+    await followAdoptedLaunches();
+    expect(await attachHostedSession(codexId, "Codex work", LOG)).toBeDefined();
+    expect(createdTabs()[0].shellArgs).toEqual(expect.arrayContaining(["tab", codexId]));
+    expect(await readHostedSessions(hostDirectory)).toHaveLength(1);
+  });
+
+  it("names a hosted launch that may run a chat it could not be tied to, and knows when it was answered", async () => {
+    await hostCodexLaunch("codex-launch-3");
+    const chat = { sessionId: codexIdAt(Date.now() + 5 * 60_000), kind: "codex", cwd: workDir };
+    adoptCliTerminals([chat as never]);
+    expect(unpairedLaunchesThatMayRun(chat as never)).toEqual(["codex-launch-3"]);
+    expect(unpairedLaunchesThatMayRun({ ...chat, cwd: path.join(workDir, "other") } as never)).toEqual([]);
+    expect(unpairedLaunchesThatMayRun({ ...chat, kind: "antigravity" } as never)).toEqual([]);
+    for (const data of ["words", "\r", "2"]) {
+      await askHost({ type: "type", sessionId: "codex-launch-3", data });
+    }
+    const [{ answeredAtMs }] = await readHostedSessions(hostDirectory);
+    expect(answeredAtMs).toHaveLength(2);
+    expect(Math.abs(Date.now() - answeredAtMs![1])).toBeLessThan(10_000);
+  });
+
+  it("follows a launch that another window paired first, and keeps the group and name it was given here", async () => {
+    const tab = startNewCodexSession(workDir, "user:work", "Plan the week", LOG);
+    await waitUntil(async () => (await readHostedSessions(hostDirectory)).length === 1, "the launch");
+    const [{ launchId }] = await readHostedSessions(hostDirectory);
+    const codexId = codexIdAt(Date.now());
+    await askHost({ type: "rename", sessionId: launchId, newSessionId: codexId });
+    await refreshHostedSessions();
+    const chat = { sessionId: codexId, kind: "codex", cwd: workDir };
+    expect(adoptCliTerminals([chat as never])).toEqual([{ sessionId: codexId, groupRef: "user:work", sessionName: "Plan the week" }]);
+    expect(sessionIdOfTerminal(tab)).toBe(codexId);
+    expect(unpairedLaunchesThatMayRun({ ...chat, sessionId: codexIdAt(Date.now() + 60_000) } as never)).toEqual([]);
+    expect(adoptCliTerminals([chat as never])).toEqual([]);
+  });
+
+  it("ties a chat to a launch only once the host knows that the launch asks nothing", async () => {
+    startNewCodexSession(workDir, undefined, undefined, LOG);
+    const chat = { sessionId: codexIdAt(Date.now() + 1), kind: "codex", cwd: workDir } as never;
+    expect(adoptCliTerminals([chat])).toEqual([]);
+    expect(nextCliAdoptionRetryMs()).toBeGreaterThan(Date.now());
+    await waitUntil(() => startedClis().length > 0, "the CLI to start");
+    await refreshHostedSessions();
+    expect(adoptCliTerminals([chat])).toEqual([]);
+    expect(nextCliAdoptionRetryMs()).toBeGreaterThan(Date.now());
+  });
+
+  it("ends only the program of a Codex session, without typing into it", async () => {
+    const codexId = await chatOfAnsweredCodexLaunch("codex-launch-4");
+    await askHost({ type: "start", launch: standInLaunch() });
+    adoptCliTerminals([{ sessionId: codexId, kind: "codex", cwd: workDir } as never]);
+    expect(await endOtherCliSession(codexId, "Codex work")).toBe(true);
+    expect((await readHostedSessions(hostDirectory)).map(({ sessionId }) => sessionId)).toEqual([SESSION_ID]);
+    expect(await endOtherCliSession("5a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f", "Outside")).toBe(false);
+    expect(await readHostedSessions(hostDirectory)).toHaveLength(1);
   });
 
   it("follows /clear in a session with no tab, so its old transcript can be resumed on its own", async () => {

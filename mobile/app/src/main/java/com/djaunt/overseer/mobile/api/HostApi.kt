@@ -20,6 +20,15 @@ interface HostApi {
 
     suspend fun prompt(sessionId: String, request: PromptRequest)
 
+    /** What a hosted session's terminal shows now. */
+    suspend fun screen(sessionId: String): ShownScreen
+
+    /** Answers with the screen after the input, which can take some seconds. */
+    suspend fun sendScreenInput(sessionId: String, request: ScreenInputRequest): ShownScreen
+
+    /** For the computer's log. */
+    suspend fun reportTerminalStall(stage: TerminalStallStage)
+
     /** Switches this session only, which can take some seconds. */
     suspend fun switchModel(sessionId: String, request: SwitchModelRequest)
 

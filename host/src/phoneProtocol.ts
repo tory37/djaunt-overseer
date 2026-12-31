@@ -35,6 +35,7 @@ export type PhoneErrorCode =
   | "notHosted"
   | "notRunning"
   | "pairingRefused"
+  | "screenChanged"
   | "signInFailed"
   | "takeOverStarted"
   | "tooLarge"
@@ -68,6 +69,7 @@ const STATUS_BY_ERROR_CODE: Record<PhoneErrorCode, number> = {
   notHosted: 409,
   notRunning: 409,
   pairingRefused: 403,
+  screenChanged: 409,
   signInFailed: 409,
   takeOverStarted: 409,
   tooLarge: 413,
@@ -106,6 +108,8 @@ export interface PhoneSession {
   state: SessionState;
   isHosted: boolean;
   needsAnswer?: true;
+  // It waits for something that only its screen shows.
+  needsScreen?: true;
   isCompacting?: true;
   // Missing while the AI hasn't said it.
   context?: ContextUse;
@@ -149,6 +153,12 @@ export interface TakeOverCheck {
   reason: string | null;
   activity: TakeOverActivity;
   backgroundWork: BackgroundWork | null;
+}
+
+// What the terminal shows now, without its colors. The id is the same for the same text.
+export interface ShownScreen {
+  screenId: string;
+  text: string;
 }
 
 export type PhoneAsk = { askId: string; sessionId: string; askedAtMs: number } & AskContent;

@@ -24,6 +24,7 @@ import { PhoneServer } from "./phoneServer";
 import { PhoneSessions } from "./phoneSessions";
 import { PhoneUploads } from "./phoneUploads";
 import { CompactionWatch, ContextReader, ModelReader } from "./sessionActivity";
+import { ScreenNeeds } from "./screenNeeds";
 import { SessionRemovals } from "./sessionRemovals";
 import { SidebarGroups } from "./sidebarGroups";
 import { AskContent, GroupEdit, HostedSession, HostStatus, PairingOffer, SidebarSnapshot, TakeOverNotice } from "./protocol";
@@ -43,6 +44,9 @@ const CHECKS_SKIPPED_WITHOUT_PHONE = 10;
 const CHECKS_SKIPPED_BEFORE_NOTICE = 3;
 // Claude can rest for a moment between two parts of its work.
 const FINISHED_REST_MS = 5_000;
+const SCREEN_START_LIMIT_MS = 10_000;
+const SCREEN_REST_MS = 5_000;
+const SCREEN_ASK_LIMIT_MS = 4_000;
 const USAGE_CHECK_MS = 60_000;
 const PHONE_RETURN_MS = 10_000;
 const ASK_REMINDER_MS = 10 * 60_000;
@@ -78,6 +82,9 @@ export interface PhoneServiceOptions {
   pushSender?: PushSender;
   maxSentFileBytes?: number;
   finishedRestMs: number;
+  screenStartLimitMs: number;
+  screenRestMs: number;
+  screenAskLimitMs: number;
   nowMs: () => number;
   log: (message: string) => void;
 }
@@ -114,6 +121,9 @@ export function phoneServiceOptions(): Omit<PhoneServiceOptions, "directory" | "
     takeOverStartLimitMs: TAKE_OVER_START_LIMIT_MS,
     claudeSignInProgram: async () => ({ file: await resolveCliBinary(CLAUDE_BINARY_NAME), args: ["auth", "login"] }),
     finishedRestMs: FINISHED_REST_MS,
+    screenStartLimitMs: SCREEN_START_LIMIT_MS,
+    screenRestMs: SCREEN_REST_MS,
+    screenAskLimitMs: SCREEN_ASK_LIMIT_MS,
     nowMs: Date.now,
   };
 }
@@ -140,6 +150,7 @@ export class PhoneService implements PhoneAccess {
   private readonly notices: PhoneNotices;
   private readonly signIn: ClaudeSignIn;
   private readonly trustQuestions: TrustQuestions;
+  private readonly screenNeeds: ScreenNeeds;
   private snapshot: PublishedSnapshot | undefined;
   private link: TailnetLink | undefined;
   private server: PhoneServer | undefined;
@@ -185,12 +196,33 @@ export class PhoneService implements PhoneAccess {
     this.trustQuestions = new TrustQuestions({
       hostedSessions: () => host.hostedSessions(),
       sessionOf: (sessionId) => host.sessionOf(sessionId),
-      hasClaudeStarted: (hosted) => this.watch.statusOf(this.watch.currentIdOf(hosted)) !== undefined,
+      hasStarted: (hosted) => {
+        const currentId = this.watch.currentIdOf(hosted);
+        return hosted.cli === "codex" ? !isCliLaunchId(currentId) : this.watch.statusOf(currentId) !== undefined;
+      },
       isInFront: (session) => host.isInFront(session),
       hold: (session, content) => this.holdAsk(session, content),
+      inTurn: (session, work) => this.sessions.inTurn(session, work),
       log: options.log,
     });
     const transcripts = new TranscriptFiles(homes);
+    this.screenNeeds = new ScreenNeeds({
+      hostedSessions: () => host.hostedSessions(),
+      sessionOf: (sessionId) => host.sessionOf(sessionId),
+      hasChatStarted: async (hosted) => {
+        const currentId = this.watch.currentIdOf(hosted);
+        const ai = isPhoneAi(hosted.cli) ? hosted.cli : "claude";
+        return this.watch.statusOf(currentId) === "busy" || (await transcripts.find(ai, currentId)) !== undefined;
+      },
+      mayHaveChat: (hosted) => this.watch.mayHaveChat(hosted),
+      isAskingInTerminal: (hosted) => this.watch.isAsking(this.watch.currentIdOf(hosted)),
+      isAnswerPending: (session) => this.asks.isWaiting(session),
+      isInFront: (session) => host.isInFront(session),
+      startLimitMs: options.screenStartLimitMs,
+      restMs: options.screenRestMs,
+      askLimitMs: options.screenAskLimitMs,
+      onNeeded: (hosted) => this.noteScreenNeeded(this.watch.currentIdOf(hosted)),
+    });
     this.contexts = new ContextReader(homes, transcripts);
     this.models = new ModelReader(homes.claude);
     this.compactions = new CompactionWatch(homes.claude);
@@ -211,6 +243,7 @@ export class PhoneService implements PhoneAccess {
       host,
       asks: this.asks,
       watch: this.watch,
+      screenNeeds: this.screenNeeds,
       contexts: this.contexts,
       models: this.models,
       compactions: this.compactions,
@@ -459,6 +492,7 @@ export class PhoneService implements PhoneAccess {
       onLive: () => this.checkUsage(),
       markSeen: (sessionId) => this.watch.markSeen(sessionId),
       onPaired: () => this.refresh(),
+      log: this.options.log,
       logFailure: (error) => this.logFailure(error),
     });
   }
@@ -480,6 +514,7 @@ export class PhoneService implements PhoneAccess {
     this.skippedChecks = 0;
     await this.checkActivity();
     await this.trustQuestions.check().catch((error: Error) => this.options.log(`the trust check failed: ${error.name}`));
+    await this.screenNeeds.check().catch((error: Error) => this.options.log(`the screen check failed: ${error.name}`));
     this.pushSessions();
     this.notifyFinished();
   }
@@ -504,6 +539,13 @@ export class PhoneService implements PhoneAccess {
     }
     const finished = this.sessions.list().filter(({ sessionId, isHosted, needsAnswer }) => finishedIds.includes(sessionId) && isHosted && !needsAnswer);
     finished.forEach(({ sessionId }) => void this.notify("finished", sessionId));
+  }
+
+  private noteScreenNeeded(sessionId: string): void {
+    this.options.log(`session ${sessionId}: it waits for something that only its screen shows`);
+    if ((this.server?.liveCount ?? 0) === 0) {
+      void this.notify("needsAnswer", sessionId);
+    }
   }
 
   private async notify(kind: "needsAnswer" | "finished", sessionId: string): Promise<boolean> {

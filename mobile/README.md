@@ -63,14 +63,15 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | New session | `NewSessionScreenModel`, `screens/NewSession.kt` | `newSession()` | `options`, `folders`, `projects`, `places`, `newFolder`, `groups`, `groupId`, `ais`, `claudeModels`, `modelAlias`, `commands`, the form, `canStart`, `start` | `loadOptions`, `chooseFolder`, `makeFolderIn`, `setFolderName`, `chooseGroup`, `chooseAi`, `chooseModel`, `setName`, `setPrompt`, `start` | `SampleNewSession` |
 | Sign in to Claude | `ClaudeSignInScreenModel`, `screens/ClaudeSignIn.kt` | `claudeSignIn()` | `GettingLink`, `NeedsCode`, `Checking`, `Done`, `Failed` | `start`, `submit` | `SampleClaudeSignIn` |
 | Session files | `SessionFilesScreenModel`, `screens/SessionFiles.kt` | `sessionFiles(sessionId)` | `folder: StateFlow<FolderState>` (`listing`, `isLoading`, `failure`, `filter`, `shownEntries`), `viewer: StateFlow<FileViewerState>` (`file`, `content`) | `showFolder(dir)`, `reloadFolder`, `goUp`, `filter`, `open(file)`, `retryFile`, `localCopy(file)`, `newestCopy(path)` | `SampleSessionFiles` |
-| Terminal | `TerminalScreenModel`, `screens/Terminal.kt` | `terminal(sessionId)` | `status: StateFlow<TerminalStatus>`, `output: Flow<TerminalOutput>` | `attach(cols, rows)`, `resize`, `type`, `press(TerminalKey)`, `detach` | `SampleTerminal` |
+| Terminal | `TerminalScreenModel`, `screens/Terminal.kt` | `terminal(sessionId)` | `status: StateFlow<TerminalStatus>`, `output: Flow<TerminalOutput>` | `attach(cols, rows)`, `resize`, `type`, `press(TerminalKey)`, `detach`, `reportStall` | `SampleTerminal` |
+| Session screen | `SessionScreenModel`, `screens/SessionScreen.kt` | `sessionScreen(sessionId)` | `content`: `Loading`, `Showing(text)`, `Failed(failure)`; `isSending`, `notice`, `canType` | `show`, `hide`, `press(ScreenKey)`, `type(text)`, `refresh` | `SampleSessionScreen` |
 | Usage limits | `UsageScreenModel`, `screens/Usage.kt` | `usage()` | `status`, `cards: List<UsageCard>`, `isRefreshing`, `refreshFailure` | `refresh`, `dismissRefreshFailure` | `SampleUsage` |
 | Updates | `UpdateScreenModel`, `update/AppUpdater.kt` | `updater` | `installedVersionName`, `available`, `isOffered`, `isChecking`, `checkResult`, `install` | `checkNow`, `dismissCheckResult`, `notNow`, `install`, `cancelDownload` | `SampleUpdates` |
 | Notifications | `NotificationsScreenModel`, `notices/Notifications.kt` | `notifications` | `isAvailable`, `isEnabled`, `isAllowed`, `setup`, `test` | `setEnabled`, `checkAllowed`, `sendTest`, `dismissTest` | `SampleNotifications` |
 | App lock | `AppLockScreenModel`, `lock/AppLock.kt` | `appLock` | `isEnabled`, `gate`, `canAsk` | `setEnabled`, `unlock(ownerCheck)` | `SampleAppLock` |
 | Theme | `ThemeChoice`, `theme/ThemeChoice.kt` | `theme` | `current: StateFlow<OverseerTheme>` | `choose(theme)` | none: use `OverseerTheme` |
 
-`chat`, `newSession`, `claudeSignIn`, `terminal`, `sessionFiles` and `usage` return null when the selected computer has to be paired again. Check `PcListState.selected` and its `needsPairing` first. Create them in a view model store because they start work at once.
+`chat`, `newSession`, `claudeSignIn`, `terminal`, `sessionScreen`, `sessionFiles` and `usage` return null when the selected computer has to be paired again. Check `PcListState.selected` and its `needsPairing` first. Create them in a view model store because they start work at once.
 
 ## What each state means
 
@@ -86,14 +87,14 @@ Check camera permission, QR focus, PIN and biometric prompts, installer permissi
 | `Refused(code, message)` | `message` is written for the user. | |
 
 - **List:** `NoPc`, `Loading`, `Empty`, `Showing`, `Unavailable(failure, isRetrying)`. While unavailable, `groups` keeps the last known list and `lastOnlineAtMs` its age.
-- **Groups:** `SessionGroupKind` is `NeedsYou` (sessions with `needsAnswer`, ready sessions and hosted sessions with a blocked prompt on this PC), `Sidebar(title, groupId)` or `NotInSidebar`. They come in display order. Only the user's own groups have an ID.
-- **Needs answer:** `SessionRow.needsAnswer` means the chat has an ask. It is separate from `state`, and from `needsTerminal`, which only the terminal can solve.
+- **Groups:** `SessionGroupKind` is `NeedsYou` (sessions with `needsAnswer` or `needsScreen`, ready sessions and hosted sessions with a blocked prompt on this PC), `Sidebar(title, groupId)` or `NotInSidebar`. They come in display order. Only the user's own groups have an ID.
+- **Needs answer:** `SessionRow.needsAnswer` means the chat has an ask. It is separate from `state`, and from `needsScreen` and `needsTerminal`, which the session screen solves.
 - **Rows:** use the `can...` flags of `SessionRow` for buttons. `isReadOnly` marks a session that runs outside the host.
 - **Model:** `SessionRow.model` is what a Claude chat runs on now, such as "Opus 5.6". `switchModel` changes that chat only, while `canSwitchModel`. A new Claude session can start on `modelAlias`. `ui/ModelPicker.kt` draws both.
 - **Take over:** for a read-only session, `checkTakeOver` loads `takeOverAdvice`: what would be lost, or why it can't be done. `SessionRow.takeOver` then says `Waiting`, `Running` or `Failed`. A failed one can leave the session suspended, so show its message beside Resume too. `ui/TakeOver.kt` draws the footer and the sheet. Samples: `chatReadOnly...` and `chatTakeOver...`.
 - **Chat:** `Loading`, `Empty`, `Showing`, `SessionGone`, `Unavailable(failure)`. Once loaded, the chat stays and `connectionFailure` reports a drop.
 - **Chat items:** `FromUser`, `FromAi` (Markdown), `Notice`, `ToolUse`. Use `key` as the list key.
-- **Outgoing prompts:** draw `outgoing` below the chat as `Sending`, `Sent` or `Failed`. A sent prompt with `isQueued` says **Queued** until the AI reads it. With `needsTerminal`, the session asks something that only its terminal can answer.
+- **Outgoing prompts:** draw `outgoing` below the chat as `Sending`, `Sent` or `Failed`. A sent prompt with `isQueued` says **Queued** until the AI reads it. With `needsTerminal`, the session asks something first, so the chat shows its screen.
 
 ### Groups
 
@@ -123,7 +124,7 @@ The link survives rotation and a trip to the browser. Rotation clears the code f
 
 ### Asks: permission requests and questions
 
-`ChatState.asks` has a card for each thing Claude waits for in this session (`connection/AskDesk.kt`). `AskCard.ask` is a `PhoneAsk.Permission`, `PhoneAsk.Question` or `PhoneAsk.Unknown`. Codex and Antigravity never have one.
+`ChatState.asks` has a card for each thing Claude waits for in this session (`connection/AskDesk.kt`). `AskCard.ask` is a `PhoneAsk.Permission`, `PhoneAsk.Question` or `PhoneAsk.Unknown`. Codex has one only for trusting a folder, and Antigravity never does.
 
 | Mock state | `AskCard.status` | Sample | Show |
 | --- | --- | --- | --- |
@@ -145,6 +146,36 @@ Home groups sessions that need an answer under **Needs you**. The helmet faces f
 - **Offline.** The last requests stay visible. Answering is disabled during an outage or while sending. A closed card leaves after 15 seconds or when dismissed with Back to chat.
 
 `AskUiTest` exercises the safety gates and draft handling with a recording screen model. `PhoneTest` captures the Comic states and six-theme reviews in portrait, landscape and at 200% text. On a phone, check TalkBack announcements and reading order, rotation with the keyboard open, insets, and the live helmet transition.
+
+### Session screen
+
+Some questions show only in a session's terminal, such as the sandbox setup of Codex. The host sends that screen as text and takes keys for it, so `ui/SessionScreenPanel.kt` can answer them without a web view.
+
+It shows in two places:
+
+- **Chat:** below the messages, while the session `needsScreen` or a prompt failed because the session asks something (`ChatState.offersScreen`). Only `needsScreen` gets the heading **Needs an answer**, because a failed prompt stays after its question is answered. **Open terminal** stays below it. An open ask hides the panel, because the host types nothing until the ask is answered.
+- **Terminal:** in place of a terminal view that closed or didn't load, with **Retry** above it.
+
+| State | Sample | Show |
+| --- | --- | --- |
+| Loading | `screenLoading` | That it loads |
+| Showing | `screen` | `text` in monospace, never wrapped, as plain text. The keys, and a field with **Type**, which doesn't press Enter. |
+| Sending | `screenSending` | Keys and **Type** off, until the PC answers |
+| Changed | `screenChanged` | That nothing was typed. The new screen shows already. |
+| Not confirmed | `screenInputUnconfirmed` | That the input may have arrived |
+| Refused | `screenInputRefused` | The PC's reason |
+| Unreachable | `screenUnreachable` | The reason and Retry |
+| Older PC | `screenHostTooOld` | To update Overseer on the PC. The terminal is still offered. |
+
+- The panel calls `show` and `hide` itself. The screen is read every 1.5 seconds between them, only while the PC is online.
+- An input carries the id of the screen that the user saw. It goes out once and is never kept for later. `press` and `type` return false when it went nowhere.
+- For 500 ms after a read brought another screen, an input is not sent and the notice says that the screen changed. After the user's own Enter, Esc, Space or text brought it, the same holds for those inputs, so a double tap can't answer the next question. Arrows and Tab stay quick.
+- The text stays at its end when the user was there. TalkBack hears of a new screen once it has stood still for 3 seconds.
+- The text and the input can hold secrets. Never log or save them, and never use `rememberSaveable` for the field. Its `ScreenDraft` lives above the chat's list, and its keyboard neither corrects nor learns.
+
+The terminal opens its page again once by itself when it gets stuck for 8 seconds. Each time it tells the PC's log which step never came: `page`, `size` or `draw`.
+
+`SessionScreenTest` and `SessionScreenUiTest` cover the rules. `PhoneTest` records `*-screen-*.png`. On a phone, answer a real question, and check the keyboard, TalkBack and both scroll directions.
 
 ### Files for a prompt
 

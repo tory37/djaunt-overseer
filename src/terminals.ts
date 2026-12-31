@@ -16,8 +16,8 @@ import { AGY_BINARY_NAME, CLAUDE_BINARY_NAME, CODEX_BINARY_NAME } from "./aiChoi
 import { nextAgyFolderWaitEndMs, pairAgyLaunches, resumeAgyCommand } from "./agyLaunch";
 import { isAgySession } from "./agyTranscript";
 import { isNonClaudeSession } from "./cliSessions";
-import { NEW_CODEX_SESSION_COMMAND, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
-import { CliLaunch } from "./launchPairing";
+import { codexSessionStartMs, NEW_CODEX_SESSION_COMMAND, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
+import { CliLaunch, LaunchFacts, launchesThatMayRun, launchFactsOf } from "./launchPairing";
 import { HostedSession } from "../host/src/protocol";
 import { HOST_DIR_ENV_VAR, hostDir } from "../host/src/hostEndpoint";
 import { askHost, endHostedSession, hostedSession, hostedSessions, refreshHostedSessions, renameHostedSession } from "./hostedSessions";
@@ -40,6 +40,7 @@ const SUBMIT_KEY = "\r";
 const SUBMIT_DELAY_MS = 200;
 const HOSTED_EXIT_POLL_MS = 200;
 const TERMINAL_PID_WAIT_MS = 1_000;
+const STARTING_LAUNCH_RETRY_MS = 2_000;
 const TERMINAL_ICON_COLOR_ID = "overseer.terminalIcon";
 
 // Terminals revived after a window reload can lose their env, so they are matched to sessions by pid instead.
@@ -183,35 +184,66 @@ export function startNewAgySession(
 function unadoptedHostedLaunches(): PendingCliLaunch[] {
   return hostedSessions()
     .filter(({ sessionId }) => isCliLaunchId(sessionId) && !pendingCliLaunches.has(sessionId) && otherCliSessionIdOf(sessionId) === undefined)
-    .map(({ sessionId, cli, name, cwd, startedAtMs }) => ({
-      launchId: sessionId,
-      cliName: cli ?? "",
-      cwd,
-      launchedAtMs: startedAtMs,
+    .map((hosted) => ({
+      launchId: hosted.sessionId,
+      cliName: hosted.cli ?? "",
+      cwd: hosted.cwd,
+      launchedAtMs: hosted.startedAtMs,
+      ...launchFactsOf(hosted),
       groupRef: undefined,
-      sessionName: name,
+      sessionName: hosted.name,
     }));
 }
 
+function factsOfWindowLaunch(launchId: string): LaunchFacts {
+  const hosted = hostedSession(launchId);
+  if (hosted !== undefined) {
+    return launchFactsOf(hosted);
+  }
+  const launchTab = findSessionTerminal(launchId);
+  const isHostYetToTell = hostStarts.has(launchId) || (launchTab !== undefined && isHostViewer(launchTab));
+  return isHostYetToTell ? { answeredAtMs: [], isStarting: true } : {};
+}
+
+function unpairedLaunches(cliName: string): PendingCliLaunch[] {
+  const windowLaunches = [...pendingCliLaunches.values()].map((launch) => ({ ...launch, ...factsOfWindowLaunch(launch.launchId) }));
+  return [...windowLaunches, ...unadoptedHostedLaunches()].filter((launch) => launch.cliName === cliName);
+}
+
+// The launch ids of programs that may already run this session, though Overseer could not tie them to it for sure.
+export function unpairedLaunchesThatMayRun(liveSession: LiveSession): string[] {
+  const cliName = isCodexSession(liveSession) ? CODEX_BINARY_NAME : AGY_BINARY_NAME;
+  const startedAtMs = isCodexSession(liveSession) ? codexSessionStartMs(liveSession.sessionId) : liveSession.startedAtMs;
+  return launchesThatMayRun(unpairedLaunches(cliName), { ...liveSession, startedAtMs }).map(({ launchId }) => launchId);
+}
+
+// Another window can tie a launch of this one to its chat first, and the host then knows it by the chat's id.
+function launchesPairedElsewhere(): { launch: PendingCliLaunch; session: { sessionId: string } }[] {
+  return hostedSessions().flatMap(({ launchId, sessionId }) => {
+    const launch = pendingCliLaunches.get(launchId);
+    return launch === undefined || launchId === sessionId ? [] : [{ launch, session: { sessionId } }];
+  });
+}
+
 export function adoptCliTerminals(liveSessions: LiveSession[]): AdoptedCliLaunch[] {
+  const adoptedSessionIdsByLaunchId: Record<string, string> = {};
+  const adoptedLaunches: AdoptedCliLaunch[] = [];
+  const adopt = ({ launch, session: { sessionId } }: { launch: PendingCliLaunch; session: { sessionId: string } }): void => {
+    adoptedCliSessionIds.set(launch.launchId, sessionId);
+    pendingCliLaunches.delete(launch.launchId);
+    adoptedSessionIdsByLaunchId[launch.launchId] = sessionId;
+    adoptedLaunches.push({ sessionId, groupRef: launch.groupRef, sessionName: launch.sessionName });
+  };
+  launchesPairedElsewhere().forEach(adopt);
   for (const launchId of [...pendingCliLaunches.keys()].filter((pendingId) => !isSessionRunningHere(pendingId))) {
     pendingCliLaunches.delete(launchId);
   }
   const unclaimedSessions = liveSessions.filter((liveSession) => !isSessionRunningHere(liveSession.sessionId));
-  const launches = [...pendingCliLaunches.values(), ...unadoptedHostedLaunches()];
-  const launchesOf = (cliName: string) => launches.filter((launch) => launch.cliName === cliName);
-  const codexPairs = pairCodexLaunches(launchesOf(CODEX_BINARY_NAME), unclaimedSessions.filter(isCodexSession)).map(
+  const codexPairs = pairCodexLaunches(unpairedLaunches(CODEX_BINARY_NAME), unclaimedSessions.filter(isCodexSession)).map(
     ({ launch, codexSession }) => ({ launch, session: codexSession }),
   );
-  const agyPairs = pairAgyLaunches(launchesOf(AGY_BINARY_NAME), unclaimedSessions.filter(isAgySession));
-  const adoptedSessionIdsByLaunchId: Record<string, string> = {};
-  const adoptedLaunches: AdoptedCliLaunch[] = [];
-  for (const { launch, session } of [...codexPairs, ...agyPairs]) {
-    adoptedCliSessionIds.set(launch.launchId, session.sessionId);
-    pendingCliLaunches.delete(launch.launchId);
-    adoptedSessionIdsByLaunchId[launch.launchId] = session.sessionId;
-    adoptedLaunches.push({ sessionId: session.sessionId, groupRef: launch.groupRef, sessionName: launch.sessionName });
-  }
+  const agyPairs = pairAgyLaunches(unpairedLaunches(AGY_BINARY_NAME), unclaimedSessions.filter(isAgySession));
+  [...codexPairs, ...agyPairs].forEach(adopt);
   if (adoptedLaunches.length > 0) {
     void persistCliAdoptions(adoptedSessionIdsByLaunchId);
   }
@@ -220,7 +252,10 @@ export function adoptCliTerminals(liveSessions: LiveSession[]): AdoptedCliLaunch
 
 export function nextCliAdoptionRetryMs(): number | undefined {
   const agyLaunches = [...pendingCliLaunches.values()].filter((launch) => launch.cliName === AGY_BINARY_NAME);
-  return nextAgyFolderWaitEndMs(agyLaunches);
+  const isAnyStarting = unpairedLaunches(CODEX_BINARY_NAME).some(({ isStarting }) => isStarting);
+  const retriesAtMs = [nextAgyFolderWaitEndMs(agyLaunches), isAnyStarting ? Date.now() + STARTING_LAUNCH_RETRY_MS : undefined];
+  const plannedAtMs = retriesAtMs.filter((atMs) => atMs !== undefined);
+  return plannedAtMs.length === 0 ? undefined : Math.min(...plannedAtMs);
 }
 
 export function findSessionTerminal(sessionId: string): vscode.Terminal | undefined {
@@ -265,7 +300,17 @@ export async function checkTabsAndHost(): Promise<boolean> {
 }
 
 export function isSessionHosted(sessionId: string): boolean {
-  return hostedSession(sessionId) !== undefined || hostStarts.has(sessionId);
+  return hostedEntryOf(sessionId) !== undefined || hostStarts.has(sessionId);
+}
+
+// The host keeps the launch id of an adopted session for as long as it can't be renamed.
+function hostedEntryOf(sessionId: string): HostedSession | undefined {
+  return hostedSession(sessionId) ?? hostedSessions().find((hosted) => isCliLaunchId(hosted.sessionId) && otherCliSessionIdOf(hosted.sessionId) === sessionId);
+}
+
+// Its program runs in the host, so closing the tab ends nothing.
+function isHostViewer(terminal: vscode.Terminal): boolean {
+  return (terminal.creationOptions as vscode.TerminalOptions).env?.[HOST_DIR_ENV_VAR] !== undefined;
 }
 
 // The host runs a session for every window, so one without a tab still counts as running here.
@@ -340,6 +385,11 @@ export async function matchTerminalsToSessions(
   }
   summary.sessionSwitches.push(...(await followHostedSessions(sessionsInHost, claudeSessionIdByPid)));
   return summary;
+}
+
+// Gives the host the real ids of the launches this window has adopted, so opening such a session finds its program.
+export async function followAdoptedLaunches(): Promise<void> {
+  await followHostedSessions(hostedSessions(), new Map());
 }
 
 // The host must know a session by its current id, or it could not refuse a second process on that transcript.
@@ -584,6 +634,30 @@ export async function killSession(sessionId: string, title: string, killUnhosted
   return isKilled;
 }
 
+// Codex and Antigravity get no /exit, which only Claude is known to take. Returns false when the session may still be
+// running, as one that Overseer doesn't run, which is left alone.
+export async function endOtherCliSession(sessionId: string, title: string): Promise<boolean> {
+  await refreshHostedSessions();
+  await followAdoptedLaunches();
+  if (!isSessionRunningHere(sessionId)) {
+    return false;
+  }
+  return killSession(sessionId, title, async () => {
+    const terminal = findSessionTerminal(sessionId);
+    const isPlainTab = terminal !== undefined && envSessionIdOf(terminal) !== undefined && !isHostViewer(terminal);
+    if (!isPlainTab && !(await refreshHostedSessions())) {
+      tellMayStillRun(title, "The mobile host does not answer.");
+      return false;
+    }
+    terminal?.dispose();
+    return true;
+  });
+}
+
+function tellMayStillRun(title: string, reason: string): void {
+  void vscode.window.showErrorMessage(`Overseer: "${title}" may still be running. ${reason}`);
+}
+
 async function endIfHosted(
   sessionId: string,
   title: string,
@@ -592,7 +666,7 @@ async function endIfHosted(
 ): Promise<boolean> {
   await hostStarts.get(sessionId);
   await refreshHostedSessions();
-  if (hostedSession(sessionId) === undefined) {
+  if (hostedEntryOf(sessionId) === undefined) {
     return endUnhosted();
   }
   try {
@@ -600,10 +674,10 @@ async function endIfHosted(
     return true;
   } catch (error) {
     await refreshHostedSessions();
-    if (hostedSession(sessionId) === undefined) {
+    if (hostedEntryOf(sessionId) === undefined) {
       return true;
     }
-    void vscode.window.showErrorMessage(`Overseer: "${title}" may still be running. ${error instanceof Error ? error.message : String(error)}`);
+    tellMayStillRun(title, error instanceof Error ? error.message : String(error));
     return false;
   }
 }
@@ -623,8 +697,9 @@ async function askToExit(sessionId: string): Promise<void> {
 
 async function endHostedWithTabs(sessionId: string): Promise<void> {
   const tabs = vscode.window.terminals.filter((terminal) => sessionIdOfTerminal(terminal) === sessionId);
-  if (hostedSession(sessionId) !== undefined) {
-    await endHostedSession(sessionId);
+  const hosted = hostedEntryOf(sessionId);
+  if (hosted !== undefined) {
+    await endHostedSession(hosted.sessionId);
   }
   tabs.forEach((tab) => tab.dispose());
 }
@@ -730,8 +805,8 @@ interface TabOptions {
 }
 
 function showHostedSession(sessionId: string, title: string, options?: TabOptions): vscode.Terminal | undefined {
-  const { cwd, cli } = hostedSession(sessionId) ?? {};
-  return openHostTab({ title, sessionId, cwd, cliName: cli === CLAUDE_BINARY_NAME ? undefined : cli }, options);
+  const { cwd, cli, sessionId: hostedId = sessionId } = hostedEntryOf(sessionId) ?? {};
+  return openHostTab({ title, sessionId: hostedId, cwd, cliName: cli === CLAUDE_BINARY_NAME ? undefined : cli }, options);
 }
 
 // Undefined when the host does not run the session.

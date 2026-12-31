@@ -4,7 +4,7 @@ import * as path from "path";
 import { pathToFileURL } from "url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chatMessagesOfLine } from "../src/chatMessages";
-import { ChatMessage, PHONE_AIS, PHONE_PROTOCOL_VERSION, PhoneAi, pairingLink } from "../src/phoneProtocol";
+import { ChatMessage, PHONE_AIS, PHONE_PROTOCOL_VERSION, PhoneAi, pairingLink, PhoneSession } from "../src/phoneProtocol";
 import { Answer, Phone, PhoneRig, SIGN_IN_CODE } from "./phoneRig";
 import { waitUntil } from "./testTerminal";
 
@@ -74,7 +74,7 @@ describe("the sample API messages", () => {
   let rig: PhoneRig;
 
   beforeEach(async () => {
-    rig = await PhoneRig.start();
+    rig = await PhoneRig.start({ screenStartLimitMs: 100, screenRestMs: 100 });
   });
 
   afterEach(() => rig.stop());
@@ -105,8 +105,9 @@ describe("the sample API messages", () => {
     const apkSource = path.join(rig.workDir, "built.apk");
     fs.writeFileSync(apkSource, "an apk");
     await publishRelease({ appDir: path.join(rig.directory, "app"), apkSource, versionCode: 8, versionName: "1.0.8", text: "Faster reconnects." });
-    const started = await phone.startSession({ cli: "codex" });
+    const started = await phone.startSession({ cli: "codex", prompt: "Plan the week" });
     const socket = await phone.live();
+    await socket.sees("sessions", ({ sessions: listed }) => listed.some(({ needsScreen }: PhoneSession) => needsScreen === true));
     const isAsked = (count: number) => (event: { asks: object[] }): boolean => event.asks.length === count;
     rig.writeTool("push", "Bash", { command: "git push", description: "Push the work" });
     const options = [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold", preview: "~~~" }];

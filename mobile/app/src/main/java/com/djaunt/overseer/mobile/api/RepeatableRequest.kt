@@ -41,4 +41,4 @@ class RepeatableRequest(private val firstDelayMs: Long = FIRST_REPEAT_DELAY_MS, 
     }
 }
 
-private fun newRequestId() = UUID.randomUUID().toString()
+internal fun newRequestId() = UUID.randomUUID().toString()

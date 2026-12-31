@@ -29,7 +29,7 @@ A failed request answers `{"error": "<code>", "message": "<text to show>"}`.
 | 401 | `unauthorized`: never paired, or revoked. Forget the token and pair again. |
 | 403 | `pairingRefused`, `browserBlocked`, `wrongHost` |
 | 404 | `notFound` |
-| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `modelNotSwitched`, `folderMissing`, `folderExists`, `folderNotMade`, `chatChanged`, `cantTakeOver`, `cantEnd`, `groupGone`, `groupsUnknown`, `takeOverStarted`, `cantNotify`, `signInFailed` |
+| 409 | `askGone`, `askTooLong`, `alreadyRunning`, `notRunning`, `notHosted`, `notAtPrompt`, `screenChanged`, `modelNotSwitched`, `folderMissing`, `folderExists`, `folderNotMade`, `chatChanged`, `cantTakeOver`, `cantEnd`, `groupGone`, `groupsUnknown`, `takeOverStarted`, `cantNotify`, `signInFailed` |
 | 413 | `tooLarge` |
 | 426 | `updateNeeded`, with `update` (`"phone"` or `"computer"`: the side to update) and the host's `protocol` |
 | 429 | `tooManyRequests` |
@@ -74,6 +74,8 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `GET /v1/sessions/:id/file?path=` | | The file's bytes (see "Reading files") |
 | `GET /v1/sessions/:id/files?dir=` | | `{folder, dir, parent, entries, isCut}` |
 | `POST /v1/sessions/:id/prompt` | `{requestId, text}` | `{}` |
+| `GET /v1/sessions/:id/screen` | | `{screenId, text}` (see "Screens") |
+| `POST /v1/sessions/:id/screen/input` | `{requestId, screenId, key or text}` | `{screenId, text}`, up to about 2 seconds later |
 | `POST /v1/sessions/:id/model` | `{requestId, model}` | `{}`, up to about 30 seconds later (see "Models") |
 | `POST /v1/sessions/:id/stop` | | `{}` |
 | `POST /v1/sessions/:id/suspend` | | `{}`, up to about 25 seconds later |
@@ -82,6 +84,7 @@ Scan it inside the app. Don't register `overseer://` as a system link, because a
 | `GET /v1/sessions/:id/take-over` | | `{canTakeOver, reason, activity, backgroundWork}` |
 | `POST /v1/sessions/:id/take-over` | `{requestId, when}` | `{}` |
 | `POST /v1/sessions/:id/take-over/cancel` | `{requestId}` | `{}` |
+| `POST /v1/terminal-stall` | `{stage}` | `{}` (see "Screens") |
 | `GET /v1/app` | | `{release}`, or `{release: null}` |
 | `GET /v1/app/apk` | | The APK's bytes |
 
@@ -101,7 +104,8 @@ In sidebar order. Sessions the sidebar doesn't have yet come last, with `group: 
 - `isHosted: false`: read-only. Only the chat can be read. A suspended session can be resumed and a running one taken over (see "Taking over"); both make it hosted.
 - `takeOver`: missing, or how a take over of this session goes (see "Taking over").
 - `launchId`: a new Codex or Antigravity session has no id of its own until its first prompt. Until then `sessionId` is the launch id. Both ids work in every request.
-- `needsAnswer: true`: Claude waits for an answer that a phone can give (see "Asks"). The field is missing otherwise, and `state` keeps its own value.
+- `needsAnswer: true`: the session waits for an answer that a phone can give (see "Asks"). The field is missing otherwise, and `state` keeps its own value.
+- `needsScreen: true`: the session waits for something that only its screen shows, so offer the screen (see "Screens"). Either a session that a phone started with a first prompt hasn't started its chat, and its screen stands still, and no chat exists that could be its own, or Claude asks in its terminal and no ask is pending. The field is missing otherwise, and from an older host.
 - `isCompacting: true`: Claude is compacting the chat. The field is missing otherwise, and `state` is `working` meanwhile. It needs Overseer's compact hooks in Claude's settings.
 - `context`: `{"usedPercent": 18, "tokens": 70002}`, how full the chat's context is. For Claude, 100 is where it compacts by itself. Missing while the host doesn't know: for Antigravity, for a session outside the host, before the first answer, and between a compaction and the next answer.
 - `model`: such as `Opus 5.6`, or Claude's own id for a model without such a name. Missing while the host doesn't know it: for the other AIs, for a session outside the host, and until Claude's status line has run.
@@ -171,7 +175,20 @@ Ends the session at once, also in the middle of a turn, and takes it off the lis
 
 ### Prompting
 
-Up to 100,000 characters. Control characters are removed. It replaces a draft in the session's prompt box. The host types the prompt and presses Enter only once it has proved that the prompt box holds it, which can take some seconds. `notAtPrompt` means the session is asking something, such as a permission, or is still starting: offer its terminal. While an ask is pending, every prompt gets `notAtPrompt`.
+Up to 100,000 characters. Control characters are removed. It replaces a draft in the session's prompt box. The host types the prompt and presses Enter only once it has proved that the prompt box holds it, which can take some seconds. `notAtPrompt` means the session is asking something, such as a permission, or is still starting: offer its screen (see "Screens"). While an ask is pending, every prompt gets `notAtPrompt`.
+
+### Screens
+
+What a hosted session's terminal shows, as text, and keys to answer it. It works for every question of every AI, without a terminal view.
+
+- `text` is the visible screen with its layout, so show it in a monospace font. It has no colors, and no spaces or empty lines at the end. Show it as plain text, never as Markdown or links.
+- `screenId` stays the same while the text does.
+- Input needs the `screenId` that the user saw. `screenChanged` means the screen shows something else by now, and nothing was typed: show the new screen first.
+- `key`: `up`, `down`, `left`, `right`, `enter`, `escape`, `tab` or `space`. `text`: one line of up to 4,000 characters without control characters, typed without Enter. Send one of the two.
+- The answer is the screen after the input, once it stands still, or as it is after about 1.5 seconds. Read it again if it can still change.
+- While an ask is pending, input gets `notAtPrompt`: answer the ask.
+
+`POST /v1/terminal-stall` tells the host that the app's terminal view got stuck, for its log. `stage` is the step that never came: `page`, `size` or `draw`.
 
 ### Files
 
@@ -219,7 +236,7 @@ Refused files are never named, listed or sent:
 
 ### Asks
 
-An ask is a permission request or a question from a hosted Claude session. Codex and Antigravity ask in their terminals only.
+An ask is a permission request or a question from a hosted Claude session, or the question of a hosted Claude or Codex session whether to trust its folder. Everything else that Codex and Antigravity ask stays in their terminals.
 
 ```json
 {"askId": "...", "sessionId": "...", "askedAtMs": 1767323041000, "folder": "C:\\Code\\app", "agentName": null,
@@ -233,7 +250,7 @@ An ask is a permission request or a question from a hosted Claude session. Codex
 - `isCut: true`: the input is too long to send whole, and the cut fields have `isCut` too. Such an ask can be denied, but to allow it the user must open the terminal (`askTooLong`).
 - The text can come from a hostile file. The host replaces characters that are invisible or change the reading order with a mark such as `⟨U+202E⟩`. It does not mark letters that only look like other letters. Show everything as plain text, never as Markdown or links.
 - `agentName` is the subagent that asks, or `null`.
-- Before Claude starts in a folder for the first time, it asks whether to trust it. That comes as a `permission` with `isFolderTrust: true`. `allow` trusts the folder for good, so never call it a one-time permission, and `deny` ends the session. When Claude's question has other words than the host knows, or names another folder, it stays in the terminal.
+- Before Claude or Codex starts in a folder for the first time, it asks whether to trust it. That comes as a `permission` with `isFolderTrust: true`, and its `fields` say what trust means for that AI. `allow` trusts the folder for good, so never call it a one-time permission, and `deny` ends the session. When the question has other words than the host knows, or names another folder, it stays in the terminal, and `needsScreen` offers its screen.
 
 Answers:
 
@@ -274,10 +291,10 @@ Each is a data message, so the app shows it in its own words:
 {"kind": "needsAnswer", "phoneId": "<the phoneId from pairing>", "sessionId": "..."}
 ```
 
-- `kind`: `needsAnswer` (Claude asks something that the phone can answer), `finished` (a hosted session's turn ended) or `test`, which has no `sessionId`.
+- `kind`: `needsAnswer` (a session asks something that the phone can answer, with an ask or on its screen), `finished` (a hosted session's turn ended) or `test`, which has no `sessionId`.
 - `phoneId` tells the app which of its paired computers sent it.
 - Google can read these fields. Nothing a person wrote is ever in them.
-- `needsAnswer` comes once more if the question is still open 10 minutes after it was asked, or later if a phone has a live connection then.
+- `needsAnswer` for `needsScreen` comes once each time the session starts to need it, and not while its tab is in front in VS Code. For an ask, it comes once more if the question is still open 10 minutes after it was asked, or later if a phone has a live connection then.
 - None is sent while any phone has a live connection. `finished` isn't sent either while someone uses a terminal tab in VS Code.
 - The host forgets a token that Firebase calls dead.
 

@@ -6,6 +6,9 @@ import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PhoneAsk
 import com.djaunt.overseer.mobile.api.QuestionAnswer
+import com.djaunt.overseer.mobile.api.ScreenInputRequest
+import com.djaunt.overseer.mobile.api.ScreenKey
+import com.djaunt.overseer.mobile.api.TerminalStallStage
 import com.djaunt.overseer.mobile.api.UsageGap
 import com.djaunt.overseer.mobile.connection.AskDesk
 import com.djaunt.overseer.mobile.connection.AskStatus
@@ -128,6 +131,15 @@ class HostEndToEndTest {
         assertTrue(terminal.type("raw keys"))
         terminal.output.runningFold("") { screen, output -> screenAfter(screen, output) }.awaitState("the echo") { "raw keys" in it }
         terminal.detach()
+
+        val api = apiOf(selectedPc())
+        val screen = runBlocking { api.screen(started.sessionId) }
+        assertTrue("raw keys" in screen.text)
+        val typed = runBlocking { api.sendScreenInput(started.sessionId, ScreenInputRequest("typed", screen.screenId, text = " by text")) }
+        assertTrue("raw keys by text" in typed.text)
+        val late = runCatching { runBlocking { api.sendScreenInput(started.sessionId, ScreenInputRequest("late", screen.screenId, key = ScreenKey.Enter)) } }
+        assertEquals(HostErrorCode.ScreenChanged, ((late.exceptionOrNull() as HostException).failure as HostFailure.Refused).code)
+        runBlocking { api.reportTerminalStall(TerminalStallStage.Size) }
 
         rig.run("revokePhones")
         list.state.awaitState("the revoked phone") { (it.status as? SessionListStatus.Unavailable)?.failure == HostFailure.Revoked }

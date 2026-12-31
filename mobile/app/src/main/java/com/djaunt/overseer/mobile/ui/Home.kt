@@ -25,7 +25,7 @@ import com.djaunt.overseer.mobile.api.*
 import com.djaunt.overseer.mobile.screens.*
 
 private val SessionRow.visual get() = when {
-    needsAnswer -> "question" to "Needs answer"
+    isAsking -> "question" to "Needs answer"
     isCompacting -> "work" to "Compacting"
     isReadOnly -> "eye" to "Read only"
     state == SessionState.Working -> "work" to "Working"
@@ -37,7 +37,7 @@ private val SessionRow.visual get() = when {
 
 @Composable
 private fun SessionRow.tint() = when {
-    needsAnswer -> palette.accent
+    isAsking -> palette.accent
     isCompacting || isReadOnly -> palette.warn
     state == SessionState.Working -> palette.info
     state == SessionState.Ready -> palette.good

@@ -36,6 +36,7 @@ import com.djaunt.overseer.mobile.screens.PcListViewModel
 import com.djaunt.overseer.mobile.screens.SessionFilesViewModel
 import com.djaunt.overseer.mobile.screens.THUMBNAIL_DOWNLOADS_AT_ONCE
 import com.djaunt.overseer.mobile.screens.SessionListViewModel
+import com.djaunt.overseer.mobile.screens.SessionScreenViewModel
 import com.djaunt.overseer.mobile.screens.TerminalViewModel
 import com.djaunt.overseer.mobile.screens.UsageViewModel
 import com.djaunt.overseer.mobile.theme.ThemeChoice
@@ -127,6 +128,8 @@ class AppContainer(context: Context) {
     fun claudeSignIn(): ClaudeSignInViewModel? = selectedApi()?.let { ClaudeSignInViewModel(it) }
 
     fun terminal(sessionId: String): TerminalViewModel? = selectedApi()?.let { TerminalViewModel(sessionId, it, connection) }
+
+    fun sessionScreen(sessionId: String): SessionScreenViewModel? = selectedApi()?.let { SessionScreenViewModel(sessionId, it, connection) }
 
     fun sessionFiles(sessionId: String): SessionFilesViewModel? = selectedApi()?.let { SessionFilesViewModel(sessionId, it, fileCache, unmetered::isUnmetered, thumbnailDownloads) }
 

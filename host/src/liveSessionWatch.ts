@@ -1,8 +1,9 @@
 import { AgySessionScanner } from "../../src/agySessions";
-import { pairAgyLaunches } from "../../src/agyLaunch";
+import { mayHaveStartedAgyChat, pairAgyLaunches } from "../../src/agyLaunch";
 import { isCliLaunchId } from "../../src/cliProgram";
-import { pairCodexLaunches } from "../../src/codexLaunch";
+import { mayHaveStartedCodexChat, pairCodexLaunches } from "../../src/codexLaunch";
 import { CodexSessionScanner } from "../../src/codexSessions";
+import { launchFactsOf } from "../../src/launchPairing";
 import { LiveSession, LiveStatus } from "../../src/liveParse";
 import { liveTransitions } from "../../src/liveTransitions";
 import { sessionIdsByTerminalPid } from "../../src/processAncestry";
@@ -28,6 +29,7 @@ export class LiveSessionWatch {
   private readonly agyScanner: AgySessionScanner;
   private readonly claudeAncestry = new ClaudeAncestry();
   private readonly sessionIdByLaunchId = new Map<string, string>();
+  private readonly launchIdsWithPossibleChat = new Set<string>();
   private statuses = new Map<string, LiveStatus>();
   private currentIdByHostedId = new Map<string, string>();
   private readyIds: string[] = [];
@@ -78,6 +80,11 @@ export class LiveSessionWatch {
     return this.currentIdByHostedId.get(hosted.sessionId) ?? hosted.sessionId;
   }
 
+  // A chat exists that could be this launch's, though nothing tells for sure.
+  mayHaveChat({ sessionId }: HostedSession): boolean {
+    return this.launchIdsWithPossibleChat.has(sessionId);
+  }
+
   private async checkOnce(): Promise<void> {
     const [claudeProcesses, codexSessions, agySessions] = await Promise.all([
       this.readClaudeProcesses(),
@@ -89,6 +96,7 @@ export class LiveSessionWatch {
       statuses.set(sessionId, statuses.get(sessionId) === "busy" ? "busy" : status);
     }
     const hostedSessions = this.hostedSessions();
+    this.launchIdsWithPossibleChat.clear();
     this.pairLaunches(hostedSessions, "codex", codexSessions);
     this.pairLaunches(hostedSessions, "agy", agySessions);
     const claudeIdsByPid = await this.claudeIdsByTerminalPid(claudeProcesses);
@@ -142,11 +150,17 @@ export class LiveSessionWatch {
     const freeSessions = liveSessions.filter(({ sessionId }) => !takenIds.has(sessionId));
     const launches = hostedSessions
       .filter(({ sessionId, cli }) => cli === ai && isCliLaunchId(sessionId) && !this.sessionIdByLaunchId.has(sessionId))
-      .map(({ sessionId, cwd, startedAtMs }) => ({ launchId: sessionId, cwd, launchedAtMs: startedAtMs }));
+      .map((hosted) => ({ launchId: hosted.sessionId, cwd: hosted.cwd, launchedAtMs: hosted.startedAtMs, ...launchFactsOf(hosted) }));
     const pairs =
       ai === "codex"
         ? pairCodexLaunches(launches, freeSessions).map(({ launch, codexSession }) => ({ launch, sessionId: codexSession.sessionId }))
         : pairAgyLaunches(launches, freeSessions).map(({ launch, session }) => ({ launch, sessionId: session.sessionId }));
     pairs.forEach(({ launch, sessionId }) => this.sessionIdByLaunchId.set(launch.launchId, sessionId));
+    const pairedIds = new Set(pairs.map(({ sessionId }) => sessionId));
+    const unpairedSessions = freeSessions.filter(({ sessionId }) => !pairedIds.has(sessionId));
+    const mayHaveStartedOne = ai === "codex" ? mayHaveStartedCodexChat : mayHaveStartedAgyChat;
+    launches
+      .filter((launch) => !this.sessionIdByLaunchId.has(launch.launchId) && mayHaveStartedOne(launch, unpairedSessions))
+      .forEach(({ launchId }) => this.launchIdsWithPossibleChat.add(launchId));
   }
 }

@@ -1,4 +1,4 @@
-import { CliLaunch, launchOfSession, pairLaunches, PairableSession, PairingWindow } from "./launchPairing";
+import { CliLaunch, launchOfSession, mayHaveStartedOne, pairLaunches, PairableSession, PairingWindow } from "./launchPairing";
 
 const CODEX_SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -53,6 +53,10 @@ export function pairCodexLaunches<T extends CodexLaunch, S extends CodexSessionC
     launch,
     codexSession: session.codexSession,
   }));
+}
+
+export function mayHaveStartedCodexChat(launch: CodexLaunch, codexSessions: CodexSessionCandidate[]): boolean {
+  return mayHaveStartedOne(launch, codexSessions.map(pairableCodexSession), CODEX_PAIRING_WINDOW);
 }
 
 // Slash commands, `claude --resume`, forks, and transcript reads only work on Claude sessions.

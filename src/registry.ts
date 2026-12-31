@@ -38,6 +38,8 @@ const PINNED_KEY = "overseer.pinnedSessionIds";
 const GROUPS_KEY = "overseer.userGroups";
 const ASSIGNMENTS_KEY = "overseer.groupAssignments";
 const CLI_SESSIONS_KEY = "overseer.codexSessionIds";
+const PINNED_CLI_SESSIONS_KEY = "overseer.pinnedCliSessions";
+const HIDDEN_CLI_SESSIONS_KEY = "overseer.hiddenCliSessionIds";
 const LABELS_KEY = "overseer.sessionLabels";
 const TITLE_LOCKS_KEY = "overseer.titleLocks";
 const PENDING_KEY = "overseer.pendingSessions";
@@ -66,6 +68,13 @@ export type LinkMarks = Record<string, LinkMark>;
 export interface PendingSession {
   cwd: string;
   createdAtMs: number;
+}
+
+// What a Codex or Antigravity row needs once its session is no longer live, since no index has it.
+export interface PinnedCliSession {
+  kind: string;
+  cwd?: string;
+  model?: string;
 }
 
 export interface TerminalSession {
@@ -102,6 +111,9 @@ export class Registry {
 
   // Pinning a session from another workspace brings it into the active one, so it shows up where it was opened.
   async pin(sessionId: string): Promise<void> {
+    if (this.hiddenCliSessionIds().includes(sessionId)) {
+      await this.write(HIDDEN_CLI_SESSIONS_KEY, this.hiddenCliSessionIds().filter((hiddenId) => hiddenId !== sessionId));
+    }
     if (!this.isPinned(sessionId)) {
       await this.write(PINNED_KEY, [...this.pinnedSessionIds(), sessionId]);
     }
@@ -118,6 +130,25 @@ export class Registry {
     return this.pinnedSessionIdsInWorkspace(this.activeWorkspaceId());
   }
 
+  pinnedCliSessions(): Record<string, PinnedCliSession> {
+    return this.store.get<Record<string, PinnedCliSession>>(PINNED_CLI_SESSIONS_KEY) ?? {};
+  }
+
+  async pinCliSession(sessionId: string, { kind, cwd, model }: PinnedCliSession): Promise<void> {
+    await this.write(PINNED_CLI_SESSIONS_KEY, { ...this.pinnedCliSessions(), [sessionId]: { kind, cwd, model } });
+    await this.pin(sessionId);
+  }
+
+  hiddenCliSessionIds(): string[] {
+    return this.store.get<string[]>(HIDDEN_CLI_SESSIONS_KEY) ?? [];
+  }
+
+  // A live Codex or Antigravity session is a row without being pinned, so its removal is kept until it is gone.
+  async hideCliSession(sessionId: string): Promise<void> {
+    await this.unpin(sessionId);
+    await this.write(HIDDEN_CLI_SESSIONS_KEY, [...new Set([...this.hiddenCliSessionIds(), sessionId])]);
+  }
+
   async unpin(sessionId: string): Promise<void> {
     await this.write(PINNED_KEY, this.pinnedSessionIds().filter((pinnedId) => pinnedId !== sessionId));
     await this.write(SESSION_ORDER_KEY, this.sessionOrder().filter((orderedId) => orderedId !== sessionId));
@@ -125,6 +156,10 @@ export class Registry {
     await this.write(PENDING_KEY, remainingPending);
     const { [sessionId]: _removedTerminal, ...remainingTerminals } = this.terminalSessions();
     await this.write(TERMINAL_SESSIONS_KEY, remainingTerminals);
+    if (this.pinnedCliSessions()[sessionId] !== undefined) {
+      const { [sessionId]: _removedCliSession, ...remainingCliSessions } = this.pinnedCliSessions();
+      await this.write(PINNED_CLI_SESSIONS_KEY, remainingCliSessions);
+    }
     await this.write(SESSION_WORKSPACE_KEY, assignWorkspace(this.sessionWorkspaces(), [sessionId], DEFAULT_WORKSPACE_ID));
   }
 
@@ -188,7 +223,12 @@ export class Registry {
   async pruneCliAssignments(liveCliIds: string[], isShownByTerminal: (sessionId: string) => boolean): Promise<boolean> {
     const knownCliIds = [...new Set([...this.cliSessionIds(), ...liveCliIds])];
     const liveIds = new Set(liveCliIds);
-    const goneIds = new Set(knownCliIds.filter((sessionId) => !liveIds.has(sessionId) && !isShownByTerminal(sessionId)));
+    const isGone = (sessionId: string): boolean => !liveIds.has(sessionId) && !isShownByTerminal(sessionId);
+    const goneIds = new Set(knownCliIds.filter((sessionId) => isGone(sessionId) && !this.isPinned(sessionId)));
+    const stillHiddenIds = this.hiddenCliSessionIds().filter((sessionId) => !isGone(sessionId));
+    if (stillHiddenIds.length !== this.hiddenCliSessionIds().length) {
+      await this.write(HIDDEN_CLI_SESSIONS_KEY, stillHiddenIds);
+    }
     const keptIds = knownCliIds.filter((sessionId) => !goneIds.has(sessionId));
     if (keptIds.length !== this.cliSessionIds().length || goneIds.size > 0) {
       await this.write(CLI_SESSIONS_KEY, keptIds);

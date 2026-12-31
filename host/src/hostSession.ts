@@ -1,5 +1,8 @@
 import { ChildProcess, fork } from "child_process";
+import { CODEX_BINARY_NAME } from "../../src/aiChoice";
+import { isCliLaunchId } from "../../src/cliProgram";
 import { HostRefusal } from "./hostConnection";
+import { LaunchScreen } from "./launchScreen";
 import { HostedSession, HostMessage, SessionLaunch, TerminalSize } from "./protocol";
 import { ScreenMirror, TerminalScreen } from "./screenMirror";
 import { HelperReport, HelperRequest, SESSION_HELPER_COMMAND } from "./sessionHelper";
@@ -9,6 +12,11 @@ const CLIENT_BACKLOG_LIMIT_BYTES = 4 * 1024 * 1024;
 const PROGRAM_EXIT_WAIT_MS = 6_000;
 const PROGRAM_EXIT_POLL_MS = 50;
 const LOST_HELPER_EXIT_CODE = 1;
+const KEPT_ANSWER_TIMES = 50;
+// One of the first answers can be the one that started the chat, however long the session goes on.
+const KEPT_FIRST_ANSWER_TIMES = 10;
+// Enter, also as the kitty keyboard protocol sends it, or a digit that picks a menu row.
+const ANSWER_PATTERN = /\r|\x1b\[13(;1)?u|^\d$/;
 
 function isAlive(pid: number): boolean {
   try {
@@ -59,6 +67,8 @@ export class HostSession {
   // Who asked it to end, such as "a phone".
   endAskedBy: string | undefined;
   private readonly startedAtMs = Date.now();
+  private readonly answeredAtMs: number[] = [];
+  private launchScreen: LaunchScreen | undefined;
   private readonly earlierIds = new Set<string>();
   private sessionId: string;
   private markEnded: () => void = () => undefined;
@@ -74,6 +84,9 @@ export class HostSession {
 
   constructor(private readonly launch: SessionLaunch, helperScript: string, private readonly events: HostSessionEvents) {
     this.sessionId = launch.sessionId;
+    if (launch.cli === CODEX_BINARY_NAME && isCliLaunchId(launch.sessionId)) {
+      this.launchScreen = new LaunchScreen(() => this.screen());
+    }
     this.ended = new Promise((resolve) => (this.markEnded = resolve));
     this.size = { cols: launch.cols, rows: launch.rows };
     this.mirror = new ScreenMirror(this.size, (reply) => this.replyWhenAlone(reply));
@@ -117,6 +130,7 @@ export class HostSession {
       sessionId: this.sessionId,
       launchId: this.launch.sessionId,
       startedAtMs: this.startedAtMs,
+      ...(isCliLaunchId(this.sessionId) ? { answeredAtMs: [...this.answeredAtMs], ...this.launchScreen?.describe() } : {}),
       cli: this.launch.cli,
       name: this.launch.name,
       pid: this.programPid,
@@ -142,6 +156,7 @@ export class HostSession {
   rename(newSessionId: string): void {
     this.earlierIds.add(this.sessionId);
     this.sessionId = newSessionId;
+    this.launchScreen = undefined;
   }
 
   end(askedBy?: string): void {
@@ -151,6 +166,7 @@ export class HostSession {
   }
 
   type(input: string): void {
+    this.noteAnswer(input);
     this.tellHelper({ type: "input", data: input });
   }
 
@@ -185,6 +201,7 @@ export class HostSession {
     if (typed !== "" && this.sizeOwner !== client) {
       this.giveSizeTo(client);
     }
+    this.noteAnswer(typed);
     const acceptedInput = this.sizeOwner === client ? input : typed;
     if (acceptedInput !== "") {
       this.tellHelper({ type: "input", data: acceptedInput });
@@ -203,6 +220,13 @@ export class HostSession {
   clientDrained(client: SessionClient): void {
     if (this.feeds.get(client)?.state === "lagging") {
       this.redraw(client);
+    }
+  }
+
+  private noteAnswer(input: string): void {
+    if (ANSWER_PATTERN.test(input)) {
+      this.answeredAtMs.push(Date.now());
+      this.answeredAtMs.splice(KEPT_FIRST_ANSWER_TIMES, this.answeredAtMs.length - KEPT_ANSWER_TIMES);
     }
   }
 
@@ -252,6 +276,7 @@ export class HostSession {
       }
     });
     this.mirror.write(output, () => this.tellHelper({ type: "parsed", chars: output.length }));
+    this.launchScreen?.noteOutput();
   }
 
   private receiveReport(helperReport: Exclude<HelperReport, { type: "started" | "failed" }>): void {

@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostConnection } from "../src/hostConnection";
-import { PhoneAsk } from "../src/phoneProtocol";
+import { PhoneAsk, PhoneSession } from "../src/phoneProtocol";
 import { trustChoiceOn, TrustQuestions } from "../src/trustQuestions";
 import { LiveSocket, Phone, PhoneRig } from "./phoneRig";
 import { waitUntil } from "./testTerminal";
@@ -31,6 +31,71 @@ describe("the trust question on a screen", () => {
   });
 });
 
+describe("Codex's trust question on a screen", () => {
+  const FOLDER = "D:\\projects\\recipes";
+  const choiceOn = (text: string, folder = FOLDER) => trustChoiceOn({ screen: async () => ({ text }) as never }, folder, "codex");
+  const question = (folder = FOLDER) => `
+  Folder access
+  ${folder}
+
+  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings
+  can run code automatically, even without a model request. Continue only if you trust these files. Your trust
+  decision will be saved.
+
+\u203a 1. Trust and continue
+  2. Back to Agent Command Center
+
+  enter continue \u00b7 esc back \u00b7 ctrl+c quit
+`;
+  const onSecond = question().replace("\u203a 1.", "  1.").replace("  2.", "\u203a 2.");
+
+  it("is known with the cursor on either choice", async () => {
+    expect(await choiceOn(question())).toBe("yes");
+    expect(await choiceOn(onSecond)).toBe("no");
+    expect(await choiceOn(question("d:\\Projects\\rec\n  ipes"))).toBe("yes");
+  });
+
+  it("is left to the terminal when it names another folder, says more, or isn't the last thing on the screen", async () => {
+    expect(await choiceOn(question("D:\\projects"))).toBeUndefined();
+    expect(await choiceOn(question(`${FOLDER}-old`))).toBeUndefined();
+    expect(await choiceOn(question().replace("decision will", "decision for all folders will"))).toBeUndefined();
+    expect(await choiceOn(question().replace("  2. Back", "  2. Trust the parent folder\n  3. Back"))).toBeUndefined();
+    expect(await choiceOn(`${question()}\n\u203a `)).toBeUndefined();
+    expect(await choiceOn(question().replace("\u203a", " "))).toBeUndefined();
+    expect(await choiceOn(onSecond.replace("  1.", "\u203a 1."))).toBeUndefined();
+  });
+
+  it("is allowed with one move up and Enter when the cursor is on the second choice", async () => {
+    let text = onSecond;
+    const typedKeys: string[] = [];
+    const type = (key: string) => {
+      typedKeys.push(key);
+      if (key === "\x1b[A") {
+        setTimeout(() => (text = question()), 200);
+      }
+    };
+    const session = { isStopping: false, describe: () => ({ cwd: FOLDER, cli: "codex" }), screen: async () => ({ text }), type, end: () => undefined };
+    const questions = new TrustQuestions({
+      hostedSessions: () => [{ sessionId: "s", cli: "codex" } as never],
+      sessionOf: () => session as never,
+      hasStarted: () => false,
+      isInFront: () => false,
+      log: () => undefined,
+      hold: () => ({ decision: Promise.resolve({ kind: "allow" }), withdraw: () => undefined }),
+      inTurn: (_session, work) => work(),
+    });
+    await questions.check();
+    await waitUntil(() => typedKeys.includes("\r"), "Enter");
+    expect(typedKeys).toEqual(["\x1b[A", "\r"]);
+  });
+
+  it("is never taken for another AI's question", async () => {
+    const screen = { screen: async () => ({ text: question() }) as never };
+    expect(await trustChoiceOn(screen, FOLDER)).toBeUndefined();
+    expect(await trustChoiceOn(screen, FOLDER, "agy")).toBeUndefined();
+  });
+});
+
 describe("a trust question on a slow or half-drawn screen", () => {
   const FOLDER = "C:\\Code\\app";
   const shown = (no: string, yes: string) =>
@@ -45,6 +110,7 @@ describe("a trust question on a slow or half-drawn screen", () => {
   let withdrawn: number;
   let answers: ((decision: Answer) => void)[];
   let questions: TrustQuestions;
+  let earlierTyping: Promise<void>;
 
   function hold() {
     let settle: (decision: Answer) => void = () => undefined;
@@ -63,6 +129,7 @@ describe("a trust question on a slow or half-drawn screen", () => {
     typedKeys = [];
     withdrawn = 0;
     answers = [];
+    earlierTyping = Promise.resolve();
     const type = (key: string) => {
       typedKeys.push(key);
       if (key === "\x1b[B") {
@@ -73,11 +140,25 @@ describe("a trust question on a slow or half-drawn screen", () => {
     questions = new TrustQuestions({
       hostedSessions: () => [{ sessionId: "s" } as never],
       sessionOf: () => session as never,
-      hasClaudeStarted: () => false,
+      hasStarted: () => false,
       isInFront: () => false,
       log: () => undefined,
       hold,
+      inTurn: (_session, work) => earlierTyping.then(work),
     });
+  });
+
+  it("types nothing before the typing that came first is done", async () => {
+    let finishEarlierTyping: () => void = () => undefined;
+    earlierTyping = new Promise((resolve) => (finishEarlierTyping = resolve));
+    text = ON_YES;
+    await questions.check();
+    answers[0]({ kind: "allow" });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(typedKeys).toEqual([]);
+    finishEarlierTyping();
+    await waitUntil(() => typedKeys.length > 0, "Enter");
+    expect(typedKeys).toEqual(["\r"]);
   });
 
   it("moves once and waits for Yes, however long Claude takes to draw it", async () => {
@@ -156,6 +237,17 @@ describe("Claude's question whether to trust a folder", () => {
     expect((await phone.prompt(body.sessionId, "hello")).status).toBe(200);
   });
 
+  it("takes a prompt that was sent right behind Allow, once Claude has started", async () => {
+    const { body } = await phone.startSession();
+    const ask = await askOf(body.sessionId);
+    const [allowed, prompted] = await Promise.all([phone.answer(ask, { decision: "allow" }), phone.prompt(body.sessionId, "hello")]);
+    expect(allowed.status).toBe(200);
+    await waitUntil(() => trustNotes().length > 0, "the answer");
+    expect(trustNotes()).toEqual(["yes"]);
+    expect([200, 409]).toContain(prompted.status);
+    expect((await phone.prompt(body.sessionId, "and again")).status).toBe(200);
+  });
+
   it("ends the session on Deny, without choosing anything", async () => {
     const { body } = await phone.startSession();
     await phone.answer(await askOf(body.sessionId), { decision: "deny" });
@@ -208,5 +300,54 @@ describe("Claude's question whether to trust a folder", () => {
     fs.readdirSync(liveDir).forEach((name) => fs.writeFileSync(path.join(liveDir, name), "{"));
     await new Promise((resolve) => setTimeout(resolve, 800));
     expect(await pendingAsks()).toEqual([]);
+  });
+});
+
+describe("Codex's question whether to trust a folder", () => {
+  let rig: PhoneRig;
+  let phone: Phone;
+  let live: LiveSocket;
+
+  beforeEach(async () => {
+    rig = await PhoneRig.start();
+    await rig.publish({});
+    fs.writeFileSync(path.join(rig.project, ".untrusted"), "");
+    phone = await rig.pair();
+    live = await phone.live();
+  });
+
+  afterEach(() => rig.stop());
+
+  const trustNotes = () => rig.notes().flatMap(({ trust }) => trust ?? []);
+  const typed = () => rig.notes().map((note) => note.typed ?? "").join("");
+  const pendingAsks = async (): Promise<PhoneAsk[]> => (await phone.get("/v1/asks")).body.asks;
+
+  async function startAndAsk(): Promise<PhoneAsk> {
+    const { body } = await phone.startSession({ cli: "codex", prompt: "plan the week" });
+    const isAsked = (ask: PhoneAsk) => ask.sessionId === body.sessionId;
+    return (await live.sees("asks", (event) => event.asks.some(isAsked))).asks.find(isAsked);
+  }
+
+  it("reaches the phone in words that are true for Codex, and Allow starts its chat", async () => {
+    const ask = await startAndAsk();
+    expect(ask).toMatchObject({ kind: "permission", toolName: "Trust this folder", folder: rig.project, isCut: false, isFolderTrust: true });
+    const { fields } = ask as { fields: { name: string; text: string }[] };
+    expect(fields[0]).toEqual({ name: "Folder", text: rig.project });
+    expect(fields[1].text).toContain("Codex can read, edit and run files");
+    expect((await phone.prompt(ask.sessionId, "hello")).body.message).toBe("Codex is waiting for an answer. Answer it first.");
+    expect((await phone.answer(ask, { decision: "allow" })).status).toBe(200);
+    await waitUntil(() => trustNotes().length > 0, "the answer");
+    expect(trustNotes()).toEqual(["yes"]);
+    expect(typed()).toBe("\r");
+    const hasOwnId = ({ sessions }: { sessions: PhoneSession[] }) => sessions.some(({ sessionId, launchId }) => launchId === ask.sessionId && sessionId !== launchId);
+    await live.sees("sessions", hasOwnId);
+    expect(await pendingAsks()).toEqual([]);
+    expect(rig.logLines.join("\n")).not.toContain("Agent Command Center");
+  });
+
+  it("ends the session on Deny, without choosing anything", async () => {
+    await phone.answer(await startAndAsk(), { decision: "deny" });
+    await waitUntil(async () => (await rig.ask({ type: "list" })).sessions?.length === 0, "the session to end");
+    expect(typed()).toBe("");
   });
 });

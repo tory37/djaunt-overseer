@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import com.djaunt.overseer.mobile.api.Ai
 import com.djaunt.overseer.mobile.api.AskField
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.QuestionAnswer
@@ -87,13 +88,15 @@ class AskUiTest {
 
     @Test fun trustingAFolderIsNeverCalledOnce() {
         val trust = permission.copy(toolName = "Trust this folder", fields = listOf(AskField("Folder", permission.folder)), isFolderTrust = true)
-        show(SampleData.chatWithPermission.copy(asks = listOf(AskCard(trust))))
+        val gpt = SampleData.chatWithPermission.session!!.copy(ai = Ai.Gpt)
+        show(SampleData.chatWithPermission.copy(session = gpt, asks = listOf(AskCard(trust))))
+        compose.onNodeWithText("GPT · FOLDER TRUST").assertExists()
         compose.onNodeWithText("Trust this folder for good?").assertExists()
         compose.onNodeWithText("This choice is permanent. You’ll confirm it first.").assertExists()
         compose.onNodeWithText("Add a denial message").assertDoesNotExist()
         settle()
         button("Allow…").performClick()
-        compose.onNodeWithText("Claude will trust this folder for good and won’t ask about it again.").assertExists()
+        compose.onNodeWithText("GPT will trust this folder for good and won’t ask about it again.").assertExists()
         compose.onAllNodesWithText("once", substring = true).assertCountEquals(0)
         settle()
         button("Always trust").performClick()
