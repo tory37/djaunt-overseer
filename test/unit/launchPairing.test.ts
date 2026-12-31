@@ -66,6 +66,11 @@ describe("pairing launches in one folder that nothing but their start tells apar
     expect(namesByChat(launches, [chats[1], chats[0]])).toEqual({ [chats[0].sessionId]: "first", [chats[1].sessionId]: "second" });
   });
 
+  it("goes in start order too when the answers came after the chats began", () => {
+    const launches = [launch("first", LAUNCHED_AT_MS, [LAUNCHED_AT_MS + 20_000]), second];
+    expect(namesByChat(launches, chats)).toEqual({ [chats[0].sessionId]: "first", [chats[1].sessionId]: "second" });
+  });
+
   it("leaves them unpaired when the counts differ", () => {
     const launches = [launch("first", LAUNCHED_AT_MS, []), second];
     expect(namesByChat(launches, [chats[0]])).toEqual({});

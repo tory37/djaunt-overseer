@@ -153,16 +153,19 @@ function pairInStartOrder<T extends CliLaunch, S extends PairableSession>(
     const starters = folderLaunches
       .filter((launch) => chats.some((session) => canStart(launch, session)))
       .sort((left, right) => left.launchedAtMs - right.launchedAtMs);
+    const lastChatAtMs = Math.max(...chats.map(({ startedAtMs = 0 }) => startedAtMs)) + window.startClockSlackMs;
     const isOrderClear =
       starters.length === chats.length &&
-      starters.every(isKnownOnlyByItsStart) &&
+      starters.every((launch) => isKnownOnlyByItsStart(launch, lastChatAtMs)) &&
       chats.every((session, index) => session.cwd !== undefined && canStart(starters[index], session));
     return isOrderClear ? starters.map((launch, index) => ({ launch, session: chats[index] })) : [];
   });
 }
 
-function isKnownOnlyByItsStart({ answeredAtMs, trustAskedAtMs, isStarting }: CliLaunch): boolean {
-  return answeredAtMs?.length === 0 && trustAskedAtMs === undefined && isStarting !== true;
+// An answer after the last chat began can't have started any of them.
+function isKnownOnlyByItsStart({ answeredAtMs, trustAskedAtMs, isStarting }: CliLaunch, lastChatAtMs: number): boolean {
+  const isUnanswered = answeredAtMs !== undefined && answeredAtMs.every((atMs) => atMs > lastChatAtMs);
+  return isUnanswered && trustAskedAtMs === undefined && isStarting !== true;
 }
 
 function isContested<T extends CliLaunch>(

@@ -13,6 +13,8 @@ const PROGRAM_EXIT_WAIT_MS = 6_000;
 const PROGRAM_EXIT_POLL_MS = 50;
 const LOST_HELPER_EXIT_CODE = 1;
 const KEPT_ANSWER_TIMES = 50;
+// One of the first answers can be the one that started the chat, however long the session goes on.
+const KEPT_FIRST_ANSWER_TIMES = 10;
 // Enter, also as the kitty keyboard protocol sends it, or a digit that picks a menu row.
 const ANSWER_PATTERN = /\r|\x1b\[13(;1)?u|^\d$/;
 
@@ -83,7 +85,7 @@ export class HostSession {
   constructor(private readonly launch: SessionLaunch, helperScript: string, private readonly events: HostSessionEvents) {
     this.sessionId = launch.sessionId;
     if (launch.cli === CODEX_BINARY_NAME && isCliLaunchId(launch.sessionId)) {
-      this.launchScreen = new LaunchScreen(this.startedAtMs, () => this.screen());
+      this.launchScreen = new LaunchScreen(() => this.screen());
     }
     this.ended = new Promise((resolve) => (this.markEnded = resolve));
     this.size = { cols: launch.cols, rows: launch.rows };
@@ -224,7 +226,7 @@ export class HostSession {
   private noteAnswer(input: string): void {
     if (ANSWER_PATTERN.test(input)) {
       this.answeredAtMs.push(Date.now());
-      this.answeredAtMs.splice(0, this.answeredAtMs.length - KEPT_ANSWER_TIMES);
+      this.answeredAtMs.splice(KEPT_FIRST_ANSWER_TIMES, this.answeredAtMs.length - KEPT_ANSWER_TIMES);
     }
   }
 

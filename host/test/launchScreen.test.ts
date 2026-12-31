@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LaunchScreen } from "../src/launchScreen";
 import { HostedSession } from "../src/protocol";
 import { PhoneRig } from "./phoneRig";
 import { waitUntil } from "./testTerminal";
@@ -61,4 +62,59 @@ describe("what the host tells about a launch's first screen", () => {
     await rig.ask({ type: "rename", sessionId: LAUNCH_ID, newSessionId: "chat" });
     expect(await launched()).not.toHaveProperty("isStarting");
   });
+});
+
+describe("how long a launch's screen is followed", () => {
+  const question = "Trust this folder?\nCodex can read, edit, and run files here";
+  let text = "";
+  let screen: LaunchScreen;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    text = "";
+    screen = new LaunchScreen(async () => ({ text, isPasteBracketed: false }));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const draw = async (drawn: string): Promise<void> => {
+    text = drawn;
+    screen.noteOutput();
+    await vi.advanceTimersByTimeAsync(200);
+  };
+
+  it("counts the start from the first thing it draws", async () => {
+    await vi.advanceTimersByTimeAsync(4_000);
+    await draw("Loading");
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(screen.describe()).toEqual({ isStarting: true });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(screen.describe()).toEqual({});
+  });
+
+  it("takes the question's words for the question only near the start", async () => {
+    await draw("Loading");
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await draw(question);
+    expect(screen.describe()).toEqual({});
+  });
+
+  it("still sees the question of a program that drew nothing for minutes", async () => {
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    await draw(question);
+    expect(screen.describe()).toHaveProperty("trustAskedAtMs");
+  });
+});
+
+it("keeps a launch's first answers, because one of them started its chat", async () => {
+  await start(SILENT_PROGRAM);
+  const answer = () => rig.ask({ type: "type", sessionId: LAUNCH_ID, data: "\r" });
+  await answer();
+  const [firstAtMs] = (await launched()).answeredAtMs!;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  for (let count = 0; count < 60; count++) {
+    await answer();
+  }
+  const { answeredAtMs } = await launched();
+  expect(answeredAtMs![0]).toBe(firstAtMs);
+  expect(answeredAtMs).toHaveLength(50);
 });
