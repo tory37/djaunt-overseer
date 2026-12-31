@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import androidx.core.net.toUri
 import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebMessage
@@ -18,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.djaunt.overseer.mobile.api.TerminalStallStage
 import com.djaunt.overseer.mobile.screens.TerminalOutput
 import com.djaunt.overseer.mobile.screens.TerminalScreenModel
 import com.djaunt.overseer.mobile.theme.ThemeColors
@@ -69,6 +71,8 @@ internal class TerminalPage(
     @SuppressLint("SetJavaScriptEnabled")
     fun open(context: Context) = WebView(context).apply {
         this@TerminalPage.webView = this
+        // With wrapped content, the default, a web view can give its page no height, and then the terminal never reports a size.
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setBackgroundColor(colors.bg.toArgb())
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
@@ -166,8 +170,17 @@ internal class TerminalPage(
     })
 
     /** Every web view of the app shares one engine, so a new view would stall too. Android starts a new engine for it. */
-    fun stopEngine() {
+    fun giveUp() {
+        if (closed) return
+        model.reportStall(stageNeverReached())
+        close()
         webView?.webViewRenderProcess?.terminate()
+    }
+
+    private fun stageNeverReached() = when {
+        port == null -> TerminalStallStage.Page
+        output == null -> TerminalStallStage.Size
+        else -> TerminalStallStage.Draw
     }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

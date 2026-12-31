@@ -8,6 +8,7 @@ import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.LiveEvent
 import com.djaunt.overseer.mobile.api.LiveRequest
 import com.djaunt.overseer.mobile.api.LiveSignal
+import com.djaunt.overseer.mobile.api.TerminalStallStage
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
 import com.djaunt.overseer.mobile.connection.HostConnection
 import kotlinx.coroutines.channels.Channel
@@ -67,6 +68,9 @@ interface TerminalScreenModel {
 
     /** Call it when the terminal view goes away. The session runs on. */
     fun detach()
+
+    /** Tells the computer's log how far a terminal view came that got stuck. */
+    fun reportStall(stage: TerminalStallStage)
 }
 
 /** Uses a connection of its own, so a busy terminal never holds up the chat. */
@@ -120,6 +124,16 @@ class TerminalViewModel(
 
     override fun detach() {
         isWanted.value = false
+    }
+
+    override fun reportStall(stage: TerminalStallStage) {
+        viewModelScope.launch {
+            try {
+                api.reportTerminalStall(stage)
+            } catch (_: HostException) {
+                // An older computer doesn't know this request, and nothing depends on it.
+            }
+        }
     }
 
     private suspend fun keepAttached() {

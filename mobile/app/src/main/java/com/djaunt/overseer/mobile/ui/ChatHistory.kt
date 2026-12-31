@@ -65,13 +65,16 @@ private class HistoryAnchor {
     var height: Int? = null
 }
 
+/** What the session waits for, below its messages. The chat scrolls to it whenever it changes. */
+internal data class OpenRequest(val ask: AskCard?, val hasScreen: Boolean)
+
 @Composable
 internal fun ChatHistory(
     state: ChatState,
     model: ChatScreenModel,
     terminal: () -> Unit,
     modifier: Modifier = Modifier,
-    request: AskCard? = null,
+    request: OpenRequest? = null,
     signIn: () -> Unit = {},
     card: @Composable () -> Unit = {},
 ) {
@@ -139,7 +142,7 @@ internal fun ChatHistory(
                         }
                     }
                     items(state.outgoing, key = { "outgoing-${it.id}" }) {
-                        Outgoing(it, model, state, terminal)
+                        Outgoing(it, model, state, terminal.takeIf { request?.hasScreen != true })
                     }
                     if (request != null) item(key = "request") { card() }
                     item(key = "history-end") { Spacer(Modifier.height(1.dp)) }
@@ -270,7 +273,7 @@ private fun ToolCall(item: ChatItem.ToolUse) {
 }
 
 @Composable
-private fun Outgoing(prompt: OutgoingPrompt, model: ChatScreenModel, state: ChatState, terminal: () -> Unit) {
+private fun Outgoing(prompt: OutgoingPrompt, model: ChatScreenModel, state: ChatState, terminal: (() -> Unit)?) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
         UserBubble(prompt.text)
         when (val status = prompt.status) {
@@ -280,7 +283,7 @@ private fun Outgoing(prompt: OutgoingPrompt, model: ChatScreenModel, state: Chat
                 val reason = (status.failure as? HostFailure.Refused)?.message
                 Text(reason ?: "Send failed", style = type.control, color = palette.bad)
                 if (state.pendingAction == SessionAction.Remove) return@Column
-                if (status.needsTerminal && state.session?.canOpenTerminal == true) {
+                if (terminal != null && status.needsTerminal && state.session?.canOpenTerminal == true) {
                     Action("Open terminal", Modifier.fillMaxWidth(), primary = true, icon = "terminal", onClick = terminal)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

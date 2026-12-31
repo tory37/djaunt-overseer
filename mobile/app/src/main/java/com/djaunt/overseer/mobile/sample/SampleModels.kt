@@ -9,8 +9,10 @@ import com.djaunt.overseer.mobile.api.HostException
 import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.api.PhoneTakeOver
 import com.djaunt.overseer.mobile.api.QuestionAnswer
+import com.djaunt.overseer.mobile.api.ScreenKey
 import com.djaunt.overseer.mobile.api.TakeOverStage
 import com.djaunt.overseer.mobile.api.TakeOverTime
+import com.djaunt.overseer.mobile.api.TerminalStallStage
 import com.djaunt.overseer.mobile.connection.AskStatus
 import com.djaunt.overseer.mobile.connection.AttachmentStatus
 import com.djaunt.overseer.mobile.connection.PickedFile
@@ -45,6 +47,8 @@ import com.djaunt.overseer.mobile.screens.PcListState
 import com.djaunt.overseer.mobile.screens.SessionGroupKind
 import com.djaunt.overseer.mobile.screens.SessionListScreenModel
 import com.djaunt.overseer.mobile.screens.SessionListState
+import com.djaunt.overseer.mobile.screens.SessionScreenModel
+import com.djaunt.overseer.mobile.screens.SessionScreenState
 import com.djaunt.overseer.mobile.screens.TerminalOutput
 import com.djaunt.overseer.mobile.screens.TerminalScreenModel
 import com.djaunt.overseer.mobile.screens.TerminalStatus
@@ -230,6 +234,22 @@ class SampleTerminal(initial: TerminalStatus = TerminalStatus.Attached) : Termin
     override fun type(text: String) = true
 
     override fun detach() = Unit
+
+    override fun reportStall(stage: TerminalStallStage) = Unit
+}
+
+class SampleSessionScreen(initial: SessionScreenState = SampleData.screen) : SessionScreenModel {
+    override val state = MutableStateFlow(initial)
+
+    override fun show() = Unit
+
+    override fun hide() = Unit
+
+    override fun press(key: ScreenKey) = true
+
+    override fun type(text: String) = true
+
+    override fun refresh() = Unit
 }
 
 /** Opening a file shows its entry in [contents], or keeps loading. [listings] are the folders it can enter, by path. */

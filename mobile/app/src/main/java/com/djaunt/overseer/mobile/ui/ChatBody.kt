@@ -43,6 +43,7 @@ import com.djaunt.overseer.mobile.screens.ChatStatus
 import com.djaunt.overseer.mobile.screens.GroupsScreenModel
 import com.djaunt.overseer.mobile.screens.SessionAction
 import com.djaunt.overseer.mobile.screens.SessionRow
+import com.djaunt.overseer.mobile.screens.SessionScreenModel
 import kotlinx.coroutines.CoroutineScope
 
 @Composable
@@ -61,6 +62,7 @@ internal fun ChatBody(
     pickerScope: CoroutineScope = rememberCoroutineScope(),
     signIn: () -> Unit = {},
     groups: GroupsScreenModel,
+    screen: SessionScreenModel? = null,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     if (state.isRemoved) {
@@ -115,7 +117,7 @@ internal fun ChatBody(
                         Problem(it, model::retryConnection, pair, update)
                     }
                 }
-                Conversation(state, model, terminal, pcName, askDrafts, signIn)
+                Conversation(state, model, terminal, pcName, askDrafts, signIn, screen)
                 if (isEnding) {
                     Text("Ending the session…", Modifier.fillMaxWidth().background(palette.surface)
                         .padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = palette.muted)

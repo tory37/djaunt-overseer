@@ -2,6 +2,7 @@ package com.djaunt.overseer.mobile.ui
 
 import android.app.Application
 import android.net.Uri
+import android.view.ViewGroup
 import android.webkit.WebMessage
 import android.webkit.WebView
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +12,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.djaunt.overseer.mobile.api.TerminalStallStage
+import com.djaunt.overseer.mobile.sample.SampleSessionScreen
 import com.djaunt.overseer.mobile.sample.SampleTerminal
 import com.djaunt.overseer.mobile.screens.TerminalScreenModel
 import com.djaunt.overseer.mobile.theme.OverseerTheme
@@ -29,7 +32,7 @@ import org.robolectric.shadows.ShadowWebView
 @Implements(WebView::class)
 class StalledWebView : ShadowWebView() {
     @RealObject
-    private lateinit var view: WebView
+    lateinit var view: WebView
     private var visualStateCallback: WebView.VisualStateCallback? = null
 
     @Implementation
@@ -65,10 +68,17 @@ class TerminalStallTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private val stalls = mutableListOf<TerminalStallStage>()
+
     private fun openTerminal() {
         StalledWebView.opened.clear()
-        val model: TerminalScreenModel = SampleTerminal()
-        compose.setContent { PhoneTheme(OverseerTheme.Comic) { TerminalBody(model, Modifier.fillMaxSize()) } }
+        val model = object : TerminalScreenModel by SampleTerminal() {
+            override fun reportStall(stage: TerminalStallStage) {
+                stalls += stage
+            }
+        }
+        val screen = SampleSessionScreen()
+        compose.setContent { PhoneTheme(OverseerTheme.Comic) { TerminalBody(model, Modifier.fillMaxSize(), screen = screen) } }
         compose.waitForIdle()
     }
 
@@ -94,6 +104,29 @@ class TerminalStallTest {
     }
 
     @Test
+    fun thePageGetsAHeightToFill() {
+        openTerminal()
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, StalledWebView.opened.single().view.layoutParams.height)
+    }
+
+    @Test
+    fun eachStallIsReportedOnceWithTheStageThatNeverCame() {
+        openTerminal()
+        compose.runOnIdle { StalledWebView.opened.single().startPage() }
+        compose.mainClock.advanceTimeBy(ENGINE_STALL_MS + 1_000)
+        assertEquals(listOf(TerminalStallStage.Size), stalls)
+        startAndWrite(StalledWebView.opened.last())
+        compose.mainClock.advanceTimeBy(ENGINE_STALL_MS + 1_000)
+        assertEquals(listOf(TerminalStallStage.Size, TerminalStallStage.Draw), stalls)
+        compose.mainClock.advanceTimeBy(ENGINE_STALL_MS * 3)
+        assertEquals(2, stalls.size)
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(ENGINE_STALL_MS + 1_000)
+        assertEquals(listOf(TerminalStallStage.Size, TerminalStallStage.Draw, TerminalStallStage.Page), stalls)
+    }
+
+    @Test
     fun aFrameThatComesTooLateDoesNotCancelTheNewPage() {
         openTerminal()
         val page = StalledWebView.opened.single()
@@ -116,11 +149,14 @@ class TerminalStallTest {
         compose.onNodeWithText("Retry").assertDoesNotExist()
 
         compose.mainClock.advanceTimeBy(ENGINE_STALL_MS + 1_000)
-        compose.onNodeWithText("Terminal view closed.").assertIsDisplayed()
+        compose.onNodeWithText("The terminal view didn’t load.").assertIsDisplayed()
         compose.onNodeWithTag("terminal-page").assertDoesNotExist()
+        compose.onNodeWithTag("session-screen").assertIsDisplayed()
+        compose.onNodeWithText("Ctrl").assertDoesNotExist()
         compose.onNodeWithText("Retry").performClick()
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithTag("terminal-page").assertExists()
+        compose.onNodeWithTag("session-screen").assertDoesNotExist()
         assertEquals(3, StalledWebView.opened.size)
         compose.mainClock.advanceTimeBy(ENGINE_STALL_MS + 1_000)
         assertEquals(4, StalledWebView.opened.size)

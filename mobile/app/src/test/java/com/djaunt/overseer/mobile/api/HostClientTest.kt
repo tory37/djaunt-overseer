@@ -84,6 +84,25 @@ class HostClientTest {
     }
 
     @Test
+    fun aScreenIsReadAndItsInputGoesOutOnce() = runBlocking<Unit> {
+        answer(200, """{"screenId":"a","text":"Trust it?"}""")
+        answer(200, """{"screenId":"b","text":"Welcome"}""")
+        answer(200, "{}")
+        assertEquals(ShownScreen("a", "Trust it?"), api.screen("s 1"))
+        assertEquals("GET /v1/sessions/s%201/screen HTTP/1.1", server.takeRequest().requestLine)
+        assertEquals("b", api.sendScreenInput("s 1", ScreenInputRequest("r", "a", key = ScreenKey.Enter)).screenId)
+        val input = server.takeRequest()
+        assertEquals("POST /v1/sessions/s%201/screen/input HTTP/1.1", input.requestLine)
+        assertEquals("""{"requestId":"r","screenId":"a","key":"enter"}""", input.body.readUtf8())
+        api.reportTerminalStall(TerminalStallStage.Size)
+        val stall = server.takeRequest()
+        assertEquals("/v1/terminal-stall" to """{"stage":"size"}""", stall.path to stall.body.readUtf8())
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        assertEquals(HostFailure.Unreachable, failureOf { api.sendScreenInput("s 1", ScreenInputRequest("r", "a", text = "y")) })
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
     fun aFolderIsListedByItsPathOnTheComputer() = runBlocking<Unit> {
         val listing = """{"folder":"C:\\app","dir":"C:\\app\\src","parent":"C:\\app","entries":[],"isCut":false}"""
         answer(200, listing)

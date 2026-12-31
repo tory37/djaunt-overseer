@@ -14,6 +14,7 @@ import com.djaunt.overseer.mobile.api.SavedCommand
 import com.djaunt.overseer.mobile.api.SessionState
 import com.djaunt.overseer.mobile.api.SignInLink
 import com.djaunt.overseer.mobile.api.StartOptions
+import com.djaunt.overseer.mobile.api.TerminalStallStage
 import com.djaunt.overseer.mobile.connection.OutgoingPrompt
 import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.phoneSession
@@ -90,6 +91,22 @@ class SessionScreensTest {
         runCurrent()
         assertTrue(list.state.value.needsTerminal.isEmpty())
         assertFalse(list.state.value.groups.any { it.kind == SessionGroupKind.NeedsYou })
+    }
+
+    @Test
+    fun aSessionThatNeedsItsScreenNeedsTheUser() {
+        val sessions = listOf(phoneSession("a"), phoneSession("b").copy(needsScreen = true))
+        val needsYou = sessionGroupsOf(sessions, collapsed = emptySet()).first()
+        assertEquals(SessionGroupKind.NeedsYou to listOf("b"), needsYou.kind to needsYou.rows.map { it.id })
+        assertTrue(needsYou.rows.single().isAsking)
+        assertFalse(needsYou.rows.single().canSwitchModel)
+    }
+
+    @Test
+    fun aStallThatThePcRefusesToLogIsForgotten() = withComputer { pc ->
+        TerminalViewModel("s1", pc.api, pc.connection).reportStall(TerminalStallStage.Draw)
+        runCurrent()
+        assertEquals(listOf(TerminalStallStage.Draw), pc.api.stalls)
     }
 
     @Test

@@ -22,7 +22,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.djaunt.overseer.mobile.TappedSession
 import com.djaunt.overseer.mobile.api.*
-import com.djaunt.overseer.mobile.connection.SendStatus
 import com.djaunt.overseer.mobile.connection.ConnectionStatus
 import com.djaunt.overseer.mobile.lock.*
 import com.djaunt.overseer.mobile.notices.NotificationsScreenModel
@@ -147,6 +146,7 @@ class Models(
     val usage: () -> UsageScreenModel?,
     val signIn: () -> ClaudeSignInScreenModel? = { null },
     val files: (String) -> SessionFilesScreenModel? = { null },
+    val screen: (String) -> SessionScreenModel? = { null },
 )
 
 @Composable
@@ -209,14 +209,15 @@ private fun Unlocked(
     val inSession = page in SESSION_PAGES
     val chat = if (canConnect && inSession) remember(pc.id, id, nav.entry, isOnline) { models.chat(id) } else null
     val files = if (canConnect && inSession) remember(pc.id, id, nav.entry) { models.files(id) } else null
+    val screen = if (canConnect && inSession) remember(pc.id, id, nav.entry, isOnline) { models.screen(id) } else null
     val chatState = chat?.state?.collectAsStateWithLifecycle()?.value
-    val waiting = chatState?.session?.needsAnswer == true || chatState?.openAsks?.isNotEmpty() == true ||
-        chatState?.outgoing?.any { (it.status as? SendStatus.Failed)?.needsTerminal == true } == true
+    val waiting = chatState?.session?.isAsking == true || chatState?.openAsks?.isNotEmpty() == true ||
+        chatState?.hasBlockedPrompt == true
     val pose = when {
         list.status is SessionListStatus.Unavailable || chatState?.connectionFailure != null -> HelmetPose.Offline
         page == Page.Chat && waiting -> HelmetPose.Waiting
         page == Page.Chat -> if (chatState?.session?.state == SessionState.Working) HelmetPose.Talking else HelmetPose.Idle
-        list.groups.any { group -> group.rows.any { it.needsAnswer } } -> HelmetPose.Waiting
+        list.groups.any { group -> group.rows.any { it.isAsking } } -> HelmetPose.Waiting
         list.isAnyWorking -> HelmetPose.Talking
         waiting || list.needsTerminal.isNotEmpty() -> HelmetPose.Waiting
         else -> HelmetPose.Idle
@@ -284,7 +285,7 @@ private fun Unlocked(
                         ChatBody(chat, nav.draft(pc.id), { nav.edit(pc.id, it) }, actions, { actions = false },
                             { nav.go(Page.Terminal) }, pair, models.updates::checkNow, back, name,
                             requireNotNull(nav.model("asks-${pc.id}-$id") { AskEntry() }).drafts, nav.viewModelScope, openSignIn,
-                            groups = models.groups)
+                            groups = models.groups, screen = screen)
                     }
                 }
                 Page.File -> if (files == null) Repair(back, pair) else FileViewer(files, back, pair, models.updates::checkNow)
@@ -296,7 +297,7 @@ private fun Unlocked(
                     val terminal = if (canConnect) remember(pc.id, id, nav.entry, isOnline) { models.terminal(id) } else null
                     if (terminal == null) Repair(back, pair) else Column {
                         Header("Terminal", back, sub = { Text(chatState?.session?.folderName ?: name, style = type.label, color = palette.muted) })
-                        TerminalBody(terminal, Modifier.weight(1f).fillMaxWidth(), terminalView)
+                        TerminalBody(terminal, Modifier.weight(1f).fillMaxWidth(), terminalView, screen)
                     }
                 }
             }

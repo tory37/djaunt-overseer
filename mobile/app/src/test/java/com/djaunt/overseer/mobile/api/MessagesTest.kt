@@ -139,8 +139,17 @@ class MessagesTest {
     }
 
     @Test
+    fun screenInputIsAKeyOrATextInTheHostsWords() {
+        assertEquals("""{"requestId":"r","screenId":"s","key":"escape"}""", HostJson.encodeToString(ScreenInputRequest("r", "s", key = ScreenKey.Escape)))
+        assertEquals("""{"requestId":"r","screenId":"s","text":"y"}""", HostJson.encodeToString(ScreenInputRequest("r", "s", text = "y")))
+        val hostKeys = Regex("""\["(\w+)",""").findAll(File(repoDir, "host/src/phoneScreen.ts").readText()).map { it.groupValues[1] }.toSet()
+        assertEquals(hostKeys, ScreenKey.entries.map { HostJson.encodeToString(it).trim('"') }.toSet())
+    }
+
+    @Test
     fun secretsNeverShowInText() {
-        val shown = listOf(PairAnswer("id", "secret-token", "PC", 1), PairRequest("secret-code", "Phone"), AccessToken("secret-token")).joinToString()
+        val shown = listOf(PairAnswer("id", "secret-token", "PC", 1), PairRequest("secret-code", "Phone"), AccessToken("secret-token"),
+            ShownScreen("id", "secret"), ScreenInputRequest("r", "s", text = "secret")).joinToString()
         assertFalse(shown.contains("secret"))
     }
 }
