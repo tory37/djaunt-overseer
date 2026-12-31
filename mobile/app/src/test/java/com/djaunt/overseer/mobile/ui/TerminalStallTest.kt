@@ -7,22 +7,28 @@ import android.webkit.WebMessage
 import android.webkit.WebView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.djaunt.overseer.mobile.api.TerminalStallStage
+import com.djaunt.overseer.mobile.repoDir
 import com.djaunt.overseer.mobile.sample.SampleSessionScreen
 import com.djaunt.overseer.mobile.sample.SampleTerminal
 import com.djaunt.overseer.mobile.screens.TerminalScreenModel
 import com.djaunt.overseer.mobile.theme.OverseerTheme
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
@@ -139,6 +145,8 @@ class TerminalStallTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @OptIn(ExperimentalRoborazziApi::class)
     fun aStalledPageIsOpenedAgainOnceAndThenOffersRetry() {
         openTerminal()
         compose.mainClock.advanceTimeBy(ENGINE_STALL_MS - 1_000)
@@ -151,7 +159,10 @@ class TerminalStallTest {
         compose.mainClock.advanceTimeBy(ENGINE_STALL_MS + 1_000)
         compose.onNodeWithText("The terminal view didn’t load.").assertIsDisplayed()
         compose.onNodeWithTag("terminal-page").assertDoesNotExist()
-        compose.onNodeWithTag("session-screen").assertIsDisplayed()
+        compose.onNodeWithTag("session-screen").assertIsDisplayed().assertHeightIsAtLeast(460.dp)
+        compose.onNodeWithText("Enter").assertIsDisplayed()
+        compose.onNodeWithText("Type").assertIsDisplayed()
+        captureScreenRoboImage(repoDir.resolve("mobile/screenshots/comic-screen-terminal.png"))
         compose.onNodeWithText("Ctrl").assertDoesNotExist()
         compose.onNodeWithText("Retry").performClick()
         compose.mainClock.advanceTimeBy(1_000)

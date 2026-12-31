@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.djaunt.overseer.mobile.api.HostFailure
@@ -76,7 +77,7 @@ internal fun ChatHistory(
     modifier: Modifier = Modifier,
     request: OpenRequest? = null,
     signIn: () -> Unit = {},
-    card: @Composable () -> Unit = {},
+    card: @Composable (Dp) -> Unit = {},
 ) {
     val lastMessage = state.items.lastOrNull()
     val lastAnswer = state.items.lastOrNull { it is ChatItem.FromAi } as? ChatItem.FromAi
@@ -110,6 +111,7 @@ internal fun ChatHistory(
     }
     BoxWithConstraints(modifier) {
         val height = constraints.maxHeight
+        val requestHeight = maxHeight - 16.dp - loadingSpace
         SideEffect {
             val changed = anchor.height != height || anchor.lastMessage != lastMessage || anchor.lastPrompt != lastPrompt
             if (request == null && anchor.height != null && changed && !list.canScrollForward) {
@@ -144,7 +146,7 @@ internal fun ChatHistory(
                     items(state.outgoing, key = { "outgoing-${it.id}" }) {
                         Outgoing(it, model, state, terminal.takeIf { request?.hasScreen != true })
                     }
-                    if (request != null) item(key = "request") { card() }
+                    if (request != null) item(key = "request") { card(requestHeight) }
                     item(key = "history-end") { Spacer(Modifier.height(1.dp)) }
                 }
                 // Not a row of the list: the list would keep it in view and push the messages the user reads away.

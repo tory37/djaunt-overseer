@@ -83,7 +83,7 @@ internal fun ColumnScope.Conversation(
         if (drafts.selected != current?.ask?.askId) drafts.selected = null
     }
 
-    ChatHistory(state, model, terminal, Modifier.weight(1f).fillMaxWidth(), request, signIn) {
+    ChatHistory(state, model, terminal, Modifier.weight(1f).fillMaxWidth(), request, signIn) { viewport ->
         if (card != null && draft != null) key(card.ask) {
             Column(Modifier.semantics { isTraversalGroup = true }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 closed.filterNot { it == card }.forEach {
@@ -113,11 +113,10 @@ internal fun ColumnScope.Conversation(
             }
         }
         if (offeredScreen != null) {
-            Column(Modifier.padding(top = if (card == null) 0.dp else 16.dp), Arrangement.spacedBy(12.dp)) {
-                Text("$aiName may be asking something. Answer it here.", style = type.row)
-                SessionScreenPanel(offeredScreen, Modifier.fillMaxWidth())
-                Action("Open terminal", Modifier.fillMaxWidth(), enabled = canOpen, icon = "terminal", onClick = terminal)
-            }
+            SessionScreenPanel(
+                offeredScreen, Modifier.fillMaxWidth().padding(top = if (card == null) 0.dp else 16.dp),
+                aiName, viewport, canOpen, terminal,
+            )
         }
     }
     if (current == null && card != null) {

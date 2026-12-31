@@ -616,7 +616,19 @@ class PhoneTest {
                 "refused" to SampleData.screenInputRefused, "unreachable" to SampleData.screenUnreachable,
                 "host-old" to SampleData.screenHostTooOld,
             )
-            states.forEach { (name, state) -> shot("screen-$name$suffix") { screen.state.value = state } }
+            states.forEach { (name, state) ->
+                shot("screen-$name$suffix") { screen.state.value = state }
+                if (state.content is ScreenContent.Showing) {
+                    val keys = listOf(hasContentDescription("Up"), hasContentDescription("Down"), hasText("Enter"), hasText("Esc"),
+                        hasContentDescription("Left"), hasContentDescription("Right"), hasText("Tab"), hasText("Space"))
+                    keys.forEach { key ->
+                        val node = compose.onNode(key).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                            .assertWidthIsAtLeast(48.dp).fetchSemanticsNode()
+                        assertEquals(node.size.width.toFloat(), node.boundsInRoot.width, 1f)
+                        assertEquals(node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+                    }
+                }
+            }
             assertEquals(HelmetPose.Waiting, helmetPose)
         }
     }

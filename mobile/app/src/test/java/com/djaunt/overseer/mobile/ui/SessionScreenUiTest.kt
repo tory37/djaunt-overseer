@@ -2,11 +2,18 @@ package com.djaunt.overseer.mobile.ui
 
 import android.app.Application
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -16,6 +23,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.dp
 import com.djaunt.overseer.mobile.api.ScreenKey
 import com.djaunt.overseer.mobile.connection.AskCard
 import com.djaunt.overseer.mobile.sample.SampleChat
@@ -23,6 +34,7 @@ import com.djaunt.overseer.mobile.sample.SampleData
 import com.djaunt.overseer.mobile.sample.SampleGroups
 import com.djaunt.overseer.mobile.sample.SampleSessionScreen
 import com.djaunt.overseer.mobile.screens.ChatState
+import com.djaunt.overseer.mobile.screens.ScreenContent
 import com.djaunt.overseer.mobile.screens.SessionScreenModel
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import org.junit.Assert.assertEquals
@@ -81,12 +93,56 @@ class SessionScreenUiTest {
     @Test
     fun everyKeyIsPressedOnce() {
         showPanel()
-        for (label in listOf("Up", "Down", "Left", "Right", "Enter", "Esc", "Tab", "Space")) {
-            compose.onNodeWithText(label).performClick()
-        }
+        val arrows = listOf("Up", "Down", "Left", "Right").map { compose.onNodeWithContentDescription(it) }
+        val keys = arrows + listOf("Enter", "Esc", "Tab", "Space").map { compose.onNodeWithText(it) }
+        keys.forEach { it.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick() }
         assertEquals(listOf("show") + ScreenKey.entries.map { it.name }, calls)
+        val positions = keys.map { it.getUnclippedBoundsInRoot() }
         compose.runOnIdle { sample.state.value = SampleData.screenSending }
-        compose.onNodeWithText("Enter").assertIsNotEnabled()
+        assertEquals(positions, keys.map { it.assertIsNotEnabled().getUnclippedBoundsInRoot() })
+    }
+
+    @Test
+    fun aWideScreenOpensAtTheBottomLeftAndKeepsBothOffsetsOnRefresh() {
+        val text = "-".repeat(477) + "\nrow".repeat(40)
+        sample.state.value = SampleData.screen.copy(content = ScreenContent.Showing(text))
+        showPanel()
+        val well = compose.onNodeWithTag("session-screen")
+        val bounds = well.getUnclippedBoundsInRoot()
+        fun textBounds() = compose.onNodeWithText("row", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val initial = textBounds()
+        assertTrue(initial.top < bounds.top && initial.bottom <= bounds.bottom)
+        assertTrue(initial.left >= bounds.left && initial.right > bounds.right)
+        well.performTouchInput { swipeDown(durationMillis = 800) }
+        well.performTouchInput { swipeLeft(durationMillis = 800) }
+        val scrolled = textBounds()
+        assertTrue(scrolled.top > initial.top && scrolled.left < initial.left)
+        compose.runOnIdle { sample.state.value = SampleData.screen.copy(content = ScreenContent.Showing("$text\nnext")) }
+        assertEquals(scrolled.top, textBounds().top)
+        assertEquals(scrolled.left, textBounds().left)
+        val update = compose.onNodeWithContentDescription("Screen update 1").fetchSemanticsNode()
+        assertEquals(LiveRegionMode.Polite, update.config[SemanticsProperties.LiveRegion])
+        assertTrue(SemanticsProperties.LiveRegion !in well.fetchSemanticsNode().config)
+    }
+
+    @Test
+    fun aShorterTerminalKeepsTheLastLineAndTheDraftInReach() {
+        val height = mutableStateOf(480.dp)
+        val theme = mutableStateOf(OverseerTheme.Comic)
+        compose.setContent {
+            PhoneTheme(theme.value) { SessionScreenPanel(model, Modifier.fillMaxWidth().height(height.value)) }
+        }
+        val field = compose.onNodeWithContentDescription("Text to type")
+        field.performTextInput("draft")
+        compose.runOnIdle { height.value = 200.dp }
+        for (design in OverseerTheme.entries) {
+            compose.runOnIdle { theme.value = design }
+            val well = compose.onNodeWithTag("session-screen").assertHeightIsAtLeast(64.dp).getUnclippedBoundsInRoot()
+            val text = compose.onNodeWithText("Press enter", substring = true, useUnmergedTree = true)
+            assertTrue(text.getUnclippedBoundsInRoot().bottom <= well.bottom)
+            field.performScrollTo().assertIsDisplayed().assertTextContains("draft")
+            compose.onNodeWithText("Type").assertIsDisplayed()
+        }
     }
 
     @Test
@@ -98,7 +154,8 @@ class SessionScreenUiTest {
         compose.onNodeWithText("Type").performClick()
         assertEquals("type my-app", calls.last())
         compose.runOnIdle { sample.state.value = SampleData.screenChanged }
-        compose.onNodeWithText("nothing was typed", substring = true).assertIsDisplayed()
+        val notice = compose.onNodeWithText("nothing was typed", substring = true).assertIsDisplayed()
+        assertEquals(LiveRegionMode.Polite, notice.fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
         field.assertTextContains("my-app")
         compose.onNodeWithText("Type").performClick()
         compose.runOnIdle { sample.state.value = SampleData.screen }
@@ -121,6 +178,8 @@ class SessionScreenUiTest {
     fun theChatShowsTheScreenAndKeepsTheTerminalAsASecondWay() {
         var isTerminalOpen = false
         val chat = showChat(SampleData.chatWithScreen) { isTerminalOpen = true }
+        compose.onNodeWithText("GPT · NEEDS AN ANSWER").assertIsDisplayed()
+        compose.onNodeWithText("Answer it here").assertIsDisplayed()
         compose.onNodeWithTag("session-screen").assertIsDisplayed()
         compose.onNodeWithText("Open terminal").performScrollTo().performClick()
         assertTrue(isTerminalOpen)

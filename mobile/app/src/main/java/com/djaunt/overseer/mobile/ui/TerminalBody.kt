@@ -137,9 +137,7 @@ fun TerminalBody(
                 }
             }
             if (closed && screen != null) {
-                Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    SessionScreenPanel(screen, Modifier.fillMaxWidth())
-                }
+                SessionScreenPanel(screen, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp, vertical = 8.dp))
                 return@Column
             }
             val view = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp, vertical = if (compact) 0.dp else 16.dp)
