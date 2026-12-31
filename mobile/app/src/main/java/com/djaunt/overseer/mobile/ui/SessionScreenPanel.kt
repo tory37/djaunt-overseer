@@ -10,10 +10,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -24,9 +26,12 @@ import com.djaunt.overseer.mobile.api.ScreenKey
 import com.djaunt.overseer.mobile.screens.ScreenContent
 import com.djaunt.overseer.mobile.screens.ScreenNotice
 import com.djaunt.overseer.mobile.screens.SessionScreenModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 private const val MAX_TYPED_CHARS = 4_000
+private const val MIN_LINES = 3
+private const val STANDS_STILL_MS = 3_000L
 private val LINE_BREAKS = Regex("[\r\n]+")
 private val polite = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
 
@@ -41,6 +46,13 @@ private fun ScreenNotice.message() = when (this) {
 private fun ScreenContent.Failed.message() =
     if (failure == HostFailure.HostTooOld) "Update Overseer on the PC to see the screen here." else failure.messageForUser()
 
+/** Kept in memory only, because Android would write saved state to disk and this can be a password. */
+class ScreenDraft {
+    var text by mutableStateOf("")
+    var isSent by mutableStateOf(false)
+}
+
+/** [needsAnswer] is false when the session may have gone on since. */
 @Composable
 fun SessionScreenPanel(
     model: SessionScreenModel,
@@ -49,19 +61,18 @@ fun SessionScreenPanel(
     chatHeight: Dp = Dp.Infinity,
     canOpen: Boolean = false,
     openTerminal: (() -> Unit)? = null,
+    needsAnswer: Boolean = true,
+    draft: ScreenDraft = remember(model) { ScreenDraft() },
 ) {
     val state by model.state.collectAsStateWithLifecycle()
-    // Not saveable: Android would write it to disk, and it can be a password.
-    var draft by remember(model) { mutableStateOf("") }
-    var isDraftSent by remember(model) { mutableStateOf(false) }
     LifecycleStartEffect(model) {
         model.show()
         onStopOrDispose { model.hide() }
     }
-    if (isDraftSent) {
-        LaunchedEffect(model) {
-            if (model.state.first { !it.isSending }.notice == null) draft = ""
-            isDraftSent = false
+    if (draft.isSent) {
+        LaunchedEffect(model, draft) {
+            if (model.state.first { !it.isSending }.notice == null) draft.text = ""
+            draft.isSent = false
         }
     }
     val chat = aiName != null
@@ -75,7 +86,7 @@ fun SessionScreenPanel(
         if (content !is ScreenContent.Showing) {
             val scroll = if (chat) Modifier else Modifier.verticalScroll(rememberScrollState())
             Column(scroll.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-                if (aiName != null) ScreenHeading(aiName)
+                if (aiName != null) ScreenHeading(aiName, needsAnswer)
                 InputNotice(state.notice)
                 if (content is ScreenContent.Failed) {
                     Text(content.message(), polite, color = palette.warn, style = type.control)
@@ -95,28 +106,38 @@ fun SessionScreenPanel(
             else -> (height - keysHeight - 12.dp).coerceAtLeast(200.dp)
         }
         val display: @Composable (Modifier) -> Unit = { area ->
-            Column(area, Arrangement.spacedBy(12.dp)) {
-                if (aiName != null) ScreenHeading(aiName)
-                if (state.notice != null) {
-                    InputNotice(state.notice)
-                } else if (chat) {
-                    Text(if (state.isSending) "Sending…" else "Answer it here", polite, style = type.row)
+            if (aiName == null) {
+                ScreenText(content.text, area)
+            } else {
+                val line = with(LocalDensity.current) { type.code.lineHeight.toDp() }
+                HeadedScreen(displayHeight, line * MIN_LINES + 24.dp, area, header = {
+                    ScreenHeading(aiName, needsAnswer)
+                    val title = if (needsAnswer) "Answer it here" else "What its terminal shows"
+                    if (state.notice != null) {
+                        InputNotice(state.notice)
+                    } else {
+                        Text(if (state.isSending) "Sending…" else title, polite, style = type.row)
+                    }
+                }) {
+                    ScreenText(content.text, Modifier.height(line * 12 + 24.dp))
                 }
-                val lines = with(LocalDensity.current) { type.code.lineHeight.toDp() } * 12 + 24.dp
-                ScreenText(content.text, Modifier.weight(1f, fill = !chat).height(lines))
             }
         }
         val controls: @Composable (Modifier) -> Unit = { area ->
             Column(area, Arrangement.spacedBy(12.dp)) {
                 ScreenKeys(state.canType, keyHeight, secondaryHeight) { model.press(it) }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val hint = if (!chat && state.isSending) "Sending…" else "Type without Enter"
-                    Text(hint, polite, color = palette.muted, style = type.label)
+                    if (!chat && state.notice != null) {
+                        InputNotice(state.notice)
+                    } else {
+                        val hint = if (!chat && state.isSending) "Sending…" else "Type without Enter"
+                        Text(hint, polite, color = palette.muted, style = type.label)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val edit = { text: String -> draft = text.replace(LINE_BREAKS, " ").take(MAX_TYPED_CHARS) }
-                        Field(draft, edit, "Text to type", Modifier.weight(1f), enabled = !isDraftSent)
-                        Action("Type", Modifier.widthIn(min = 64.dp), enabled = state.canType && draft.isNotEmpty()) {
-                            isDraftSent = model.type(draft)
+                        val edit = { text: String -> draft.text = text.replace(LINE_BREAKS, " ").take(MAX_TYPED_CHARS) }
+                        Field(draft.text, edit, "Text to type", Modifier.weight(1f), enabled = !draft.isSent, isExact = true)
+                        Action("Type", Modifier.widthIn(min = 64.dp), enabled = state.canType && draft.text.isNotEmpty()) {
+                            draft.isSent = model.type(draft.text)
                         }
                     }
                 }
@@ -127,14 +148,32 @@ fun SessionScreenPanel(
         if (wide) {
             val controlWidth = (maxWidth * 0.42f).coerceIn(296.dp, 400.dp)
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
-                display(Modifier.weight(1f).heightIn(max = displayHeight))
+                display(if (chat) Modifier.weight(1f) else Modifier.weight(1f).height(displayHeight))
                 controls(keys.width(controlWidth))
             }
         } else {
             Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-                display(if (chat) Modifier.heightIn(max = displayHeight) else Modifier.weight(1f))
+                display(if (chat) Modifier else Modifier.weight(1f))
                 controls(Modifier.heightIn(max = if (chat) Dp.Infinity else (height - 80.dp).coerceAtLeast(keyHeight)).then(keys))
             }
+        }
+    }
+}
+
+/** Fits [maxHeight], unless a long header would leave the screen less than [minScreen]. */
+@Composable
+private fun HeadedScreen(
+    maxHeight: Dp, minScreen: Dp, modifier: Modifier, header: @Composable () -> Unit, screen: @Composable () -> Unit,
+) {
+    Layout(listOf({ Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { header() } }, screen), modifier) { (headers, screens), constraints ->
+        val free = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        val top = headers.single().measure(free)
+        val screenTop = top.height + 12.dp.roundToPx()
+        val room = maxOf(maxHeight.roundToPx() - screenTop, minScreen.roundToPx())
+        val shown = screens.single().measure(free.copy(maxHeight = room))
+        layout(constraints.maxWidth, screenTop + shown.height) {
+            top.placeRelative(0, 0)
+            shown.placeRelative(0, screenTop)
         }
     }
 }
@@ -149,13 +188,13 @@ private fun Modifier.requestFrame(): Modifier {
 }
 
 @Composable
-private fun ScreenHeading(aiName: String) {
+private fun ScreenHeading(aiName: String, needsAnswer: Boolean) {
     Row(Modifier.semantics(mergeDescendants = true) {
         heading()
         liveRegion = LiveRegionMode.Polite
     }, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Glyph("terminal", palette.accent)
-        Text("$aiName · Needs an answer".uppercase(), color = palette.accent, style = type.label,
+        Text("$aiName · ${if (needsAnswer) "Needs an answer" else "Screen"}".uppercase(), color = palette.accent, style = type.label,
             fontWeight = FontWeight.Bold, letterSpacing = 0.06.em)
     }
 }
@@ -184,16 +223,21 @@ private fun ScreenText(text: String, modifier: Modifier) {
     val vertical = rememberScrollState(Int.MAX_VALUE)
     val horizontal = rememberScrollState()
     val colors = palette
-    var previousHeight by remember { mutableIntStateOf(0) }
-    LaunchedEffect(vertical.viewportSize) {
-        val lostHeight = previousHeight - vertical.viewportSize
-        if (lostHeight > 0 && vertical.maxValue - vertical.value <= lostHeight) {
-            vertical.scrollTo(vertical.maxValue)
-        }
-        previousHeight = vertical.viewportSize
+    var previousEnd by remember { mutableIntStateOf(0) }
+    LaunchedEffect(vertical.maxValue) {
+        val wasAtEnd = vertical.value >= previousEnd
+        previousEnd = vertical.maxValue
+        if (wasAtEnd) vertical.scrollTo(vertical.maxValue)
     }
-    var revision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(text) { revision++ }
+    var announcedText by remember { mutableStateOf(text) }
+    var updates by remember { mutableIntStateOf(0) }
+    LaunchedEffect(text) {
+        if (text == announcedText) return@LaunchedEffect
+        // A spinner or a timer would make TalkBack speak after every read.
+        delay(STANDS_STILL_MS)
+        announcedText = text
+        updates++
+    }
     Box(modifier.fillMaxWidth().clip(corner).background(colors.raised)) {
         Box(
             Modifier.fillMaxSize().testTag("session-screen").verticalScroll(vertical).horizontalScroll(horizontal).padding(12.dp),
@@ -204,7 +248,7 @@ private fun ScreenText(text: String, modifier: Modifier) {
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(8.dp)
                 .semantics {
                     liveRegion = LiveRegionMode.Polite
-                    if (revision > 1) contentDescription = "Screen update ${revision - 1}"
+                    if (updates > 0) contentDescription = "Screen update $updates"
                 }.drawBehind {
                     val range = horizontal.maxValue
                     if (range <= 0) return@drawBehind

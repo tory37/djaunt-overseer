@@ -1,5 +1,6 @@
 package com.djaunt.overseer.mobile.screens
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.djaunt.overseer.mobile.api.HostApi
@@ -21,6 +22,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val READ_AGAIN_AFTER_MS = 1_500L
+private const val UNREAD_FOR_MS = 500L
+private val MOVING_KEYS = setOf(ScreenKey.Up, ScreenKey.Down, ScreenKey.Left, ScreenKey.Right, ScreenKey.Tab)
 
 sealed interface ScreenContent {
     data object Loading : ScreenContent
@@ -74,11 +77,14 @@ class SessionScreenViewModel(
     private val sessionId: String,
     private val api: HostApi,
     private val connection: HostConnection,
+    private val nowMs: () -> Long = SystemClock::elapsedRealtime,
 ) : ViewModel(), SessionScreenModel {
     private val _state = MutableStateFlow(SessionScreenState())
     override val state: StateFlow<SessionScreenState> = _state
 
     private var shownScreen: ShownScreen? = null
+    private var changedByItselfAtMs: Long? = null
+    private var changedByAnswerAtMs: Long? = null
     private var isWanted = false
     private var reading: Job? = null
 
@@ -103,9 +109,10 @@ class SessionScreenViewModel(
         reading?.cancel()
     }
 
-    override fun press(key: ScreenKey) = send { ScreenInputRequest(newRequestId(), it, key = key) }
+    override fun press(key: ScreenKey) = send(canAnswer = key !in MOVING_KEYS) { ScreenInputRequest(newRequestId(), it, key = key) }
 
-    override fun type(text: String) = text.isNotEmpty() && send { ScreenInputRequest(newRequestId(), it, text = text) }
+    override fun type(text: String) =
+        text.isNotEmpty() && send(canAnswer = true) { ScreenInputRequest(newRequestId(), it, text = text) }
 
     override fun refresh() {
         val isOnline = connection.status.value == ConnectionStatus.Online
@@ -115,7 +122,7 @@ class SessionScreenViewModel(
         if (isOnline) keepReading() else connection.retryNow()
     }
 
-    private fun send(inputFor: (screenId: String) -> ScreenInputRequest): Boolean {
+    private fun send(canAnswer: Boolean, inputFor: (screenId: String) -> ScreenInputRequest): Boolean {
         val answeredScreen = shownScreen
         if (answeredScreen == null || !_state.value.canType) {
             return false
@@ -125,11 +132,15 @@ class SessionScreenViewModel(
             _state.update { it.copy(notice = ScreenNotice.InputFailed(status.failure)) }
             return false
         }
+        if (isJustNow(changedByItselfAtMs) || canAnswer && isJustNow(changedByAnswerAtMs)) {
+            _state.update { it.copy(notice = ScreenNotice.ScreenChanged) }
+            return false
+        }
         // A read that is still on its way could otherwise put the earlier screen back.
         reading?.cancel()
         _state.update { it.copy(isSending = true, notice = null) }
         viewModelScope.launch {
-            val notice = noticeAfter(inputFor(answeredScreen.screenId))
+            val notice = noticeAfter(inputFor(answeredScreen.screenId), canAnswer)
             if (notice == ScreenNotice.ScreenChanged) {
                 read()
             }
@@ -139,8 +150,13 @@ class SessionScreenViewModel(
         return true
     }
 
-    private suspend fun noticeAfter(input: ScreenInputRequest): ScreenNotice? = try {
-        showScreen(api.sendScreenInput(sessionId, input))
+    /** The user can't have read a screen this new, so the tap was meant for the one before. */
+    private fun isJustNow(changedAtMs: Long?) = changedAtMs != null && nowMs() - changedAtMs < UNREAD_FOR_MS
+
+    private suspend fun noticeAfter(input: ScreenInputRequest, canAnswer: Boolean): ScreenNotice? = try {
+        val screen = api.sendScreenInput(sessionId, input)
+        changedByAnswerAtMs = if (canAnswer && screen.screenId != input.screenId) nowMs() else null
+        showScreen(screen)
         null
     } catch (error: HostException) {
         val hasChanged = (error.failure as? HostFailure.Refused)?.code == HostErrorCode.ScreenChanged
@@ -161,7 +177,11 @@ class SessionScreenViewModel(
     }
 
     private suspend fun read(): HostFailure? = try {
-        showScreen(api.screen(sessionId))
+        val screen = api.screen(sessionId)
+        if (shownScreen != null && shownScreen?.screenId != screen.screenId) {
+            changedByItselfAtMs = nowMs()
+        }
+        showScreen(screen)
         null
     } catch (error: HostException) {
         readFailureOf(error.failure).also { failure -> _state.update { it.copy(content = ScreenContent.Failed(failure)) } }

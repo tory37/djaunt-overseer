@@ -25,6 +25,7 @@ import org.junit.rules.TemporaryFolder
 
 private const val SESSION = "s1"
 private const val POLL_MS = 1_500L
+private const val GUARD_MS = 500L
 
 class SessionScreenTest {
     @get:Rule
@@ -39,9 +40,13 @@ class SessionScreenTest {
         pc.api.connections.last().open(listOf(phoneSession(SESSION)))
         runCurrent()
         pc.api.screen = { ShownScreen("a", "Trust this folder?") }
-        val screen = SessionScreenViewModel(SESSION, pc.api, pc.connection)
-        test(pc, screen)
-        screen.hide()
+        val screen = SessionScreenViewModel(SESSION, pc.api, pc.connection) { testScheduler.currentTime }
+        try {
+            test(pc, screen)
+        } finally {
+            // The reads would go on forever in virtual time, also after a failed check.
+            screen.hide()
+        }
     }
 
     private fun SessionScreenViewModel.text() = (state.value.content as ScreenContent.Showing).text
@@ -154,6 +159,75 @@ class SessionScreenTest {
         runCurrent()
         assertEquals("b", pc.api.screenInputs.last().screenId)
         assertNull(screen.state.value.notice)
+    }
+
+    @Test
+    fun aTapJustAfterAPollChangedTheScreenIsNotSent() = withScreen { pc, screen ->
+        screen.show()
+        runCurrent()
+        pc.api.screen = { ShownScreen("b", "Delete everything?") }
+        pc.api.onScreenInput = { ShownScreen("c", "Deleted") }
+        advanceTimeBy(POLL_MS + 1)
+        assertFalse(screen.press(ScreenKey.Enter))
+        assertFalse(screen.press(ScreenKey.Down))
+        assertFalse(screen.type("yes"))
+        assertEquals(SessionScreenState(ScreenContent.Showing("Delete everything?"), notice = ScreenNotice.ScreenChanged), screen.state.value)
+        assertTrue(pc.api.screenInputs.isEmpty())
+
+        advanceTimeBy(GUARD_MS)
+        assertTrue(screen.press(ScreenKey.Enter))
+        assertEquals("b", pc.api.screenInputs.single().screenId)
+    }
+
+    @Test
+    fun aPollThatBringsTheSameScreenHoldsNothingBack() = withScreen { pc, screen ->
+        screen.show()
+        pc.api.onScreenInput = { ShownScreen("b", "Welcome") }
+        advanceTimeBy(POLL_MS + 1)
+        assertEquals(2, pc.api.screenReads)
+        assertTrue(screen.press(ScreenKey.Enter))
+    }
+
+    @Test
+    fun aDoubleTapDoesNotAnswerTheNextQuestionToo() {
+        val answers = listOf<(SessionScreenViewModel) -> Boolean>({ it.press(ScreenKey.Enter) }, { it.press(ScreenKey.Space) }, { it.type("y") })
+        for (answer in answers) withScreen { pc, screen ->
+            screen.show()
+            runCurrent()
+            pc.api.onScreenInput = { ShownScreen("b", "Delete everything?") }
+            assertTrue(answer(screen))
+            runCurrent()
+            assertFalse(answer(screen))
+            assertEquals(ScreenNotice.ScreenChanged, screen.state.value.notice)
+            advanceTimeBy(GUARD_MS)
+            assertTrue(answer(screen))
+            assertEquals(listOf("a", "b"), pc.api.screenInputs.map { it.screenId })
+        }
+    }
+
+    @Test
+    fun aDoubleTapOnAnInputThatWasRefusedDoesNotAnswerTheNewScreen() = withScreen { pc, screen ->
+        screen.show()
+        runCurrent()
+        pc.api.screen = { ShownScreen("b", "Delete everything?") }
+        pc.api.onScreenInput = { refused<ShownScreen>(HostErrorCode.ScreenChanged).getOrThrow() }
+        screen.press(ScreenKey.Enter)
+        runCurrent()
+        assertFalse(screen.press(ScreenKey.Enter))
+        assertEquals(1, pc.api.screenInputs.size)
+    }
+
+    @Test
+    fun arrowsStayQuickAndEnterMayFollowThemAtOnce() = withScreen { pc, screen ->
+        screen.show()
+        runCurrent()
+        var count = 0
+        pc.api.onScreenInput = { ShownScreen("after ${++count}", "Choice $count") }
+        for (key in listOf(ScreenKey.Down, ScreenKey.Down, ScreenKey.Up, ScreenKey.Enter, ScreenKey.Down, ScreenKey.Enter)) {
+            assertTrue(screen.press(key))
+            runCurrent()
+        }
+        assertEquals(6, pc.api.screenInputs.size)
     }
 
     @Test

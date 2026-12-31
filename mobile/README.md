@@ -153,7 +153,7 @@ Some questions show only in a session's terminal, such as the sandbox setup of C
 
 It shows in two places:
 
-- **Chat:** below the messages, while the session `needsScreen` or a prompt failed because the session asks something (`ChatState.offersScreen`). **Open terminal** stays below it. An open ask hides the panel, because the host types nothing until the ask is answered.
+- **Chat:** below the messages, while the session `needsScreen` or a prompt failed because the session asks something (`ChatState.offersScreen`). Only `needsScreen` gets the heading **Needs an answer**, because a failed prompt stays after its question is answered. **Open terminal** stays below it. An open ask hides the panel, because the host types nothing until the ask is answered.
 - **Terminal:** in place of a terminal view that closed or didn't load, with **Retry** above it.
 
 | State | Sample | Show |
@@ -169,7 +169,9 @@ It shows in two places:
 
 - The panel calls `show` and `hide` itself. The screen is read every 1.5 seconds between them, only while the PC is online.
 - An input carries the id of the screen that the user saw. It goes out once and is never kept for later. `press` and `type` return false when it went nowhere.
-- The text and the input can hold secrets. Never log or save them, and never use `rememberSaveable` for the field.
+- For 500 ms after a read brought another screen, an input is not sent and the notice says that the screen changed. After the user's own Enter, Esc, Space or text brought it, the same holds for those inputs, so a double tap can't answer the next question. Arrows and Tab stay quick.
+- The text stays at its end when the user was there. TalkBack hears of a new screen once it has stood still for 3 seconds.
+- The text and the input can hold secrets. Never log or save them, and never use `rememberSaveable` for the field. Its `ScreenDraft` lives above the chat's list, and its keyboard neither corrects nor learns.
 
 The terminal opens its page again once by itself when it gets stuck for 8 seconds. Each time it tells the PC's log which step never came: `page`, `size` or `draw`.
 

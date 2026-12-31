@@ -629,6 +629,10 @@ class PhoneTest {
                     }
                 }
             }
+            shot("screen-blocked$suffix") {
+                chat.state.value = SampleData.chatWithBlockedPrompt
+                screen.state.value = SampleData.screen
+            }
             assertEquals(HelmetPose.Waiting, helmetPose)
         }
     }

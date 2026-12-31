@@ -73,6 +73,7 @@ internal fun ColumnScope.Conversation(
     val isEnding = state.pendingAction == SessionAction.Remove
     val card = if (isEnding) null else current ?: closed.lastOrNull()
     val offeredScreen = screen?.takeIf { !isEnding && state.offersScreen }
+    val screenDraft = remember(offeredScreen) { ScreenDraft() }
     val request = if (card == null && offeredScreen == null) null else OpenRequest(card, offeredScreen != null)
     val aiName = state.session?.ai?.displayName ?: "AI"
     val draft = card?.let { drafts.entries.getOrPut(it.ask) { AskDraft(it.ask) } }
@@ -115,7 +116,7 @@ internal fun ColumnScope.Conversation(
         if (offeredScreen != null) {
             SessionScreenPanel(
                 offeredScreen, Modifier.fillMaxWidth().padding(top = if (card == null) 0.dp else 16.dp),
-                aiName, viewport, canOpen, terminal,
+                aiName, viewport, canOpen, terminal, needsAnswer = state.session?.needsScreen == true, draft = screenDraft,
             )
         }
     }
