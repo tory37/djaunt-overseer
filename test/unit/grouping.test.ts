@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGroups, buildSectionGroups, GroupingInput, pinnedSessionTitle } from "../../src/grouping";
+import { buildGroups, buildSectionGroups, GroupingInput, nestSubagents, pinnedSessionTitle } from "../../src/grouping";
 import { SessionMeta } from "../../src/indexer";
 import { UNGROUPED_REF, userGroupRef } from "../../src/registry";
 
@@ -44,6 +44,38 @@ function groupingInput(sessions: SessionMeta[], overrides: Partial<GroupingInput
 function summarize(input: GroupingInput): Array<[string, string[]]> {
   return buildGroups(input).map((group) => [group.label, group.sessions.map((pinned) => pinned.sessionId)]);
 }
+
+describe("nestSubagents", () => {
+  it("shows descendants under their parent without changing saved membership", () => {
+    const groups = buildGroups(groupingInput([], {
+      pinnedSessionIds: ["leaf", "child", "parent", "manual"],
+      parentSessionIds: new Map([["leaf", "child"], ["child", "parent"], ["manual", "child"]]),
+      userGroups: [{ id: "g", name: "Work" }],
+      assignments: { parent: userGroupRef("g"), manual: userGroupRef("g") },
+      sessionOrder: ["parent", "manual"],
+    }));
+    const displayed = nestSubagents(groups);
+    expect(displayed).toHaveLength(1);
+    expect(displayed[0].sessions.map(row => row.sessionId)).toEqual(["parent", "manual"]);
+    expect(displayed[0].sessions[0].children).toMatchObject([
+      { sessionId: "child", children: [{ sessionId: "leaf" }] },
+    ]);
+    expect(groups.find(group => group.ref === UNGROUPED_REF)?.sessions).toHaveLength(2);
+    expect(groups.flatMap(group => group.sessions).every(row => !row.children)).toBe(true);
+  });
+
+  it("keeps orphaned and cyclic subagents reachable outside Ungrouped", () => {
+    const groups = buildGroups(groupingInput([], {
+      pinnedSessionIds: ["orphan", "a", "b", "normal"],
+      parentSessionIds: new Map([["orphan", "hidden"], ["a", "b"], ["b", "a"]]),
+    }));
+    const [ungrouped, fallback] = nestSubagents(groups);
+    expect(ungrouped.sessions.map(row => row.sessionId)).toEqual(["normal"]);
+    expect(fallback.label).toBe("Subagents");
+    expect(fallback.sessions).toHaveLength(2);
+    expect(fallback.sessions.find(row => row.children)?.children).toHaveLength(1);
+  });
+});
 
 describe("buildGroups", () => {
   it("puts a session with a ticket key in its title but no assignment in Ungrouped", () => {

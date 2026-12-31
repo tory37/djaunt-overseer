@@ -103,6 +103,7 @@ export interface SidebarSnapshot {
 }
 
 export interface SnapshotSession {
+  parentSessionId?: string;
   sessionId: string;
   title: string;
   state: SessionState;
@@ -310,6 +311,7 @@ export function isSnapshot(value: unknown): value is SidebarSnapshot {
         typeof session.title === "string" &&
         SESSION_STATES.includes(session.state) &&
         isOptionalString(session.status) &&
+        isOptionalString(session.parentSessionId) &&
         isOptionalString(session.cli) &&
         isOptionalString(session.folder),
     ) &&
@@ -322,8 +324,9 @@ export function isSnapshot(value: unknown): value is SidebarSnapshot {
 export function onlySnapshotFields({ groups, sessions, recentFolders, mainFolders, sessionCommands }: SidebarSnapshot): SidebarSnapshot {
   return {
     groups: groups.map(({ title, sessionIds, groupId }) => ({ title, sessionIds, ...(groupId === undefined ? {} : { groupId }) })),
-    sessions: sessions.map(({ sessionId, title, state, status, cli, folder }) => ({
+    sessions: sessions.map(({ sessionId, parentSessionId, title, state, status, cli, folder }) => ({
       sessionId,
+      ...(parentSessionId === undefined ? {} : { parentSessionId }),
       title,
       state,
       ...(status === undefined ? {} : { status }),

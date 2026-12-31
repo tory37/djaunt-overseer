@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { LineDecoder, parseClientMessage } from "../src/protocol";
+import { isSnapshot, LineDecoder, onlySnapshotFields, parseClientMessage } from "../src/protocol";
+
+describe("snapshot parent links", () => {
+  it("retains subagent parents and accepts older sessions without one", () => {
+    const parent = { sessionId: "root", title: "Root", state: "working" as const };
+    const child = { ...parent, sessionId: "child", parentSessionId: "root" };
+    const snapshot = { groups: [], sessions: [parent, child] };
+    expect(isSnapshot(snapshot)).toBe(true);
+    expect(onlySnapshotFields(snapshot)).toStrictEqual(snapshot);
+    expect(isSnapshot({ groups: [], sessions: [{ ...child, parentSessionId: 42 }] })).toBe(false);
+  });
+});
 
 describe("LineDecoder", () => {
   it("joins a message split over chunks and splits several in one chunk", () => {

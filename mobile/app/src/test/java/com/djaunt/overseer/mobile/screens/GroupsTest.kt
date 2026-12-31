@@ -64,6 +64,38 @@ class GroupsTest {
     }
 
     @Test
+    fun nestedSessionsStayWithTheirParentEvenWhenAChildNeedsAttention() {
+        val sessions = listOf(
+            phoneSession("child", group = "Ungrouped").copy(parentSessionId = "parent"),
+            phoneSession("sibling", group = "Ungrouped").copy(parentSessionId = "parent"),
+            phoneSession("parent").copy(groupId = "work"),
+            phoneSession("grandchild", group = "Ungrouped").copy(parentSessionId = "child"),
+        )
+        val shown = sessionGroupsOf(sessions, emptySet(), groups = GROUPS)
+        assertEquals(listOf("parent", "child", "grandchild", "sibling"), shown.first().rows.map { it.id })
+        assertEquals(listOf(0, 1, 2, 1), shown.first().rows.map { it.depth })
+        assertEquals(listOf("work", null, null, null), shown.first().rows.map { it.groupId })
+        val waiting = sessionGroupsOf(sessions, emptySet(), needsTerminal = setOf("child"))
+        assertEquals(SessionGroupKind.NeedsYou, waiting.single().kind)
+        assertEquals(shown.first().rows, waiting.single().rows)
+    }
+
+    @Test
+    fun missingOrCyclicParentsKeepEachSessionReachableInSubagents() {
+        val sessions = listOf(
+            phoneSession("child").copy(parentSessionId = "missing"),
+            phoneSession("a").copy(parentSessionId = "b"),
+            phoneSession("b").copy(parentSessionId = "a"),
+            phoneSession("ordinary"),
+        )
+        val shown = sessionGroupsOf(sessions, setOf(SessionGroupKind.Subagents))
+        assertEquals(listOf("ordinary"), shown.first().rows.map { it.id })
+        assertEquals(SessionGroupKind.Subagents, shown.last().kind)
+        assertTrue(shown.last().isCollapsed)
+        assertEquals(listOf("child", "a", "b"), shown.last().rows.map { it.id })
+    }
+
+    @Test
     fun onlyKnownGroupsOfAnOnlineComputerCanBeEdited() = withGroups { pc, groups ->
         assertEquals(listOf("Work", "Play"), groups.state.value.groups.map { it.title })
         assertTrue(groups.state.value.canEdit)

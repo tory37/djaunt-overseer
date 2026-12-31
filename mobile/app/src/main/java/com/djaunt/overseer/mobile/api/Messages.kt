@@ -174,6 +174,7 @@ data class PhoneSession(
     val model: String? = null,
     val takeOver: PhoneTakeOver? = null,
     @EncodeDefault val groupId: String? = null,
+    val parentSessionId: String? = null,
 ) {
     fun hasId(id: String) = sessionId == id || launchId == id
 }

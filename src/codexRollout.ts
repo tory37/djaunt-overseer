@@ -43,7 +43,15 @@ export interface CodexLivenessEvidence {
 interface RolloutLine {
   timestamp?: unknown;
   type?: unknown;
-  payload?: { type?: unknown; id?: unknown; cwd?: unknown; originator?: unknown; model?: unknown; parent_thread_id?: unknown };
+  payload?: {
+    type?: unknown;
+    id?: unknown;
+    cwd?: unknown;
+    originator?: unknown;
+    model?: unknown;
+    parent_thread_id?: unknown;
+    source?: { subagent?: { thread_spawn?: { parent_thread_id?: unknown } } };
+  };
 }
 
 export function emptyRolloutSummary(): CodexRolloutSummary {
@@ -89,7 +97,10 @@ function applyRolloutLine(summary: CodexRolloutSummary, line: RolloutLine): void
     summary.sessionId = typeof payload.id === "string" ? payload.id : summary.sessionId;
     summary.cwd = typeof payload.cwd === "string" ? payload.cwd : summary.cwd;
     summary.originator = typeof payload.originator === "string" ? payload.originator : summary.originator;
-    summary.parentThreadId = typeof payload.parent_thread_id === "string" ? payload.parent_thread_id : summary.parentThreadId;
+    const parent = payload.parent_thread_id ?? payload.source?.subagent?.thread_spawn?.parent_thread_id;
+    if (typeof parent === "string" && parent.length > 0) {
+      summary.parentThreadId = parent;
+    }
   } else if (line.type === "turn_context" && typeof payload.model === "string") {
     summary.model = payload.model;
   } else if (line.type === "event_msg" && payload.type === "task_started") {
@@ -148,6 +159,7 @@ export function codexLiveSession(summary: CodexRolloutSummary, evidence: CodexLi
     cwd: summary.cwd,
     processCount: 1,
     model: summary.model,
+    parentSessionId: summary.parentThreadId,
     isExecRun: isExec,
     lastActivityMs: summary.lastEventMs,
   };

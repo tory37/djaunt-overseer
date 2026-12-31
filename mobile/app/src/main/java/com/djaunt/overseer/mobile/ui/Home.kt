@@ -68,7 +68,7 @@ private fun SessionEntry(row: SessionRow, pinned: Boolean, online: Boolean, wait
             }
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).background(if (!online) palette.bg else if (pinned) palette.raised else palette.surface)
-        .then(interaction).padding(16.dp, 12.dp), Arrangement.spacedBy(12.dp)) {
+        .then(interaction).padding(start = 16.dp * row.depth.coerceAtMost(3)).padding(16.dp, 12.dp), Arrangement.spacedBy(12.dp)) {
         if (waiting) Glyph("question", palette.accent, 22)
         else Glyph(row.visual.first, if (online) row.tint() else palette.muted, 22)
         Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
@@ -89,6 +89,7 @@ private fun GroupHeader(group: SessionGroup, online: Boolean, actions: (() -> Un
     val label = when (val kind = group.kind) {
         SessionGroupKind.NeedsYou -> "Needs you"
         SessionGroupKind.NotInSidebar -> "Not in sidebar"
+        SessionGroupKind.Subagents -> "Subagents"
         is SessionGroupKind.Sidebar -> kind.title
     }
     val pinned = group.kind == SessionGroupKind.NeedsYou

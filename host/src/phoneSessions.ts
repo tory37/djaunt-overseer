@@ -434,6 +434,7 @@ export class PhoneSessions {
       title: saved?.title ?? hosted?.name ?? NEW_SESSION_TITLES[phoneAi],
       group: group?.title ?? null,
       groupId: group?.groupId ?? null,
+      ...(saved?.parentSessionId && group?.groupId == null ? { parentSessionId: saved.parentSessionId } : {}),
       status: saved?.status ?? null,
       ai: phoneAi,
       folder: hosted?.cwd ?? saved?.folder ?? null,

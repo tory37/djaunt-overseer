@@ -3,7 +3,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { BackgroundTask } from "./backgroundWork";
 import { backgroundWorkDescription, backgroundWorkTooltipLines, isRunningInBackground } from "./backgroundWorkText";
-import { buildSectionGroups, PinnedSession, pinnedSessionTitle, SessionGroup, SessionSection } from "./grouping";
+import { buildSectionGroups, nestSubagents, SUBAGENTS_REF, PinnedSession, pinnedSessionTitle, SessionGroup, SessionSection } from "./grouping";
 import { SessionMeta } from "./indexer";
 import { cliRowTitles, cliSessionOfRow, isNonClaudeSession, restingCliSession, sessionContextValue, sessionRowText, withCliRows } from "./cliSessions";
 import { LiveSession, turnStatus } from "./liveParse";
@@ -31,6 +31,7 @@ type GroupNode = Extract<TreeNode, { kind: "group" }>;
 
 interface DraggedSession {
   sessionId: string;
+  isNested: boolean;
   groupRef: GroupRef;
 }
 
@@ -66,16 +67,10 @@ export class SessionTreeProvider
 
   getChildren(parentNode?: TreeNode): TreeNode[] {
     if (parentNode === undefined) {
-      return this.currentGroups().map((group) => ({ kind: "group", group }));
+      return nestSubagents(this.currentGroups()).map((group) => ({ kind: "group", group }));
     }
-    if (parentNode.kind === "group") {
-      return parentNode.group.sessions.map((pinned) => ({
-        kind: "session",
-        pinned,
-        groupRef: parentNode.group.ref,
-      }));
-    }
-    return [];
+    const rows = parentNode.kind === "group" ? parentNode.group.sessions : parentNode.pinned.children ?? [];
+    return rows.map((pinned) => ({ kind: "session", pinned, groupRef: nodeGroupRef(parentNode) }));
   }
 
   getTreeItem(node: TreeNode): vscode.TreeItem {
@@ -108,17 +103,18 @@ export class SessionTreeProvider
   handleDrag(sourceNodes: readonly TreeNode[], dataTransfer: vscode.DataTransfer): void {
     const draggedSessions = sourceNodes
       .filter((node): node is SessionNode => node.kind === "session")
-      .map((node) => ({ sessionId: node.pinned.sessionId, groupRef: node.groupRef }));
+      .map((node) => ({ sessionId: node.pinned.sessionId, groupRef: node.groupRef, isNested: node.pinned.parentSessionId !== undefined }));
     const draggedGroupRefs = sourceNodes
       .filter((node): node is GroupNode => node.kind === "group")
-      .map((node) => node.group.ref);
+      .map((node) => node.group.ref)
+      .filter(ref => ref !== SUBAGENTS_REF);
     const payload: DragPayload = { draggedSessions, draggedGroupRefs };
     dataTransfer.set(TREE_DRAG_MIME, new vscode.DataTransferItem(payload));
   }
 
   async handleDrop(targetNode: TreeNode | undefined, dataTransfer: vscode.DataTransfer): Promise<void> {
     const payload = dataTransfer.get(TREE_DRAG_MIME)?.value as DragPayload | undefined;
-    if (payload === undefined) {
+    if (payload === undefined || (targetNode !== undefined && nodeGroupRef(targetNode) === SUBAGENTS_REF)) {
       return;
     }
     if (payload.draggedSessions.length > 0) {
@@ -130,7 +126,13 @@ export class SessionTreeProvider
 
   // A drop on blank space has no group to land in, so it asks for a new one.
   private async dropSessions(draggedSessions: DraggedSession[], droppedOnNode: TreeNode | undefined): Promise<void> {
-    const targetNode = droppedOnNode ?? (await this.promptNewGroupNode());
+    let targetNode = droppedOnNode ?? (await this.promptNewGroupNode());
+    if (droppedOnNode?.kind === "session" && draggedSessions.some((dragged) => dragged.sessionId === droppedOnNode.pinned.sessionId)) {
+      return;
+    }
+    while (targetNode?.kind === "session" && targetNode.pinned.parentSessionId !== undefined) {
+      targetNode = this.getParent(targetNode);
+    }
     if (targetNode === undefined) {
       return;
     }
@@ -139,7 +141,7 @@ export class SessionTreeProvider
     const targetGroup = this.currentGroups().find((group) => group.ref === targetGroupRef);
     const targetGroupSessionIds = targetGroup?.sessions.map((pinned) => pinned.sessionId) ?? [];
     const movedIntoGroupIds = draggedSessions
-      .filter((dragged) => dragged.groupRef !== targetGroupRef)
+      .filter((dragged) => dragged.isNested || dragged.groupRef !== targetGroupRef)
       .map((dragged) => dragged.sessionId);
     if (movedIntoGroupIds.length > 0) {
       await this.registry.assign(movedIntoGroupIds, targetGroupRef);
@@ -190,15 +192,21 @@ export class SessionTreeProvider
     if (node.kind === "group") {
       return undefined;
     }
-    const parentGroup = this.currentGroups().find((group) => group.ref === node.groupRef);
+    if (node.pinned.parentSessionId !== undefined) {
+      return this.sessionNode(node.pinned.parentSessionId);
+    }
+    const parentGroup = nestSubagents(this.currentGroups()).find((group) => group.ref === node.groupRef);
     return parentGroup === undefined ? undefined : { kind: "group", group: parentGroup };
   }
 
   sessionNode(sessionId: string): SessionNode | undefined {
-    for (const group of this.currentGroups()) {
-      const pinned = group.sessions.find((session) => session.sessionId === sessionId);
-      if (pinned !== undefined) {
-        return { kind: "session", pinned, groupRef: group.ref };
+    for (const group of nestSubagents(this.currentGroups())) {
+      const rows = [...group.sessions];
+      for (const pinned of rows) {
+        if (pinned.sessionId === sessionId) {
+          return { kind: "session", pinned, groupRef: group.ref };
+        }
+        rows.push(...(pinned.children ?? []));
       }
     }
     return undefined;
@@ -230,6 +238,7 @@ export class SessionTreeProvider
     return buildSectionGroups(
       {
         pinnedSessionIds,
+        parentSessionIds: new Map(cliSessions.map(session => [session.sessionId, session.parentSessionId])),
         sessionsById,
         userGroups: this.registry.userGroupsInActiveWorkspace(),
         assignments: this.registry.assignments(),
@@ -320,7 +329,8 @@ function sessionTreeItem(
   // With portraits on, the row shows the session's pixel guy with the state in his corner, but ready is too easy to miss there.
   const stateIcon = (shownState: SessionIconState) =>
     (isShownReady ? undefined : portrait?.(shownState, hasSpinner)) ?? sessionStateIcon(shownState, hasSpinner);
-  const treeItem = new vscode.TreeItem(pinnedSessionTitle(pinned), vscode.TreeItemCollapsibleState.None);
+  const expansion = pinned.children?.length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None;
+  const treeItem = new vscode.TreeItem(pinnedSessionTitle(pinned), expansion);
   treeItem.id = `session:${pinned.sessionId}`;
   treeItem.resourceUri = sessionStatusUri(pinned.sessionId);
   const nowMs = Date.now();

@@ -12,6 +12,7 @@ export interface LiveSession {
   cwd: string | undefined;
   processCount: number;
   model?: string;
+  parentSessionId?: string;
   isExecRun?: boolean;
   lastActivityMs?: number;
   startedAtMs?: number;
