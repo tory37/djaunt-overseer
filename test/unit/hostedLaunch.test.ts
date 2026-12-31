@@ -291,7 +291,7 @@ describe.runIf(CAN_RUN_HOST)("with the switch on and a running host", { timeout:
 
   // The clocks of two processes can differ by some milliseconds.
   async function chatOfAnsweredCodexLaunch(launchId: string): Promise<string> {
-    const program = "process.stdout.write('Trust this folder? Codex can read files here'); setInterval(() => {}, 1000)";
+    const program = "process.stdout.write('Trust this folder? Codex can read files here. enter continue \u00b7 esc back'); setInterval(() => {}, 1000)";
     await askHost({ type: "start", launch: { ...standInLaunch(), args: ["-e", program], sessionId: launchId, cli: "codex" } });
     await waitUntil(async () => (await readHostedSessions(hostDirectory))[0].trustAskedAtMs !== undefined, "the trust question");
     await askHost({ type: "type", sessionId: launchId, data: "\r" });

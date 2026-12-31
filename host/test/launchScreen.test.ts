@@ -65,7 +65,7 @@ describe("what the host tells about a launch's first screen", () => {
 });
 
 describe("how long a launch's screen is followed", () => {
-  const question = "Trust this folder?\nCodex can read, edit, and run files here";
+  const question = "Trust this folder? Codex can read, edit, and run files here\n1. Trust and continue\nenter continue · esc back · ctrl+c quit";
   let text = "";
   let screen: LaunchScreen;
 
@@ -91,11 +91,22 @@ describe("how long a launch's screen is followed", () => {
     expect(screen.describe()).toEqual({});
   });
 
-  it("takes the question's words for the question only near the start", async () => {
-    await draw("Loading");
+  it("never takes a chat that quotes the question for the question", async () => {
+    await draw(`${question}\n› Ask Codex to do anything\n? for shortcuts`);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(screen.describe()).toEqual({});
+  });
+
+  it.each(["enter continue · esc back", "enter continue"])("sees the question on a narrow screen that ends with: %s", async (hints) => {
+    await draw(question.replace("enter continue · esc back · ctrl+c quit", hints));
+    expect(screen.describe()).toHaveProperty("trustAskedAtMs");
+  });
+
+  it("still sees the question after another one was open for minutes", async () => {
+    await draw("Update available\n1. Update now\n2. Skip");
     await vi.advanceTimersByTimeAsync(2 * 60_000);
     await draw(question);
-    expect(screen.describe()).toEqual({});
+    expect(screen.describe()).toHaveProperty("trustAskedAtMs");
   });
 
   it("still sees the question of a program that drew nothing for minutes", async () => {
@@ -105,7 +116,7 @@ describe("how long a launch's screen is followed", () => {
   });
 });
 
-it("keeps a launch's first answers, because one of them started its chat", async () => {
+it("keeps a launch's first and latest answers, because either can have started its chat", async () => {
   await start(SILENT_PROGRAM);
   const answer = () => rig.ask({ type: "type", sessionId: LAUNCH_ID, data: "\r" });
   await answer();
@@ -114,7 +125,11 @@ it("keeps a launch's first answers, because one of them started its chat", async
   for (let count = 0; count < 60; count++) {
     await answer();
   }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const lastSentAtMs = Date.now();
+  await answer();
   const { answeredAtMs } = await launched();
+  expect(answeredAtMs!.at(-1)).toBeGreaterThanOrEqual(lastSentAtMs);
   expect(answeredAtMs![0]).toBe(firstAtMs);
   expect(answeredAtMs).toHaveLength(50);
 });

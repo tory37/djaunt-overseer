@@ -27,11 +27,15 @@ const CLAUDE_QUESTION: TrustQuestion = {
   meaning: "Files in this folder can run code on the computer without asking, now and in later sessions. Deny ends this session.",
 };
 
+// Codex leaves out the last hints on a narrow screen.
+const CODEX_HINTS = "entercontinue(?:·escback)?(?:·ctrl\\+cquit)?$";
+
 const CODEX_QUESTION: TrustQuestion = {
   pattern: new RegExp(
     "^[\\s\\S]*Folderaccess(?<folder>.+?)Trustthisfolder\\?Codexcanread,edit,andrunfileshere,subjecttoyourpermissionsettings\\." +
       "Foldersettingscanruncodeautomatically,evenwithoutamodelrequest\\.Continueonlyifyoutrustthesefiles\\.Yourtrustdecisionwillbesaved\\." +
-      "(?<yes>›?)1\\.Trustandcontinue(?<no>›?)2\\.BacktoAgentCommandCenterentercontinue·escback·ctrl\\+cquit$",
+      "(?<yes>›?)1\\.Trustandcontinue(?<no>›?)2\\.BacktoAgentCommandCenter" +
+      CODEX_HINTS,
   ),
   keyToYes: UP,
   meaning:
@@ -39,11 +43,12 @@ const CODEX_QUESTION: TrustQuestion = {
     "automatically, now and in later sessions. Deny ends this session.",
 };
 
-// Also a question that says more than the host has a card for. A small screen can cut off its first lines.
-const CODEX_QUESTION_START = "Trustthisfolder?Codexcanread";
+// Also a question that says more than the host has a card for. A small screen can cut off its first lines. A chat that
+// quotes the question has a prompt box below it.
+const CODEX_QUESTION_ON_SCREEN = new RegExp(`Trustthisfolder\\?Codexcanread[\\s\\S]*${CODEX_HINTS}`);
 
 export function showsCodexTrustQuestion(screenText: string): boolean {
-  return withoutLayout(screenText).includes(CODEX_QUESTION_START);
+  return CODEX_QUESTION_ON_SCREEN.test(withoutLayout(screenText));
 }
 
 function questionOf(cli: string | undefined): TrustQuestion | undefined {
