@@ -6,6 +6,8 @@ export interface ScreenNeedsOptions {
   hostedSessions: () => HostedSession[];
   sessionOf: (sessionId: string) => HostSession;
   hasChatStarted: (hosted: HostedSession) => Promise<boolean>;
+  // Its chat may have started, though nothing tells for sure which one it is.
+  mayHaveChat: (hosted: HostedSession) => boolean;
   isAskingInTerminal: (hosted: HostedSession) => boolean;
   isAnswerPending: (session: HostSession) => boolean;
   isInFront: (session: HostSession) => boolean;
@@ -67,7 +69,7 @@ export class ScreenNeeds {
     }
   }
 
-  // Once stuck, it stays so until its chat starts, because the user changes the screen by answering it.
+  // Once stuck, it stays so until its chat starts or may have started, because the user changes the screen by answering it.
   private async isStuckBeforeChat(hosted: HostedSession, session: HostSession): Promise<boolean> {
     const startedAtMs = this.startedAtMsByLaunchId.get(hosted.launchId);
     if (startedAtMs === undefined) {
@@ -75,6 +77,10 @@ export class ScreenNeeds {
     }
     if (await this.options.hasChatStarted(hosted)) {
       this.startedAtMsByLaunchId.delete(hosted.launchId);
+      return false;
+    }
+    if (this.options.mayHaveChat(hosted)) {
+      this.stuckSessions.delete(session);
       return false;
     }
     const { screenId } = await readShownScreen(session);

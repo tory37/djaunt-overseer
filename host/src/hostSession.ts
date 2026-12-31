@@ -1,6 +1,8 @@
 import { ChildProcess, fork } from "child_process";
+import { CODEX_BINARY_NAME } from "../../src/aiChoice";
 import { isCliLaunchId } from "../../src/cliProgram";
 import { HostRefusal } from "./hostConnection";
+import { LaunchScreen } from "./launchScreen";
 import { HostedSession, HostMessage, SessionLaunch, TerminalSize } from "./protocol";
 import { ScreenMirror, TerminalScreen } from "./screenMirror";
 import { HelperReport, HelperRequest, SESSION_HELPER_COMMAND } from "./sessionHelper";
@@ -64,6 +66,7 @@ export class HostSession {
   endAskedBy: string | undefined;
   private readonly startedAtMs = Date.now();
   private readonly answeredAtMs: number[] = [];
+  private launchScreen: LaunchScreen | undefined;
   private readonly earlierIds = new Set<string>();
   private sessionId: string;
   private markEnded: () => void = () => undefined;
@@ -79,6 +82,9 @@ export class HostSession {
 
   constructor(private readonly launch: SessionLaunch, helperScript: string, private readonly events: HostSessionEvents) {
     this.sessionId = launch.sessionId;
+    if (launch.cli === CODEX_BINARY_NAME && isCliLaunchId(launch.sessionId)) {
+      this.launchScreen = new LaunchScreen(this.startedAtMs, () => this.screen());
+    }
     this.ended = new Promise((resolve) => (this.markEnded = resolve));
     this.size = { cols: launch.cols, rows: launch.rows };
     this.mirror = new ScreenMirror(this.size, (reply) => this.replyWhenAlone(reply));
@@ -122,7 +128,7 @@ export class HostSession {
       sessionId: this.sessionId,
       launchId: this.launch.sessionId,
       startedAtMs: this.startedAtMs,
-      ...(isCliLaunchId(this.sessionId) ? { answeredAtMs: [...this.answeredAtMs] } : {}),
+      ...(isCliLaunchId(this.sessionId) ? { answeredAtMs: [...this.answeredAtMs], ...this.launchScreen?.describe() } : {}),
       cli: this.launch.cli,
       name: this.launch.name,
       pid: this.programPid,
@@ -148,6 +154,7 @@ export class HostSession {
   rename(newSessionId: string): void {
     this.earlierIds.add(this.sessionId);
     this.sessionId = newSessionId;
+    this.launchScreen = undefined;
   }
 
   end(askedBy?: string): void {
@@ -267,6 +274,7 @@ export class HostSession {
       }
     });
     this.mirror.write(output, () => this.tellHelper({ type: "parsed", chars: output.length }));
+    this.launchScreen?.noteOutput();
   }
 
   private receiveReport(helperReport: Exclude<HelperReport, { type: "started" | "failed" }>): void {

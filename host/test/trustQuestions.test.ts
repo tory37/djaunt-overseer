@@ -82,6 +82,7 @@ describe("Codex's trust question on a screen", () => {
       isInFront: () => false,
       log: () => undefined,
       hold: () => ({ decision: Promise.resolve({ kind: "allow" }), withdraw: () => undefined }),
+      inTurn: (_session, work) => work(),
     });
     await questions.check();
     await waitUntil(() => typedKeys.includes("\r"), "Enter");
@@ -109,6 +110,7 @@ describe("a trust question on a slow or half-drawn screen", () => {
   let withdrawn: number;
   let answers: ((decision: Answer) => void)[];
   let questions: TrustQuestions;
+  let earlierTyping: Promise<void>;
 
   function hold() {
     let settle: (decision: Answer) => void = () => undefined;
@@ -127,6 +129,7 @@ describe("a trust question on a slow or half-drawn screen", () => {
     typedKeys = [];
     withdrawn = 0;
     answers = [];
+    earlierTyping = Promise.resolve();
     const type = (key: string) => {
       typedKeys.push(key);
       if (key === "\x1b[B") {
@@ -141,7 +144,21 @@ describe("a trust question on a slow or half-drawn screen", () => {
       isInFront: () => false,
       log: () => undefined,
       hold,
+      inTurn: (_session, work) => earlierTyping.then(work),
     });
+  });
+
+  it("types nothing before the typing that came first is done", async () => {
+    let finishEarlierTyping: () => void = () => undefined;
+    earlierTyping = new Promise((resolve) => (finishEarlierTyping = resolve));
+    text = ON_YES;
+    await questions.check();
+    answers[0]({ kind: "allow" });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(typedKeys).toEqual([]);
+    finishEarlierTyping();
+    await waitUntil(() => typedKeys.length > 0, "Enter");
+    expect(typedKeys).toEqual(["\r"]);
   });
 
   it("moves once and waits for Yes, however long Claude takes to draw it", async () => {
@@ -218,6 +235,17 @@ describe("Claude's question whether to trust a folder", () => {
     expect(typed()).toBe("\x1b[B\r");
     expect(await pendingAsks()).toEqual([]);
     expect((await phone.prompt(body.sessionId, "hello")).status).toBe(200);
+  });
+
+  it("takes a prompt that was sent right behind Allow, once Claude has started", async () => {
+    const { body } = await phone.startSession();
+    const ask = await askOf(body.sessionId);
+    const [allowed, prompted] = await Promise.all([phone.answer(ask, { decision: "allow" }), phone.prompt(body.sessionId, "hello")]);
+    expect(allowed.status).toBe(200);
+    await waitUntil(() => trustNotes().length > 0, "the answer");
+    expect(trustNotes()).toEqual(["yes"]);
+    expect([200, 409]).toContain(prompted.status);
+    expect((await phone.prompt(body.sessionId, "and again")).status).toBe(200);
   });
 
   it("ends the session on Deny, without choosing anything", async () => {

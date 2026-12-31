@@ -1,8 +1,22 @@
-export interface CliLaunch {
+import { HostedSession } from "../host/src/protocol";
+
+export interface CliLaunch extends LaunchFacts {
   cwd: string;
   launchedAtMs: number;
-  // When its terminal got an answer, such as Enter. Missing when nobody knows, as for a plain tab.
+}
+
+// What the host saw in the launch's terminal. An older host, or a plain tab, tells nothing.
+export interface LaunchFacts {
+  // When it got an answer, such as Enter.
   answeredAtMs?: number[];
+  // When it first asked whether to trust its folder. From then on only an answer can start its chat.
+  trustAskedAtMs?: number;
+  // It could still come to ask that.
+  isStarting?: boolean;
+}
+
+export function launchFactsOf({ answeredAtMs, trustAskedAtMs, isStarting }: HostedSession): LaunchFacts {
+  return { answeredAtMs, trustAskedAtMs, isStarting };
 }
 
 export interface PairableSession {
@@ -34,10 +48,13 @@ export function launchOfSession<T extends CliLaunch>(
   window: PairingWindow,
   nowMs: number = Date.now(),
 ): T | undefined {
-  if (session.startedAtMs === undefined || session.isExecRun === true) {
+  if (!isPairable(session)) {
     return undefined;
   }
   const candidates = launches.filter((launch) => canStartSession(launch, session, window, nowMs));
+  if (candidates.some(({ isStarting }) => isStarting)) {
+    return undefined;
+  }
   if (candidates.every(({ answeredAtMs }) => answeredAtMs === undefined)) {
     return candidates.sort((left, right) => left.launchedAtMs - right.launchedAtMs)[0];
   }
@@ -47,6 +64,10 @@ export function launchOfSession<T extends CliLaunch>(
   const delayOf = (launch: T): number => chatDelayMs(launch, session, window) ?? Infinity;
   const [closest, next] = candidates.sort((left, right) => delayOf(left) - delayOf(right));
   return next === undefined || delayOf(next) - delayOf(closest) >= CLEAR_LEAD_MS ? closest : undefined;
+}
+
+function isPairable({ startedAtMs, isExecRun }: PairableSession): boolean {
+  return startedAtMs !== undefined && isExecRun !== true;
 }
 
 function canStartSession(launch: CliLaunch, session: PairableSession, window: PairingWindow, nowMs: number): boolean {
@@ -65,8 +86,16 @@ function canStartSession(launch: CliLaunch, session: PairableSession, window: Pa
 
 // The time from the last thing that could have started the chat.
 function chatDelayMs(launch: CliLaunch, { startedAtMs = 0 }: PairableSession, { startClockSlackMs }: PairingWindow): number | undefined {
-  const causesAtMs = [launch.launchedAtMs, ...(launch.answeredAtMs ?? [])].filter((atMs) => atMs <= startedAtMs + startClockSlackMs);
+  const { launchedAtMs, answeredAtMs = [], trustAskedAtMs } = launch;
+  const possibleCausesAtMs = trustAskedAtMs === undefined ? [launchedAtMs, ...answeredAtMs] : answeredAtMs.filter((atMs) => atMs >= trustAskedAtMs);
+  const causesAtMs = possibleCausesAtMs.filter((atMs) => atMs <= startedAtMs + startClockSlackMs);
   return causesAtMs.length === 0 ? undefined : startedAtMs - Math.max(...causesAtMs);
+}
+
+// Whether one of these chats, which were tied to no launch, could still be this launch's.
+export function mayHaveStartedOne(launch: CliLaunch, sessions: PairableSession[], window: PairingWindow): boolean {
+  const onceFolderWaitEnded = Infinity;
+  return sessions.some((session) => isPairable(session) && canStartSession(launch, session, window, onceFolderWaitEnded));
 }
 
 // Launches that no chat was tied to and that could still run this one, so a second program might be started on it.
@@ -84,7 +113,8 @@ export function nextFolderWaitEndMs(launches: CliLaunch[], window: PairingWindow
 }
 
 // Sessions take launches in start order, so two launches in one folder each get their own session. Without known answers
-// each takes the oldest launch left. With them, a launch that two chats could belong to stays unpaired.
+// each takes the oldest launch left. With them, a launch that two chats could belong to stays unpaired, unless the start
+// order alone settles it.
 export function pairLaunches<T extends CliLaunch, S extends PairableSession>(
   launches: T[],
   sessions: S[],
@@ -101,12 +131,38 @@ export function pairLaunches<T extends CliLaunch, S extends PairableSession>(
     });
     const clearClaim = claims.find((claim) => !isContested(claim, claims, window));
     if (clearClaim === undefined) {
-      return pairs;
+      return [...pairs, ...pairInStartOrder(freeLaunches, freeSessions.filter(isPairable), window, nowMs)];
     }
     pairs.push(clearClaim);
     freeLaunches = freeLaunches.filter((launch) => launch !== clearClaim.launch);
     freeSessions = freeSessions.filter((session) => session !== clearClaim.session);
   }
+}
+
+function pairInStartOrder<T extends CliLaunch, S extends PairableSession>(
+  launches: T[],
+  sessionsInStartOrder: S[],
+  window: PairingWindow,
+  nowMs: number,
+): { launch: T; session: S }[] {
+  const canStart = (launch: T, session: S): boolean => canStartSession(launch, session, window, nowMs);
+  const folders = launches.map(({ cwd }) => cwd).filter((cwd, index, all) => all.findIndex((other) => sameFolder(other, cwd)) === index);
+  return folders.flatMap((folder) => {
+    const folderLaunches = launches.filter(({ cwd }) => sameFolder(cwd, folder));
+    const chats = sessionsInStartOrder.filter((session) => folderLaunches.some((launch) => canStart(launch, session)));
+    const starters = folderLaunches
+      .filter((launch) => chats.some((session) => canStart(launch, session)))
+      .sort((left, right) => left.launchedAtMs - right.launchedAtMs);
+    const isOrderClear =
+      starters.length === chats.length &&
+      starters.every(isKnownOnlyByItsStart) &&
+      chats.every((session, index) => session.cwd !== undefined && canStart(starters[index], session));
+    return isOrderClear ? starters.map((launch, index) => ({ launch, session: chats[index] })) : [];
+  });
+}
+
+function isKnownOnlyByItsStart({ answeredAtMs, trustAskedAtMs, isStarting }: CliLaunch): boolean {
+  return answeredAtMs?.length === 0 && trustAskedAtMs === undefined && isStarting !== true;
 }
 
 function isContested<T extends CliLaunch>(

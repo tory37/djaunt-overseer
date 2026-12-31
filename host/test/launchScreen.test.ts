@@ -1,0 +1,64 @@
+import * as fs from "fs";
+import * as path from "path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { HostedSession } from "../src/protocol";
+import { PhoneRig } from "./phoneRig";
+import { waitUntil } from "./testTerminal";
+
+const LAUNCH_ID = "codex-launch-1";
+const STAND_IN_CLI = path.join(__dirname, "fixtures", "standInCli.js");
+const SILENT_PROGRAM = ["-e", "setInterval(() => {}, 1000)"];
+let rig: PhoneRig;
+
+// No phone is paired in these tests, because VS Code pairs a launch with its chat without one.
+beforeEach(async () => (rig = await PhoneRig.start()));
+afterEach(() => rig.stop());
+
+const start = (args: string[], sessionId = LAUNCH_ID, cli = "codex") =>
+  rig.ask({ type: "start", launch: { sessionId, cli, file: process.execPath, args, cwd: rig.project, env: {}, cols: 60, rows: 30 } });
+const codexArgs = (): string[] => [STAND_IN_CLI, "codex", rig.home, rig.cliLog, "plan the week"];
+
+async function launched(): Promise<HostedSession> {
+  const { sessions } = await rig.ask({ type: "list" });
+  return sessions![0];
+}
+
+describe("what the host tells about a launch's first screen", () => {
+  it.each(["", "  This folder has hooks"])("is when it asked whether to trust its folder%s", async (warning) => {
+    fs.writeFileSync(path.join(rig.project, ".untrusted"), warning);
+    await start(codexArgs());
+    await waitUntil(async () => (await launched()).trustAskedAtMs !== undefined, "the question");
+    const { trustAskedAtMs, startedAtMs } = await launched();
+    expect(trustAskedAtMs).toBeGreaterThanOrEqual(startedAtMs);
+    await rig.ask({ type: "type", sessionId: LAUNCH_ID, data: "\r" });
+    await waitUntil(() => rig.notes().some(({ trust }) => trust === "yes"), "the answer");
+    const answered = await launched();
+    expect(answered.trustAskedAtMs).toBe(trustAskedAtMs);
+    expect(answered.answeredAtMs![0]).toBeGreaterThanOrEqual(trustAskedAtMs!);
+    expect(rig.logLines.join("\n")).not.toContain("Trust");
+  });
+
+  it("is that it could still ask, until it has drawn something and some seconds have passed", async () => {
+    await start(codexArgs());
+    expect((await launched()).isStarting).toBe(true);
+    await waitUntil(async () => (await launched()).isStarting === undefined, "the start to be over");
+    const { startedAtMs, trustAskedAtMs } = await launched();
+    expect(Date.now() - startedAtMs).toBeGreaterThanOrEqual(5_000);
+    expect(trustAskedAtMs).toBeUndefined();
+  });
+
+  it("stays open for a program that has drawn nothing yet", async () => {
+    await start(SILENT_PROGRAM);
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    expect((await launched()).isStarting).toBe(true);
+  });
+
+  it("is left out for another AI, and once the session has its chat's id", async () => {
+    await start(SILENT_PROGRAM, "agy-launch-1", "agy");
+    expect(await launched()).not.toHaveProperty("isStarting");
+    await rig.ask({ type: "end", sessionId: "agy-launch-1" });
+    await start(SILENT_PROGRAM);
+    await rig.ask({ type: "rename", sessionId: LAUNCH_ID, newSessionId: "chat" });
+    expect(await launched()).not.toHaveProperty("isStarting");
+  });
+});

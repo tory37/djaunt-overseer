@@ -202,6 +202,7 @@ export class PhoneService implements PhoneAccess {
       },
       isInFront: (session) => host.isInFront(session),
       hold: (session, content) => this.holdAsk(session, content),
+      inTurn: (session, work) => this.sessions.inTurn(session, work),
       log: options.log,
     });
     const transcripts = new TranscriptFiles(homes);
@@ -213,6 +214,7 @@ export class PhoneService implements PhoneAccess {
         const ai = isPhoneAi(hosted.cli) ? hosted.cli : "claude";
         return this.watch.statusOf(currentId) === "busy" || (await transcripts.find(ai, currentId)) !== undefined;
       },
+      mayHaveChat: (hosted) => this.watch.mayHaveChat(hosted),
       isAskingInTerminal: (hosted) => this.watch.isAsking(this.watch.currentIdOf(hosted)),
       isAnswerPending: (session) => this.asks.isWaiting(session),
       isInFront: (session) => host.isInFront(session),

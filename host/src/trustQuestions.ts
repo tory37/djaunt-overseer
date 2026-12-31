@@ -39,6 +39,13 @@ const CODEX_QUESTION: TrustQuestion = {
     "automatically, now and in later sessions. Deny ends this session.",
 };
 
+// Also a question that says more than the host has a card for. A small screen can cut off its first lines.
+const CODEX_QUESTION_START = "Trustthisfolder?Codexcanread";
+
+export function showsCodexTrustQuestion(screenText: string): boolean {
+  return withoutLayout(screenText).includes(CODEX_QUESTION_START);
+}
+
 function questionOf(cli: string | undefined): TrustQuestion | undefined {
   if (cli === undefined) {
     return CLAUDE_QUESTION;
@@ -56,6 +63,8 @@ export interface TrustQuestionsOptions {
   hasStarted: (hosted: HostedSession) => boolean;
   isInFront: (session: HostSession) => boolean;
   hold: (session: HostSession, content: AskContent) => HeldAsk | undefined;
+  // Runs once nothing else types into the session.
+  inTurn: <Result>(session: HostSession, work: () => Promise<Result>) => Promise<Result>;
   log: (message: string) => void;
 }
 
@@ -136,7 +145,8 @@ export class TrustQuestions {
     if (held !== undefined) {
       this.askedSessions.add(session);
       this.held.set(session, held);
-      void this.applyAnswer(session, held, () => chooseYes(session, folder, cli, question.keyToYes)).catch((error: Error) => this.options.log(`the trust question failed: ${error.name}`));
+      const allow = () => this.options.inTurn(session, () => chooseYes(session, folder, cli, question.keyToYes));
+      void this.applyAnswer(session, held, allow).catch((error: Error) => this.options.log(`the trust question failed: ${error.name}`));
     }
   }
 

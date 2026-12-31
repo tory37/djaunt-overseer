@@ -24,11 +24,22 @@ function writeCodexChat(startedAtMs: number): string {
   return id;
 }
 
-async function currentIdOf(launch: Pick<HostedSession, "startedAtMs" | "answeredAtMs">): Promise<string> {
-  const hosted = { sessionId: LAUNCH_ID, launchId: LAUNCH_ID, cli: "codex", cwd: FOLDER, pid: process.pid, clientPids: [], cols: 80, rows: 24, ...launch };
-  const watch = new LiveSessionWatch({ claude: path.join(home, ".claude"), codex: path.join(home, ".codex"), agy: path.join(home, ".agy") }, () => [hosted]);
+type LaunchFacts = Pick<HostedSession, "startedAtMs" | "answeredAtMs" | "trustAskedAtMs" | "isStarting">;
+
+async function watchOf(...launches: LaunchFacts[]): Promise<{ watch: LiveSessionWatch; hosted: HostedSession[] }> {
+  const program = { cli: "codex", cwd: FOLDER, pid: process.pid, clientPids: [], cols: 80, rows: 24 };
+  const hosted = launches.map((launch, index) => {
+    const launchId = `${LAUNCH_ID.slice(0, -1)}${index}`;
+    return { sessionId: launchId, launchId, ...program, ...launch };
+  });
+  const watch = new LiveSessionWatch({ claude: path.join(home, ".claude"), codex: path.join(home, ".codex"), agy: path.join(home, ".agy") }, () => hosted);
   await watch.check();
-  return watch.currentIdOf(hosted);
+  return { watch, hosted };
+}
+
+async function currentIdOf(launch: LaunchFacts): Promise<string> {
+  const { watch, hosted } = await watchOf(launch);
+  return watch.currentIdOf(hosted[0]);
 }
 
 describe("a hosted Codex launch and its chat", () => {
@@ -41,5 +52,21 @@ describe("a hosted Codex launch and its chat", () => {
   it("stay apart when the chat began while the launch still waited", async () => {
     writeCodexChat(Date.now() - 5_000);
     expect(await currentIdOf({ startedAtMs: Date.now() - 5 * MINUTE_MS, answeredAtMs: [] })).toBe(LAUNCH_ID);
+  });
+
+  it("stay apart when the chat began elsewhere while the launch asked about its folder", async () => {
+    const startedAtMs = Date.now() - 20_000;
+    writeCodexChat(startedAtMs + 5_000);
+    const { watch, hosted } = await watchOf({ startedAtMs, answeredAtMs: [], trustAskedAtMs: startedAtMs + 1_000 });
+    expect(watch.currentIdOf(hosted[0])).toBe(hosted[0].launchId);
+    expect(watch.mayHaveChat(hosted[0])).toBe(false);
+  });
+
+  it("may belong together while two launches could have started the one chat", async () => {
+    const startedAtMs = Date.now() - 20_000;
+    writeCodexChat(startedAtMs + 5_000);
+    const { watch, hosted } = await watchOf({ startedAtMs, answeredAtMs: [] }, { startedAtMs: startedAtMs + 3_000, answeredAtMs: [] });
+    expect(hosted.map((launch) => watch.currentIdOf(launch))).toEqual(hosted.map(({ launchId }) => launchId));
+    expect(hosted.map((launch) => watch.mayHaveChat(launch))).toEqual([true, true]);
   });
 });

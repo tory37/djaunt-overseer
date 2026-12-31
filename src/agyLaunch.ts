@@ -2,7 +2,7 @@ import * as path from "path";
 import { AGY_BINARY_NAME } from "./aiChoice";
 import { isAgyConversationId } from "./agyTranscript";
 import { quoteForShell } from "./claudeLaunch";
-import { CliLaunch, nextFolderWaitEndMs, PairableSession, pairLaunches, PairingWindow } from "./launchPairing";
+import { CliLaunch, mayHaveStartedOne, nextFolderWaitEndMs, PairableSession, pairLaunches, PairingWindow } from "./launchPairing";
 import { Environment } from "./loginShell";
 
 // The Windows installer puts agy under %LOCALAPPDATA% and may not add it to the PATH VS Code sees.
@@ -32,6 +32,10 @@ export function pairAgyLaunches<T extends CliLaunch, S extends PairableSession>(
   nowMs: number = Date.now(),
 ): { launch: T; session: S }[] {
   return pairLaunches(launches, agySessions, AGY_PAIRING_WINDOW, nowMs);
+}
+
+export function mayHaveStartedAgyChat(launch: CliLaunch, agySessions: PairableSession[]): boolean {
+  return mayHaveStartedOne(launch, agySessions, AGY_PAIRING_WINDOW);
 }
 
 export function nextAgyFolderWaitEndMs(launches: CliLaunch[], nowMs: number = Date.now()): number | undefined {

@@ -546,7 +546,8 @@ export class PhoneSessions {
     });
   }
 
-  private async inTurn<Result>(hostSession: HostSession, work: () => Promise<Result>): Promise<Result> {
+  // Work that waits for its own turn here would never end.
+  async inTurn<Result>(hostSession: HostSession, work: () => Promise<Result>): Promise<Result> {
     const earlier = this.typingBySession.get(hostSession) ?? Promise.resolve();
     const turn = earlier.catch(() => undefined).then(work);
     this.typingBySession.set(hostSession, turn);
