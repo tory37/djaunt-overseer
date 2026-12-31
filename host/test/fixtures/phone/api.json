@@ -44,7 +44,8 @@
           "ai": "codex",
           "folder": "C:\\Code\\app",
           "state": "idle",
-          "isHosted": true
+          "isHosted": true,
+          "needsScreen": true
         },
         {
           "sessionId": "0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e61",

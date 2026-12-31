@@ -123,6 +123,9 @@ export class PhoneRig {
   programs: OutsidePrograms = windowsPrograms;
   takeOverWaitLimitMs = 60_000;
   maxSentFileBytes: number | undefined;
+  screenStartLimitMs = 60_000;
+  screenRestMs = 60_000;
+  screenAskLimitMs = 60_000;
   private readonly outsideTerminals: pty.IPty[] = [];
   host!: SessionHost;
   phones!: PhoneService;
@@ -146,7 +149,7 @@ export class PhoneRig {
     return path.join(this.workDir, "sign-in.log");
   }
 
-  static async start(changes: Partial<Pick<PhoneRig, "maxSentFileBytes">> = {}): Promise<PhoneRig> {
+  static async start(changes: Partial<Pick<PhoneRig, "maxSentFileBytes" | "screenStartLimitMs" | "screenRestMs" | "screenAskLimitMs">> = {}): Promise<PhoneRig> {
     const rig = Object.assign(new PhoneRig(await freePort()), changes);
     rig.setTailscale({});
     await rig.startHost();
@@ -191,6 +194,9 @@ export class PhoneRig {
       },
       claudeSignInProgram: async () => ({ file: process.execPath, args: ["-e", SIGN_IN_STAND_IN, this.signInLog] }),
       finishedRestMs: 200,
+      screenStartLimitMs: this.screenStartLimitMs,
+      screenRestMs: this.screenRestMs,
+      screenAskLimitMs: this.screenAskLimitMs,
       askHoldLimitMs: this.askHoldLimitMs,
       askReminderMs: this.askReminderMs,
       phoneReturnMs: this.phoneReturnMs,

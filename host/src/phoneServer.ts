@@ -32,11 +32,12 @@ const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
 const APK_STALL_LIMIT_MS = 60_000;
 const UPLOAD_CONTENT_TYPE = "application/octet-stream";
 const UPLOAD_STALL_LIMIT_MS = 60_000;
-const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|model|stop|suspend|resume|remove|move|take-over|take-over\/cancel|file|files)$/;
+const SESSION_PATH = /^\/v1\/sessions\/([^/]+)\/(messages|prompt|model|stop|suspend|resume|remove|move|take-over|take-over\/cancel|file|files|screen|screen\/input)$/;
 const MAX_SENT_FILE_BYTES = 25 * 1024 * 1024;
 const SENT_FILE_STALL_LIMIT_MS = APK_STALL_LIMIT_MS;
 const FILE_MODIFIED_HEADER = "X-File-Modified-Ms";
 const GROUP_PATH = /^\/v1\/groups\/([^/]+)\/(rename|delete)$/;
+const TERMINAL_STAGES: readonly unknown[] = ["page", "size", "draw"];
 const ASK_PATH = /^\/v1\/sessions\/([^/]+)\/asks\/([\w-]+)\/answer$/;
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_BODY_BYTES = 512 * 1024;
@@ -84,6 +85,7 @@ export interface PhoneServerOptions {
   onLive: () => void;
   markSeen: (sessionId: string) => void;
   onPaired: () => void;
+  log: (message: string) => void;
   logFailure: (error: unknown) => void;
 }
 
@@ -391,6 +393,21 @@ export class PhoneServer {
           await sessions.prompt(sessionId, body.text, permit);
           return {};
         });
+      }
+      case "GET /v1/sessions/:id/screen":
+        return sessions.screen(this.sessionIdFrom(encodedId));
+      case "POST /v1/sessions/:id/screen/input": {
+        const sessionId = this.sessionIdFrom(encodedId);
+        const body = await readBody(request);
+        return this.ledger.once(phoneId, requestIdOf(body), () => sessions.typeOnScreen(sessionId, body, permit));
+      }
+      case "POST /v1/terminal-stall": {
+        const { stage } = await readBody(request);
+        if (!TERMINAL_STAGES.includes(stage)) {
+          throw new PhoneError("badRequest", "There is no such stage");
+        }
+        this.options.log(`the phone's terminal view stalled at: ${stage}`);
+        return {};
       }
       case "POST /v1/sessions/:id/stop":
         sessions.stopTurn(this.sessionIdFrom(encodedId));

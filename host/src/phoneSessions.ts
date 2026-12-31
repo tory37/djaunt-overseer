@@ -24,12 +24,14 @@ import { HostSession } from "./hostSession";
 import { LiveSessionWatch } from "./liveSessionWatch";
 import { switchModel } from "./modelMenu";
 import { PhoneAsks } from "./phoneAsks";
-import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, SessionList, StartOptions } from "./phoneProtocol";
+import { isPhoneAi, PhoneAi, PhoneError, PhoneSession, PhoneTakeOver, SessionList, ShownScreen, StartOptions } from "./phoneProtocol";
+import { readShownScreen, screenAfter, screenInputFrom } from "./phoneScreen";
 import { safeFileName } from "./phoneUploads";
 import { CompactionWatch, ContextReader, ModelReader } from "./sessionActivity";
 import { findProjectFolders, isLocalFolder, isLocalPath, ProjectFolders } from "./projectFolders";
 import { pause, typePrompt, Typing, withoutKeyPresses } from "./promptTyping";
 import { HostedSession, isSessionId, SnapshotGroup, SnapshotSession } from "./protocol";
+import { ScreenNeeds } from "./screenNeeds";
 import { SessionFiles } from "./sessionFiles";
 import { SessionHost } from "./sessionHost";
 import { SidebarGroups } from "./sidebarGroups";
@@ -53,6 +55,7 @@ export interface PhoneSessionsOptions {
   host: SessionHost;
   asks: PhoneAsks;
   watch: LiveSessionWatch;
+  screenNeeds: ScreenNeeds;
   contexts: ContextReader;
   models: ModelReader;
   compactions: CompactionWatch;
@@ -239,7 +242,32 @@ export class PhoneSessions {
     if (this.isAskingInTerminal(hostSession)) {
       return new PhoneError("notAtPrompt", "Claude is asking something in its terminal. Answer it there first.");
     }
-    return new PhoneError("notAtPrompt", "The session isn't waiting for a prompt. Open its terminal to see what it asks.");
+    return new PhoneError("notAtPrompt", "The session isn't waiting for a prompt. Look at its screen to see what it asks.");
+  }
+
+  screen(sessionId: string): Promise<ShownScreen> {
+    return readShownScreen(this.hostSessionOf(sessionId));
+  }
+
+  // The input answers the screen the phone saw, so it is typed only while that screen still shows.
+  async typeOnScreen(sessionId: string, body: Record<string, unknown>, permit: AbortSignal): Promise<ShownScreen> {
+    const { screenId, typed } = screenInputFrom(body);
+    const hostSession = this.hostSessionOf(sessionId);
+    return this.inTurn(hostSession, async () => {
+      const shown = await readShownScreen(hostSession);
+      permit.throwIfAborted();
+      if (this.options.asks.isWaiting(hostSession)) {
+        throw this.notAtPrompt(hostSession);
+      }
+      if (hostSession.isStopping) {
+        throw new PhoneError("notRunning", "The session is ending");
+      }
+      if (shown.screenId !== screenId) {
+        throw new PhoneError("screenChanged", "The screen has changed. Look at it again.");
+      }
+      hostSession.type(typed);
+      return screenAfter(hostSession, screenId);
+    });
   }
 
   async switchModel(sessionId: string, value: unknown, permit: AbortSignal): Promise<void> {
@@ -371,13 +399,19 @@ export class PhoneSessions {
       throw new PhoneError("cliNotInstalled", "That AI isn't installed on the computer");
     }
     const { sessionId, cliCommand } = await this.newLaunch(cli, name, firstPrompt, modelAlias);
+    const launchIn = async (startFolder: string): Promise<void> => {
+      await this.launch({ sessionId, ai: cli, name, folder: startFolder, cliCommand }, permit);
+      if (firstPrompt !== undefined) {
+        this.options.screenNeeds.expectChat(sessionId);
+      }
+    };
     if (offeredFolder !== undefined) {
-      await this.launch({ sessionId, ai: cli, name, folder: offeredFolder, cliCommand }, permit);
+      await launchIn(offeredFolder);
       return sessionId;
     }
     const madeFolder = await this.makeFolder(newFolder, permit);
     try {
-      await this.launch({ sessionId, ai: cli, name, folder: madeFolder, cliCommand }, permit);
+      await launchIn(madeFolder);
     } catch (error) {
       // Only an empty folder goes, so the same name works again.
       await fs.promises.rmdir(madeFolder).catch(() => undefined);
@@ -393,6 +427,7 @@ export class PhoneSessions {
     const takeOver = this.options.takeOverOf(sessionId, hosted !== undefined);
     const context = this.options.contexts.of(sessionId);
     const model = this.options.models.of(sessionId);
+    const hostSession = hosted === undefined ? undefined : this.options.host.sessionOf(hosted.sessionId);
     return {
       sessionId,
       ...(isLaunchIdKept ? { launchId: hosted.launchId } : {}),
@@ -404,7 +439,8 @@ export class PhoneSessions {
       folder: hosted?.cwd ?? saved?.folder ?? null,
       state: this.stateOf(sessionId, saved, hosted !== undefined),
       isHosted: hosted !== undefined,
-      ...(hosted !== undefined && this.options.asks.isWaiting(this.options.host.sessionOf(hosted.sessionId)) ? { needsAnswer: true } : {}),
+      ...(hostSession !== undefined && this.options.asks.isWaiting(hostSession) ? { needsAnswer: true } : {}),
+      ...(hostSession !== undefined && this.options.screenNeeds.isNeeded(hostSession) ? { needsScreen: true } : {}),
       ...(this.options.compactions.isCompacting(sessionId) ? { isCompacting: true } : {}),
       ...(context === undefined ? {} : { context }),
       ...(model === undefined ? {} : { model }),
