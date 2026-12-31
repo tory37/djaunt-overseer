@@ -129,6 +129,17 @@ describe("the file route", () => {
     expect([notesDownload.headers["content-type"], notesDownload.bytes.toString("utf8")]).toEqual(["text/markdown; charset=utf-8", "# notes"]);
   });
 
+  it.each(["voice note.mp3", "export.custom"])("downloads %s from an agent message without a preview", async (name) => {
+    const bytes = Buffer.from([0x49, 0x44, 0x33, 0x00, 0xff]);
+    const saved = writeFile(path.join(elsewhere, name), bytes);
+    rig.writeClaudeTranscript(sessionId, [assistantRecord([{ type: "text", text: "Saved `" + saved + "`" }])]);
+    expect((await readPage())[0]).toMatchObject({ files: [{ name, kind: "other", sizeBytes: bytes.length }] });
+    const download = await phone.getBytes(fileRoute(saved));
+    expect(download.status).toBe(200);
+    expect(download.headers["content-disposition"]).toBe("attachment");
+    expect(download.bytes.equals(bytes)).toBe(true);
+  });
+
   it("refuses what the phone may not read, and a file over the limit", async () => {
     const unnamed = writeFile(path.join(elsewhere, "other.png"));
     writeFile(path.join(elsewhere, "linked.txt"), "outside");
