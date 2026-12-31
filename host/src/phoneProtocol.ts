@@ -96,6 +96,7 @@ export class PhoneError extends Error {
 
 export interface PhoneSession {
   sessionId: string;
+  parentSessionId?: string;
   // A new Codex or Antigravity session has only its launch id until its first prompt.
   launchId?: string;
   title: string;

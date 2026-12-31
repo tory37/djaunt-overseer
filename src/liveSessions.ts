@@ -273,6 +273,7 @@ function sameLiveSessions(left: Map<string, LiveSession>, right: Map<string, Liv
       rightSession.isWaitingWithBackgroundShell !== leftSession.isWaitingWithBackgroundShell ||
       rightSession.hasBackgroundShell !== leftSession.hasBackgroundShell ||
       rightSession.pid !== leftSession.pid ||
+      rightSession.parentSessionId !== leftSession.parentSessionId ||
       rightSession.model !== leftSession.model ||
       rightSession.cwd !== leftSession.cwd ||
       rightSession.processCount !== leftSession.processCount) {

@@ -1,10 +1,13 @@
 package com.djaunt.overseer.mobile.ui
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
 import android.webkit.MimeTypeMap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,16 +61,18 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.djaunt.overseer.mobile.api.FileReference
 import com.djaunt.overseer.mobile.api.HostException
-import com.djaunt.overseer.mobile.api.HostFailure
 import com.djaunt.overseer.mobile.screens.FileContent
 import com.djaunt.overseer.mobile.screens.MAX_MARKDOWN_CHARS
 import com.djaunt.overseer.mobile.screens.SessionFilesScreenModel
 import com.djaunt.overseer.mobile.screens.TextLook
 import com.djaunt.overseer.mobile.screens.downloadedCopy
 import java.io.File
+import java.io.IOException
 import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val MAX_ZOOM = 8f
 private const val DOUBLE_TAP_ZOOM = 2.5f
@@ -82,27 +87,32 @@ internal fun FileViewer(model: SessionFilesScreenModel, back: () -> Unit, pair: 
     val content = state.content
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var shareFailure by remember(file) { mutableStateOf<HostFailure?>(null) }
+    var actionFailure by remember(file) { mutableStateOf<String?>(null) }
     val downloaded = content.downloadedCopy
-    val share: (() -> Unit)? = if (file != null && downloaded != null) {
+    fun fileAction(openAudio: Boolean): (() -> Unit)? = if (file != null && downloaded != null) {
         {
             scope.launch {
-                shareFailure = null
+                actionFailure = null
                 try {
-                    shareFile(context, model.shareableCopy(downloaded, file.name), file.name)
+                    sendFile(context, model.shareableCopy(downloaded, file.name), file.name, openAudio)
                 } catch (error: HostException) {
-                    shareFailure = error.failure
+                    actionFailure = error.failure.messageForUser()
+                } catch (_: ActivityNotFoundException) {
+                    actionFailure = "No app can open this file. Try Download."
+                } catch (_: SecurityException) {
+                    actionFailure = "This phone blocked access to the file."
                 }
             }
         }
     } else null
+    val share = fileAction(openAudio = false)
     Column {
         Header(file?.name ?: "File", back, sub = {
             file?.let { Text(folderOf(it.path), style = type.label, color = palette.muted, maxLines = 1, overflow = TextOverflow.StartEllipsis) }
         }) {
             if (share != null) Tool("share", "Share", share)
         }
-        shareFailure?.let { Text(it.messageForUser(), Modifier.padding(16.dp, 8.dp), color = palette.warn, style = type.label) }
+        actionFailure?.let { Text(it, Modifier.padding(16.dp, 8.dp), color = palette.warn, style = type.label) }
         Box(Modifier.weight(1f).fillMaxWidth().background(palette.bg)) {
             when (content) {
                 FileContent.Loading -> Text("Loading file…", Modifier.padding(16.dp), color = palette.muted)
@@ -112,7 +122,7 @@ internal fun FileViewer(model: SessionFilesScreenModel, back: () -> Unit, pair: 
                 is FileContent.Image -> ZoomableImage(content.localFile, file?.name.orEmpty())
                 is FileContent.Text -> if (content.look == TextLook.Markdown) MarkdownFile(content) else TextFile(content, file?.name.orEmpty())
                 is FileContent.Page -> if (file != null) HtmlFile(model, file, content, state.isPageTrusted) { TextFile(content.code, file.name) }
-                is FileContent.Other -> OtherFile(file, content.sizeBytes, share)
+                is FileContent.Other -> if (file != null) OtherFile(file, content, share, fileAction(openAudio = true))
             }
         }
     }
@@ -239,20 +249,66 @@ private fun TextFile(content: FileContent.Text, name: String) {
 }
 
 @Composable
-private fun OtherFile(file: FileReference?, sizeBytes: Long, share: (() -> Unit)?) {
+private fun OtherFile(file: FileReference, content: FileContent.Other, share: (() -> Unit)?, openAudio: (() -> Unit)?) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(16.dp)) {
-        Blank("blankFile", file?.name.orEmpty(), Formatter.formatShortFileSize(context, sizeBytes))
-        if (share != null) Action("Share", Modifier.fillMaxWidth(), primary = true, icon = "share", onClick = share)
+    val mimeType = mimeTypeOf(file.name)
+    val scope = rememberCoroutineScope()
+    var saving by remember(file) { mutableStateOf(false) }
+    var result by remember(file) { mutableStateOf<String?>(null) }
+    val download = rememberLauncherForActivityResult(remember(mimeType) { CreateDocument(mimeType) }) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            saving = true
+            try {
+                withContext(Dispatchers.IO) {
+                    content.localFile.inputStream().use { source ->
+                        val destination = context.contentResolver.openOutputStream(uri) ?: throw IOException()
+                        destination.use { source.copyTo(it) }
+                    }
+                }
+                result = "File saved."
+            } catch (_: IOException) {
+                result = "Couldn’t save the file. Check available space and try again."
+            } catch (_: SecurityException) {
+                result = "Choose a location you can write to."
+            } finally {
+                saving = false
+            }
+        }
     }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(16.dp)) {
+        Blank("blankFile", file.name, Formatter.formatShortFileSize(context, content.sizeBytes))
+        Action(if (saving) "Saving…" else "Download", Modifier.fillMaxWidth(), primary = true, enabled = !saving, icon = "download") {
+            result = null
+            try {
+                download.launch(file.name)
+            } catch (_: ActivityNotFoundException) {
+                result = "No file picker is available. Try Share."
+            }
+        }
+        result?.let { Text(it, style = type.label, color = palette.text) }
+        if (mimeType.startsWith("audio/") && openAudio != null) {
+            Action("Open in player", Modifier.fillMaxWidth(), icon = "play", onClick = openAudio)
+        }
+        if (share != null) Action("Share", Modifier.fillMaxWidth(), icon = "share", onClick = share)
+    }
+}
+
+private fun mimeTypeOf(name: String): String {
+    val extension = name.substringAfterLast('.', "").lowercase()
+    return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
 }
 
 internal fun folderOf(path: String): String = path.substring(0, maxOf(path.lastIndexOf('\\'), path.lastIndexOf('/'), 0))
 
-private fun shareFile(context: Context, shared: File, name: String) {
+private fun sendFile(context: Context, shared: File, name: String, openAudio: Boolean) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", shared)
-    val extension = name.substringAfterLast('.', "").lowercase()
-    val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+    val mimeType = mimeTypeOf(name)
+    if (openAudio) {
+        val play = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(play)
+        return
+    }
     val send = Intent(Intent.ACTION_SEND).setType(mimeType).putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = ClipData.newRawUri(name, uri)

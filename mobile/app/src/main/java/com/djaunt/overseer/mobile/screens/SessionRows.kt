@@ -24,6 +24,7 @@ data class SessionRow(
     val model: String? = null,
     val takeOver: PhoneTakeOver? = null,
     val groupId: String? = null,
+    val depth: Int = 0,
 ) {
     val isSuspended: Boolean
         get() = state == SessionState.Suspended
@@ -63,6 +64,7 @@ sealed interface SessionGroupKind {
 
     /** Started from a phone while VS Code was closed, so the sidebar hasn't placed them yet. */
     data object NotInSidebar : SessionGroupKind
+    data object Subagents : SessionGroupKind
 }
 
 data class SessionGroup(val kind: SessionGroupKind, val rows: List<SessionRow>, val isCollapsed: Boolean = false)
@@ -93,18 +95,41 @@ fun sessionGroupsOf(
     needsTerminal: Set<String> = emptySet(),
     groups: List<PhoneGroup> = emptyList(),
 ): List<SessionGroup> {
-    val (waiting, others) = sessions.partition {
-        it.needsAnswer || it.needsScreen || it.state == SessionState.Ready || it.sessionId in needsTerminal
+    val byId = sessions.associateBy { it.sessionId }
+    val children = sessions.filter { it.parentSessionId != null }.groupBy { it.parentSessionId }
+    val rowsByKind = linkedMapOf<SessionGroupKind, MutableList<SessionRow>>()
+    val seen = mutableSetOf<String>()
+
+    fun addFamily(root: PhoneSession) {
+        val pending = ArrayDeque<Pair<PhoneSession, Int>>()
+        pending.add(root to 0)
+        val family = mutableListOf<SessionRow>()
+        while (pending.isNotEmpty()) {
+            val (session, depth) = pending.removeLast()
+            if (!seen.add(session.sessionId)) continue
+            family.add(sessionRowOf(session).copy(depth = depth))
+            for (child in children[session.sessionId].orEmpty().asReversed()) pending.add(child to (depth + 1))
+        }
+        val kind = when {
+            family.any { it.isAsking || it.state == SessionState.Ready || it.id in needsTerminal } -> SessionGroupKind.NeedsYou
+            root.parentSessionId != null -> SessionGroupKind.Subagents
+            root.group != null -> SessionGroupKind.Sidebar(root.group, root.groupId)
+            else -> SessionGroupKind.NotInSidebar
+        }
+        rowsByKind.getOrPut(kind) { mutableListOf() }.addAll(family)
     }
-    val needsYou = waiting.map { SessionGroupKind.NeedsYou to it }
-    val placed = others.map { session ->
-        val kind = session.group?.let { SessionGroupKind.Sidebar(it, session.groupId) } ?: SessionGroupKind.NotInSidebar
-        kind to session
+
+    for (session in sessions) {
+        if (session.parentSessionId == null || session.parentSessionId !in byId) addFamily(session)
     }
-    val rowsByKind = (needsYou + placed).groupBy({ (kind) -> kind }, { (_, session) -> sessionRowOf(session) })
+    // A cycle has no root. Keep each of its sessions reachable once.
+    for (session in sessions) {
+        if (session.sessionId !in seen) addFamily(session)
+    }
     val sidebar = groups.map { SessionGroupKind.Sidebar(it.title, it.groupId) }.filter { it.groupId != null || it in rowsByKind }
     val needsYouFirst = listOf(SessionGroupKind.NeedsYou).filter { it in rowsByKind }
-    return (needsYouFirst + sidebar + rowsByKind.keys).distinct()
+    val remaining = rowsByKind.keys.sortedBy { it == SessionGroupKind.Subagents }
+    return (needsYouFirst + sidebar + remaining).distinct()
         .map { kind -> SessionGroup(kind, rowsByKind[kind].orEmpty(), kind in collapsed) }
 }
 

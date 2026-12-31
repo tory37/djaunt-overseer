@@ -19,6 +19,8 @@ export interface PinnedSession {
   meta: SessionMeta | undefined;
   label: string | undefined;
   analyzerTitle?: string;
+  parentSessionId?: string;
+  children?: PinnedSession[];
   isTitleLocked?: boolean;
   pending: PendingSession | undefined;
   terminal?: TerminalSession;
@@ -56,6 +58,7 @@ export interface GroupingInput {
   assignments: Record<string, GroupRef>;
   labels: Record<string, string>;
   analyzerTitles?: Record<string, string>;
+  parentSessionIds?: Map<string, string | undefined>;
   titleLocks?: string[];
   pendingSessions: Record<string, PendingSession>;
   terminalSessions?: Record<string, TerminalSession>;
@@ -81,6 +84,10 @@ export function buildGroups(input: GroupingInput): SessionGroup[] {
       terminal: input.terminalSessions?.[sessionId],
     };
     const groupRef = resolveGroupRef(input.assignments[sessionId], userGroupRefs);
+    const parentId = input.parentSessionIds?.get(sessionId);
+    if (parentId !== undefined && input.assignments[sessionId] === undefined) {
+      pinnedSession.parentSessionId = parentId;
+    }
     const groupSessions = sessionsByRef.get(groupRef) ?? [];
     groupSessions.push(pinnedSession);
     sessionsByRef.set(groupRef, groupSessions);
@@ -103,6 +110,50 @@ export function buildGroups(input: GroupingInput): SessionGroup[] {
       : [];
 
   return sortBySavedOrder([...userGroups, ...ungroupedGroups], input.groupOrder, (group) => group.ref);
+}
+
+export const SUBAGENTS_REF = "subagents";
+
+// Keep the flat membership for group commands and sync. Only the tree owns the child lists.
+export function nestSubagents(groups: SessionGroup[]): SessionGroup[] {
+  const rows = new Map<string, PinnedSession>();
+  for (const group of groups) {
+    for (const row of group.sessions) {
+      rows.set(row.sessionId, { ...row });
+    }
+  }
+  const orphans: PinnedSession[] = [];
+  const displayed: SessionGroup[] = [];
+  for (const group of groups) {
+    const roots: PinnedSession[] = [];
+    for (const { sessionId } of group.sessions) {
+      const row = rows.get(sessionId)!;
+      if (row.parentSessionId === undefined) {
+        roots.push(row);
+        continue;
+      }
+      const parent = rows.get(row.parentSessionId);
+      const seen = new Set([sessionId]);
+      let ancestor = parent;
+      while (ancestor !== undefined && !seen.has(ancestor.sessionId)) {
+        seen.add(ancestor.sessionId);
+        ancestor = ancestor.parentSessionId === undefined ? undefined : rows.get(ancestor.parentSessionId);
+      }
+      if (parent === undefined || ancestor !== undefined) {
+        delete row.parentSessionId;
+        orphans.push(row);
+      } else {
+        (parent.children ??= []).push(row);
+      }
+    }
+    if (roots.length > 0 || group.kind === "user") {
+      displayed.push({ ...group, sessions: roots });
+    }
+  }
+  if (orphans.length > 0) {
+    displayed.push({ ref: SUBAGENTS_REF, kind: "ungrouped", label: "Subagents", sessions: orphans });
+  }
+  return displayed;
 }
 
 // Only the Sessions view keeps empty user groups; the Terminals view lists the groups that hold a terminal.

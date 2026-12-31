@@ -51,6 +51,28 @@ beforeEach(async () => {
 afterEach(() => rig.stop());
 
 describe("the session list", () => {
+  it("keeps a subagent linked until the phone moves it to a named group", async () => {
+    const parentSessionId = randomUUID();
+    const child = randomUUID();
+    const groupId = randomUUID();
+    await rig.publish({
+      groups: [
+        { title: "Work", groupId, sessionIds: [parentSessionId] },
+        { title: "Ungrouped", groupId: null, sessionIds: [child] },
+      ],
+      sessions: [
+        { sessionId: parentSessionId, title: "Parent", state: "working", cli: "codex" },
+        { sessionId: child, parentSessionId, title: "Child", state: "working", cli: "codex" },
+      ],
+    });
+    expect(await sessionOnPhone(child)).toMatchObject({ sessionId: child, parentSessionId, groupId: null });
+    const move = await phone.post(`/v1/sessions/${child}/move`, { requestId: randomUUID(), groupId });
+    expect(move.body).toEqual({});
+    const moved = await sessionOnPhone(child);
+    expect(moved).toMatchObject({ sessionId: child, groupId });
+    expect(moved).not.toHaveProperty("parentSessionId");
+  });
+
   it("follows the sidebar's order and groups, and marks what runs outside the host as read-only", async () => {
     const [asleep, elsewhere, home] = [randomUUID(), randomUUID(), randomUUID()];
     rig.writeClaudeTranscript(elsewhere, [userRecord("from a terminal")]);

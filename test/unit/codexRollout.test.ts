@@ -147,6 +147,16 @@ describe("codexLiveSession", () => {
     expect(codexLiveSession(emptyRolloutSummary(), evidence({}))).toBeUndefined();
   });
 
+  it("carries a thread spawn parent into the live row", () => {
+    const meta = rolloutLine(0, "session_meta", {
+      id: SESSION_ID,
+      source: { subagent: { thread_spawn: { parent_thread_id: "parent" } } },
+    });
+    const started = rolloutLine(1, "event_msg", { type: "task_started" });
+    const summary = applyRolloutLines(emptyRolloutSummary(), [meta, started].join("\n"));
+    expect(codexLiveSession(summary, evidence({}))?.parentSessionId).toBe("parent");
+  });
+
   it("shows a subagent's rollout only while it runs a turn", () => {
     const subagentMeta = rolloutLine(0, "session_meta", {
       id: SESSION_ID,

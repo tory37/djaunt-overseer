@@ -34,6 +34,7 @@ export function sidebarSnapshot(groups: SessionGroup[], sources: SnapshotSources
         const folder = meta?.resumeCwd ?? meta?.startCwd ?? pending?.cwd;
         return {
           sessionId,
+          ...(pinned.parentSessionId === undefined ? {} : { parentSessionId: pinned.parentSessionId }),
           title: pinnedSessionTitle(pinned),
           state: stateOf(sessionId),
           cli: sources.cliName(sessionId),

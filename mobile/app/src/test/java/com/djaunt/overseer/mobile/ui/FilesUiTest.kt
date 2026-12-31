@@ -1,10 +1,14 @@
 package com.djaunt.overseer.mobile.ui
 
+import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.media.ExifInterface
+import android.net.Uri
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
@@ -14,7 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -36,12 +40,14 @@ import com.djaunt.overseer.mobile.screens.displayLinesOf
 import com.djaunt.overseer.mobile.theme.OverseerTheme
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -50,7 +56,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class FilesUiTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     @get:Rule
     val folder = TemporaryFolder()
@@ -183,11 +189,33 @@ class FilesUiTest {
     }
 
     @Test
-    fun anotherKindOfFileShowsItsNameSizeAndShare() {
+    fun anotherKindOfFileShowsItsNameSizeDownloadAndShare() {
         showViewer(SampleData.viewerOther)
         compose.onAllNodesWithTag("file-text").fetchSemanticsNodes().let { assertEquals(0, it.size) }
         compose.onNodeWithText("8.9 MB", substring = true).assertIsDisplayed()
         compose.onNode(hasText("Share") and hasClickAction()).assertIsDisplayed()
+        compose.onNode(hasText("Download") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithText("Open in player").assertDoesNotExist()
+    }
+
+    @Test
+    fun audioOffersAPlayerAndDownloadsTheOriginalBytesWithTheOriginalName() {
+        val source = folder.newFile("cached").apply { writeBytes(byteArrayOf(0, 1, -1, 42)) }
+        val destination = folder.newFile("saved.mp3")
+        val audio = SampleData.fileOther.copy(name = "Take 2.MP3", sizeBytes = source.length())
+        showViewer(FileViewerState(audio, FileContent.Other(source, source.length())))
+        compose.onNode(hasText("Open in player") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithText("Download").performClick()
+        compose.runOnIdle {
+            val activity = shadowOf(compose.activity)
+            val request = activity.nextStartedActivityForResult.intent
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, request.action)
+            assertEquals(audio.name, request.getStringExtra(Intent.EXTRA_TITLE))
+            assertEquals("audio/mpeg", request.type)
+            activity.receiveResult(request, Activity.RESULT_OK, Intent().setData(Uri.fromFile(destination)))
+        }
+        compose.waitUntil(5_000) { destination.length() == source.length() }
+        assertArrayEquals(source.readBytes(), destination.readBytes())
     }
 
     @Test
