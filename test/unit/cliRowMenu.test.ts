@@ -155,6 +155,20 @@ describe("menu actions on a Codex row", () => {
     expect(fake.commands.map(({ command }) => command)).toContain("git.openRepository");
   });
 
+  it("says that it can't tell, and ends nothing, when a running launch may show the chat", async () => {
+    startNewCodexSession(folder, undefined, undefined, { appendLine: () => undefined } as never);
+    const hexTime = (Date.now() + 22 * 60_000).toString(16).padStart(12, "0");
+    const lateId = `${hexTime.slice(0, 8)}-${hexTime.slice(8)}-7a1b-8a1b-0a1b2c3d4e5f`;
+    live = new Map([[lateId, codexSession({ sessionId: lateId })]]);
+    for (const command of ["killSession", "suspendSession"]) {
+      fake.shown = [];
+      await run(command, lateId);
+      expect(fake.shown).toEqual([expect.stringContaining("can't tell which of its terminals")]);
+    }
+    expect(window.terminals).toHaveLength(1);
+    expect(registry.hiddenCliSessionIds()).toEqual([]);
+  });
+
   it("asks before it starts a second program when a running launch may already show the chat", async () => {
     startNewCodexSession(folder, undefined, undefined, { appendLine: () => undefined } as never);
     const hexTime = (Date.now() + 22 * 60_000).toString(16).padStart(12, "0");

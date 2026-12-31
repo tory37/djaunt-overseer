@@ -352,6 +352,18 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     return isEnded;
   };
 
+  // Returns whether Overseer may run the session in a terminal that it could not tie to it.
+  const tellIfUntied = (pinned: PinnedSession): boolean => {
+    const cliSession = cliSessionOf(pinned.sessionId);
+    const mayRunHere = cliSession !== undefined && unpairedLaunchesThatMayRun(cliSession).length > 0;
+    if (mayRunHere) {
+      void vscode.window.showInformationMessage(
+        `Overseer can't tell which of its terminals runs "${pinnedSessionTitle(pinned)}", or whether one does. If you see it in one, end it there.`,
+      );
+    }
+    return mayRunHere;
+  };
+
   const openCliSession = async (sessionId: string, pinned: PinnedSession | undefined): Promise<void> => {
     await adoptCliSessions();
     const title = pinned === undefined ? shownTitle(sessionId).text : pinnedSessionTitle(pinned);
@@ -658,9 +670,10 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
         const sessionId = sessionNode.pinned.sessionId;
         const title = pinnedSessionTitle(sessionNode.pinned);
         if (cliSessionOf(sessionId) !== undefined) {
+          await adoptCliSessions();
           if (await endCliRow(sessionNode.pinned)) {
             await registry.hideCliSession(sessionId);
-          } else if (!isSessionRunningHere(sessionId)) {
+          } else if (!isSessionRunningHere(sessionId) && !tellIfUntied(sessionNode.pinned)) {
             void vscode.window.showInformationMessage(`Overseer doesn't run "${title}", so end it where it runs.`);
           }
           continue;
@@ -884,7 +897,12 @@ export function registerCommands(dependencies: CommandDependencies): vscode.Disp
     }),
     vscode.commands.registerCommand("overseer.suspendSession", async (clicked?: TreeNode | string) => {
       const sessions = targetSessions(clicked);
-      const otherCliSessions = runningSessionsHere(sessions).filter(({ sessionId }) => cliSessionOf(sessionId) !== undefined);
+      const cliSessions = sessions.filter(({ sessionId }) => cliSessionOf(sessionId) !== undefined);
+      if (cliSessions.length > 0) {
+        await adoptCliSessions();
+      }
+      const otherCliSessions = runningSessionsHere(cliSessions);
+      cliSessions.filter((pinned) => !otherCliSessions.includes(pinned)).forEach(tellIfUntied);
       await suspendSessionsAfterAsking(sessions, otherCliSessions);
     }),
     vscode.commands.registerCommand("overseer.compactSession", (clicked?: TreeNode | string) =>
