@@ -5,7 +5,7 @@ import { BackgroundTask } from "./backgroundWork";
 import { backgroundWorkDescription, backgroundWorkTooltipLines, isRunningInBackground } from "./backgroundWorkText";
 import { buildSectionGroups, PinnedSession, pinnedSessionTitle, SessionGroup, SessionSection } from "./grouping";
 import { SessionMeta } from "./indexer";
-import { cliRowTitles, isNonClaudeSession, sessionContextValue, sessionRowText, withCliRows } from "./cliSessions";
+import { cliRowTitles, cliSessionOfRow, isNonClaudeSession, restingCliSession, sessionContextValue, sessionRowText, withCliRows } from "./cliSessions";
 import { LiveSession, turnStatus } from "./liveParse";
 import { LiveSessionMonitor } from "./liveSessions";
 import { groupIconColorId } from "./groupIcons";
@@ -96,6 +96,7 @@ export class SessionTreeProvider
     return sessionTreeItem(
       node.pinned,
       this.liveMonitor.get(sessionId),
+      cliSessionOfRow(sessionId, this.liveMonitor.get(sessionId), this.registry.pinnedCliSessions()),
       this.compactMonitor.isCompacting(sessionId),
       status,
       portrait,
@@ -221,14 +222,18 @@ export class SessionTreeProvider
       this.sessionIndex.currentSessions.map((meta) => [meta.sessionId, meta]),
     );
     const cliSessions = this.liveMonitor.all().filter(isNonClaudeSession);
-    const pinnedSessionIds = withCliRows(this.registry.pinnedSessionIdsInActiveWorkspace(), cliSessions);
+    const pinnedCliSessions = Object.entries(this.registry.pinnedCliSessions()).map(([sessionId, pinned]) => restingCliSession(sessionId, pinned));
+    const pinnedSessionIds = withCliRows(this.registry.pinnedSessionIdsInActiveWorkspace(), cliSessions, [
+      ...this.registry.pinnedSessionIds(),
+      ...this.registry.hiddenCliSessionIds(),
+    ]);
     return buildSectionGroups(
       {
         pinnedSessionIds,
         sessionsById,
         userGroups: this.registry.userGroupsInActiveWorkspace(),
         assignments: this.registry.assignments(),
-        labels: { ...cliRowTitles(cliSessions), ...this.registry.labels() },
+        labels: { ...cliRowTitles([...pinnedCliSessions, ...cliSessions]), ...this.registry.labels() },
         analyzerTitles: this.analyzerTitles(),
         titleLocks: this.registry.titleLocks(),
         pendingSessions: this.registry.pendingSessions(),
@@ -297,6 +302,7 @@ function sessionStateIcon(state: SessionIconState, hasSpinner: boolean): vscode.
 function sessionTreeItem(
   pinned: PinnedSession,
   liveSession: LiveSession | undefined,
+  cliSession: LiveSession | undefined,
   isCompacting: boolean,
   status: MarkedStatus | undefined,
   portrait: PortraitIcon | undefined,
@@ -323,11 +329,16 @@ function sessionTreeItem(
   const copiesText = copyCount > 1 ? `${copyCount} copies running` : "";
   const backgroundText = backgroundWorkDescription(backgroundTasks, hasBackgroundShell, nowMs);
   const readyText = isShownReady ? READY_DESCRIPTION : "";
-  const { description, aiTooltip } = sessionRowText(liveSession, [readyText, backgroundText, copiesText, sessionDescription(pinned)]);
+  const { description, aiTooltip } = sessionRowText(cliSession ?? liveSession, [
+    readyText,
+    backgroundText,
+    copiesText,
+    sessionDescription(pinned, cliSession !== undefined),
+  ]);
   treeItem.description = description;
   treeItem.tooltip = sessionTooltip(pinned, sessionIconSpec(iconState).label, status, backgroundLines, aiTooltip);
   treeItem.iconPath = stateIcon(copyCount > 1 ? "duplicate" : iconState);
-  treeItem.contextValue = sessionContextValue(state, pinned.isTitleLocked === true, liveSession?.kind);
+  treeItem.contextValue = sessionContextValue(state, pinned.isTitleLocked === true, (cliSession ?? liveSession)?.kind);
   treeItem.command = { command: "overseer.clickSession", title: "Open", arguments: [pinned.sessionId] };
   return treeItem;
 }
@@ -348,9 +359,9 @@ function terminalTreeItem(pinned: PinnedSession, terminalSession: TerminalSessio
 }
 
 // A ticket key typed into the name stays visible after the analyzer renames the row.
-function sessionDescription(pinned: PinnedSession): string {
+function sessionDescription(pinned: PinnedSession, isOtherCli: boolean): string {
   const hiddenTicketText = hiddenLabelTicketKeys(pinned.label, pinnedSessionTitle(pinned)).join(", ");
-  if (pinned.meta !== undefined) {
+  if (pinned.meta !== undefined || isOtherCli) {
     return hiddenTicketText;
   }
   const placeText = pinned.pending ? `${path.basename(pinned.pending.cwd)} · new` : "not found in index";

@@ -16,8 +16,8 @@ import { AGY_BINARY_NAME, CLAUDE_BINARY_NAME, CODEX_BINARY_NAME } from "./aiChoi
 import { nextAgyFolderWaitEndMs, pairAgyLaunches, resumeAgyCommand } from "./agyLaunch";
 import { isAgySession } from "./agyTranscript";
 import { isNonClaudeSession } from "./cliSessions";
-import { NEW_CODEX_SESSION_COMMAND, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
-import { CliLaunch } from "./launchPairing";
+import { codexSessionStartMs, NEW_CODEX_SESSION_COMMAND, pairCodexLaunches, resumeCodexCommand } from "./codexLaunch";
+import { CliLaunch, launchesThatMayRun } from "./launchPairing";
 import { HostedSession } from "../host/src/protocol";
 import { HOST_DIR_ENV_VAR, hostDir } from "../host/src/hostEndpoint";
 import { askHost, endHostedSession, hostedSession, hostedSessions, refreshHostedSessions, renameHostedSession } from "./hostedSessions";
@@ -183,14 +183,27 @@ export function startNewAgySession(
 function unadoptedHostedLaunches(): PendingCliLaunch[] {
   return hostedSessions()
     .filter(({ sessionId }) => isCliLaunchId(sessionId) && !pendingCliLaunches.has(sessionId) && otherCliSessionIdOf(sessionId) === undefined)
-    .map(({ sessionId, cli, name, cwd, startedAtMs }) => ({
+    .map(({ sessionId, cli, name, cwd, startedAtMs, answeredAtMs }) => ({
       launchId: sessionId,
       cliName: cli ?? "",
       cwd,
       launchedAtMs: startedAtMs,
+      answeredAtMs,
       groupRef: undefined,
       sessionName: name,
     }));
+}
+
+function unpairedLaunches(cliName: string): PendingCliLaunch[] {
+  const windowLaunches = [...pendingCliLaunches.values()].map((launch) => ({ ...launch, answeredAtMs: hostedSession(launch.launchId)?.answeredAtMs }));
+  return [...windowLaunches, ...unadoptedHostedLaunches()].filter((launch) => launch.cliName === cliName);
+}
+
+// The launch ids of programs that may already run this session, though Overseer could not tie them to it for sure.
+export function unpairedLaunchesThatMayRun(liveSession: LiveSession): string[] {
+  const cliName = isCodexSession(liveSession) ? CODEX_BINARY_NAME : AGY_BINARY_NAME;
+  const startedAtMs = isCodexSession(liveSession) ? codexSessionStartMs(liveSession.sessionId) : liveSession.startedAtMs;
+  return launchesThatMayRun(unpairedLaunches(cliName), { ...liveSession, startedAtMs }).map(({ launchId }) => launchId);
 }
 
 export function adoptCliTerminals(liveSessions: LiveSession[]): AdoptedCliLaunch[] {
@@ -198,12 +211,10 @@ export function adoptCliTerminals(liveSessions: LiveSession[]): AdoptedCliLaunch
     pendingCliLaunches.delete(launchId);
   }
   const unclaimedSessions = liveSessions.filter((liveSession) => !isSessionRunningHere(liveSession.sessionId));
-  const launches = [...pendingCliLaunches.values(), ...unadoptedHostedLaunches()];
-  const launchesOf = (cliName: string) => launches.filter((launch) => launch.cliName === cliName);
-  const codexPairs = pairCodexLaunches(launchesOf(CODEX_BINARY_NAME), unclaimedSessions.filter(isCodexSession)).map(
+  const codexPairs = pairCodexLaunches(unpairedLaunches(CODEX_BINARY_NAME), unclaimedSessions.filter(isCodexSession)).map(
     ({ launch, codexSession }) => ({ launch, session: codexSession }),
   );
-  const agyPairs = pairAgyLaunches(launchesOf(AGY_BINARY_NAME), unclaimedSessions.filter(isAgySession));
+  const agyPairs = pairAgyLaunches(unpairedLaunches(AGY_BINARY_NAME), unclaimedSessions.filter(isAgySession));
   const adoptedSessionIdsByLaunchId: Record<string, string> = {};
   const adoptedLaunches: AdoptedCliLaunch[] = [];
   for (const { launch, session } of [...codexPairs, ...agyPairs]) {
@@ -340,6 +351,11 @@ export async function matchTerminalsToSessions(
   }
   summary.sessionSwitches.push(...(await followHostedSessions(sessionsInHost, claudeSessionIdByPid)));
   return summary;
+}
+
+// Gives the host the real ids of the launches this window has adopted, so opening such a session finds its program.
+export async function followAdoptedLaunches(): Promise<void> {
+  await followHostedSessions(hostedSessions(), new Map());
 }
 
 // The host must know a session by its current id, or it could not refuse a second process on that transcript.
@@ -582,6 +598,20 @@ export async function killSession(sessionId: string, title: string, killUnhosted
     endedTabs.forEach((tab) => tab.dispose());
   }
   return isKilled;
+}
+
+// Codex and Antigravity get no /exit, which only Claude is known to take. Returns false when the session may still be
+// running, as one that Overseer doesn't run, which is left alone.
+export async function endOtherCliSession(sessionId: string, title: string): Promise<boolean> {
+  await refreshHostedSessions();
+  await followAdoptedLaunches();
+  if (!isSessionRunningHere(sessionId)) {
+    return false;
+  }
+  return killSession(sessionId, title, async () => {
+    findSessionTerminal(sessionId)?.dispose();
+    return true;
+  });
 }
 
 async function endIfHosted(

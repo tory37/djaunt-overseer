@@ -6,7 +6,7 @@ import { LiveSessionMonitor } from "./liveSessions";
 import { Registry } from "./registry";
 import { SessionIndex } from "./sessionIndex";
 import { closeEditorTabs, confirmSaveDirtyTabs, reopenEditorTabs, snapshotEditorTabs } from "./editorTabs";
-import { busySessions, confirmStopBusySessions, runningClaudeSessions, suspendSessions } from "./suspend";
+import { busySessions, confirmStopBusySessions, runningSessionsHere, suspendSessions } from "./suspend";
 import { findSessionTerminal, isNonClaudeRow, isSessionRunningHere, openShellTerminal, resumeSession } from "./terminals";
 import { withoutNonClaudeSessions } from "./codexLaunch";
 import {
@@ -97,7 +97,7 @@ export function registerWorkspaceCommands(dependencies: WorkspaceDependencies): 
     }
     await liveMonitor.refresh();
     const currentSessions = pinnedSessions();
-    const runningSessions = withoutNonClaudeSessions(runningClaudeSessions(currentSessions), (sessionId) =>
+    const runningSessions = withoutNonClaudeSessions(runningSessionsHere(currentSessions), (sessionId) =>
       isNonClaudeRow(sessionId, liveMonitor.get(sessionId)),
     );
     const isConfirmed = await confirmStopBusySessions(

@@ -3,6 +3,7 @@ import { AGY_SESSION_KIND, isAgySession } from "./agyTranscript";
 import { SessionAi, sessionAiName } from "./aiChoice";
 import { CODEX_SESSION_KIND, isCodexSession } from "./codexRollout";
 import { LiveSession } from "./liveParse";
+import { PinnedCliSession } from "./registry";
 
 const CONTEXT_VALUE_PREFIXES: Record<string, string> = { [CODEX_SESSION_KIND]: "codexSession", [AGY_SESSION_KIND]: "agySession" };
 const CLAUDE_CONTEXT_VALUE_PREFIX = "session";
@@ -28,10 +29,41 @@ export function isNonClaudeSession(liveSession: LiveSession | undefined): boolea
   return isCodexSession(liveSession) || isAgySession(liveSession);
 }
 
-// Other AIs' sessions have no Claude transcript to pin from, so a live one is a row without being pinned.
-export function withCliRows(pinnedSessionIds: string[], cliSessions: LiveSession[]): string[] {
-  const pinnedIds = new Set(pinnedSessionIds);
-  const unpinnedCliIds = cliSessions.map((cliSession) => cliSession.sessionId).filter((sessionId) => !pinnedIds.has(sessionId));
+// Stands in for a pinned Codex or Antigravity session that is no longer live, so its row keeps its AI, title and folder.
+export function restingCliSession(sessionId: string, { kind, cwd, model }: PinnedCliSession): LiveSession {
+  return {
+    sessionId,
+    agentId: undefined,
+    pid: undefined,
+    kind,
+    status: "idle",
+    isWaitingWithBackgroundShell: false,
+    hasBackgroundShell: false,
+    name: undefined,
+    cwd,
+    processCount: 0,
+    model,
+  };
+}
+
+// Undefined for a row that is not a Codex or Antigravity session.
+export function cliSessionOfRow(
+  sessionId: string,
+  liveSession: LiveSession | undefined,
+  pinnedCliSessions: Record<string, PinnedCliSession>,
+): LiveSession | undefined {
+  if (liveSession !== undefined) {
+    return isNonClaudeSession(liveSession) ? liveSession : undefined;
+  }
+  const pinnedCliSession = pinnedCliSessions[sessionId];
+  return pinnedCliSession && restingCliSession(sessionId, pinnedCliSession);
+}
+
+// Other AIs' sessions have no Claude transcript to pin from, so a live one is a row without being pinned, unless the user
+// removed it or pinned it in another workspace.
+export function withCliRows(pinnedSessionIds: string[], cliSessions: LiveSession[], leftOutIds: string[] = []): string[] {
+  const skippedIds = new Set([...pinnedSessionIds, ...leftOutIds]);
+  const unpinnedCliIds = cliSessions.map((cliSession) => cliSession.sessionId).filter((sessionId) => !skippedIds.has(sessionId));
   return [...pinnedSessionIds, ...unpinnedCliIds];
 }
 

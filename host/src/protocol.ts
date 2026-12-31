@@ -25,6 +25,8 @@ export interface HostedSession extends TerminalSize {
   // The id it was started with, which a later rename leaves in the tabs that show it.
   launchId: string;
   startedAtMs: number;
+  // When its terminal got an answer, such as Enter. Only while it still has its launch id, to know which chat it starts.
+  answeredAtMs?: number[];
   cli?: string;
   name?: string;
   pid: number;

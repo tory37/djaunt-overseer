@@ -39,6 +39,18 @@ describe("Registry", () => {
     expect(await registry.pruneCliAssignments(["codex-live"], (sessionId) => sessionId === "codex-terminal")).toBe(false);
   });
 
+  it("keeps what a pinned Codex row needs once it is gone, and forgets it with the pin", async () => {
+    const registry = new Registry(memoryStore());
+    await registry.assign(["codex-1"], userGroupRef("g1"));
+    await registry.pinCliSession("codex-1", { kind: "codex", cwd: "/repo" });
+    await registry.pruneCliAssignments(["codex-1"], () => false);
+    await registry.pruneCliAssignments([], () => false);
+    expect(registry.assignments()).toEqual({ "codex-1": userGroupRef("g1") });
+    expect(registry.pinnedCliSessions()).toEqual({ "codex-1": { kind: "codex", cwd: "/repo" } });
+    await registry.unpin("codex-1");
+    expect(registry.pinnedCliSessions()).toEqual({});
+  });
+
   it("copies only ticket marks to a new session and keeps the target's own marks", async () => {
     const registry = new Registry(memoryStore());
     await registry.setLinkMark("old", ["ticket:PROJ-1", "pr:9"], "pinned");

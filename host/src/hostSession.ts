@@ -1,4 +1,5 @@
 import { ChildProcess, fork } from "child_process";
+import { isCliLaunchId } from "../../src/cliProgram";
 import { HostRefusal } from "./hostConnection";
 import { HostedSession, HostMessage, SessionLaunch, TerminalSize } from "./protocol";
 import { ScreenMirror, TerminalScreen } from "./screenMirror";
@@ -9,6 +10,9 @@ const CLIENT_BACKLOG_LIMIT_BYTES = 4 * 1024 * 1024;
 const PROGRAM_EXIT_WAIT_MS = 6_000;
 const PROGRAM_EXIT_POLL_MS = 50;
 const LOST_HELPER_EXIT_CODE = 1;
+const KEPT_ANSWER_TIMES = 50;
+// Enter, also as the kitty keyboard protocol sends it, or a digit that picks a menu row.
+const ANSWER_PATTERN = /\r|\x1b\[13(;1)?u|^\d$/;
 
 function isAlive(pid: number): boolean {
   try {
@@ -59,6 +63,7 @@ export class HostSession {
   // Who asked it to end, such as "a phone".
   endAskedBy: string | undefined;
   private readonly startedAtMs = Date.now();
+  private readonly answeredAtMs: number[] = [];
   private readonly earlierIds = new Set<string>();
   private sessionId: string;
   private markEnded: () => void = () => undefined;
@@ -117,6 +122,7 @@ export class HostSession {
       sessionId: this.sessionId,
       launchId: this.launch.sessionId,
       startedAtMs: this.startedAtMs,
+      ...(isCliLaunchId(this.sessionId) ? { answeredAtMs: [...this.answeredAtMs] } : {}),
       cli: this.launch.cli,
       name: this.launch.name,
       pid: this.programPid,
@@ -151,6 +157,7 @@ export class HostSession {
   }
 
   type(input: string): void {
+    this.noteAnswer(input);
     this.tellHelper({ type: "input", data: input });
   }
 
@@ -185,6 +192,7 @@ export class HostSession {
     if (typed !== "" && this.sizeOwner !== client) {
       this.giveSizeTo(client);
     }
+    this.noteAnswer(typed);
     const acceptedInput = this.sizeOwner === client ? input : typed;
     if (acceptedInput !== "") {
       this.tellHelper({ type: "input", data: acceptedInput });
@@ -203,6 +211,13 @@ export class HostSession {
   clientDrained(client: SessionClient): void {
     if (this.feeds.get(client)?.state === "lagging") {
       this.redraw(client);
+    }
+  }
+
+  private noteAnswer(input: string): void {
+    if (ANSWER_PATTERN.test(input)) {
+      this.answeredAtMs.push(Date.now());
+      this.answeredAtMs.splice(0, this.answeredAtMs.length - KEPT_ANSWER_TIMES);
     }
   }
 

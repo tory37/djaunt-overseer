@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { pairCodexLaunches } from "../../src/codexLaunch";
+import { launchesThatMayRun } from "../../src/launchPairing";
+
+const LAUNCHED_AT_MS = Date.parse("2026-12-18T14:00:00Z");
+const MINUTE_MS = 60_000;
+
+// A Codex id starts with the time its chat began.
+function chatAt(atMs: number, name = "0a1b2c3d4e5f") {
+  const hexTime = atMs.toString(16).padStart(12, "0");
+  return { sessionId: `${hexTime.slice(0, 8)}-${hexTime.slice(8)}-7a1b-8a1b-${name}`, cwd: "/repo" };
+}
+
+function launch(name: string, launchedAtMs: number, answeredAtMs?: number[]) {
+  return { name, cwd: "/repo", launchedAtMs, ...(answeredAtMs === undefined ? {} : { answeredAtMs }) };
+}
+
+function namesByChat(launches: ReturnType<typeof launch>[], chats: ReturnType<typeof chatAt>[]): Record<string, string> {
+  return Object.fromEntries(pairCodexLaunches(launches, chats).map((pair) => [pair.codexSession.sessionId, pair.launch.name]));
+}
+
+describe("pairing a hosted launch, whose answers are known", () => {
+  const trustedAtMs = LAUNCHED_AT_MS + 22 * MINUTE_MS;
+  const lateChat = chatAt(trustedAtMs + 2_000);
+
+  it("finds the chat of a launch that waited 22 minutes on a question", () => {
+    expect(namesByChat([launch("waited", LAUNCHED_AT_MS, [trustedAtMs])], [lateChat])).toEqual({ [lateChat.sessionId]: "waited" });
+  });
+
+  it("leaves a chat alone that began in the same folder while the launch still waited", () => {
+    const outsideChat = chatAt(LAUNCHED_AT_MS + 5 * MINUTE_MS);
+    expect(namesByChat([launch("waiting", LAUNCHED_AT_MS, [])], [outsideChat, lateChat])).toEqual({});
+    expect(namesByChat([launch("waited", LAUNCHED_AT_MS, [trustedAtMs])], [outsideChat, lateChat])).toEqual({ [lateChat.sessionId]: "waited" });
+  });
+
+  it("gives the chat to the launch that was answered, not to the older one that still waits", () => {
+    const launches = [launch("older", LAUNCHED_AT_MS, []), launch("newer", LAUNCHED_AT_MS + 5_000, [trustedAtMs])];
+    expect(namesByChat(launches, [lateChat])).toEqual({ [lateChat.sessionId]: "newer" });
+  });
+
+  it("gives two launches in one folder their own chats, a few seconds apart", () => {
+    const launches = [launch("first", LAUNCHED_AT_MS, []), launch("second", LAUNCHED_AT_MS + 3_000, [])];
+    const chats = [chatAt(LAUNCHED_AT_MS + 2_000), chatAt(LAUNCHED_AT_MS + 5_000)];
+    expect(namesByChat(launches, chats)).toEqual({ [chats[0].sessionId]: "first", [chats[1].sessionId]: "second" });
+  });
+
+  it("pairs nothing when two launches were answered together, or two chats began together", () => {
+    const answered = [launch("one", LAUNCHED_AT_MS, [trustedAtMs]), launch("two", LAUNCHED_AT_MS, [trustedAtMs + 1_000])];
+    expect(namesByChat(answered, [lateChat])).toEqual({});
+    expect(namesByChat([answered[0]], [lateChat, chatAt(trustedAtMs + 4_000, "1a1b2c3d4e5f")])).toEqual({});
+  });
+
+  it("pairs nothing when a launch with unknown answers could own the chat as well", () => {
+    const answeredAtMs = LAUNCHED_AT_MS + 2 * MINUTE_MS;
+    const launches = [launch("hosted", LAUNCHED_AT_MS, [answeredAtMs]), launch("plain tab", LAUNCHED_AT_MS + 1_000)];
+    expect(namesByChat(launches, [chatAt(answeredAtMs + 2_000)])).toEqual({});
+  });
+});
+
+describe("launchesThatMayRun", () => {
+  it("names the launches in the chat's folder that were there before it", () => {
+    const launches = [launch("before", LAUNCHED_AT_MS), launch("after", LAUNCHED_AT_MS + 10_000), { ...launch("elsewhere", LAUNCHED_AT_MS), cwd: "/other" }];
+    const names = (session: { cwd: string | undefined; startedAtMs?: number }) =>
+      launchesThatMayRun(launches, { sessionId: "x", ...session }).map(({ name }) => name);
+    expect(names({ cwd: "/repo", startedAtMs: LAUNCHED_AT_MS + 5_000 })).toEqual(["before"]);
+    expect(names({ cwd: "/repo/" })).toEqual(["before", "after"]);
+  });
+});

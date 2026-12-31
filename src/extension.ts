@@ -36,6 +36,7 @@ import { StatusConfig } from "./statusConfig";
 import {
   AdoptedCliLaunch,
   adoptCliTerminals,
+  followAdoptedLaunches,
   cliNameOfRow,
   isSessionRunningHere,
   matchTerminalsToSessions,
@@ -45,9 +46,9 @@ import {
   useCliAdoptionStore,
 } from "./terminals";
 import { defaultAgyHome } from "./agySessions";
-import { isNonClaudeSession } from "./cliSessions";
+import { cliSessionOfRow, isNonClaudeSession } from "./cliSessions";
 import { hostDir, usualHostDir } from "../host/src/hostEndpoint";
-import { onDidChangeHostedSessions } from "./hostedSessions";
+import { onDidChangeHostedSessions, refreshHostedSessions } from "./hostedSessions";
 import { addRowsForHostedSessions } from "./hostedSessionRows";
 import { sidebarSnapshot } from "./sidebarSnapshot";
 import { SnapshotPublisher } from "./snapshotPublisher";
@@ -252,10 +253,14 @@ export function activate(context: vscode.ExtensionContext): void {
     clearTimeout(cliAdoptionRetryTimer);
     const retryAtMs = nextCliAdoptionRetryMs();
     cliAdoptionRetryTimer =
-      retryAtMs === undefined ? undefined : setTimeout(adoptLiveCliSessions, retryAtMs - Date.now() + CLI_ADOPTION_RETRY_SLACK_MS);
+      retryAtMs === undefined ? undefined : setTimeout(() => void adoptLiveCliSessions(), retryAtMs - Date.now() + CLI_ADOPTION_RETRY_SLACK_MS);
   };
-  const adoptLiveCliSessions = (): void => {
-    void recordAdoptedCliSessions(adoptCliTerminals(liveMonitor.all())).then(pruneGoneCliAssignments);
+  // The host notes when a launch was answered without announcing it, so its list is read again first.
+  const adoptLiveCliSessions = async (): Promise<void> => {
+    await refreshHostedSessions();
+    await recordAdoptedCliSessions(adoptCliTerminals(liveMonitor.all()));
+    await followAdoptedLaunches();
+    await pruneGoneCliAssignments();
     scheduleCliAdoptionRetry();
   };
   const frontTabPublisher = new FrontTabPublisher((message) => log.appendLine(`[mobile] ${message}`));
@@ -266,7 +271,10 @@ export function activate(context: vscode.ExtensionContext): void {
         isBusy: (sessionId) => liveMonitor.get(sessionId)?.status === "busy",
         isReady: (sessionId) => registry.isReady(sessionId),
         statusName: (sessionId) => sessionStatusFor(registry, sessionId)?.name,
-        cliName: (sessionId) => cliNameOfRow(sessionId, liveMonitor.get(sessionId)),
+        cliName: (sessionId) => cliNameOfRow(
+          sessionId,
+          cliSessionOfRow(sessionId, liveMonitor.get(sessionId), registry.pinnedCliSessions()) ?? liveMonitor.get(sessionId),
+        ),
       }),
       recentFolders: recentFolders(
         (vscode.workspace.workspaceFolders ?? []).map(({ uri }) => uri.fsPath),
@@ -359,7 +367,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   const showHostedSessions = (): void => {
     void addRowsForHostedSessions(registry, context.globalState);
-    adoptLiveCliSessions();
+    void adoptLiveCliSessions();
     refreshTree();
     statusDecorations.refresh();
   };
@@ -562,7 +570,7 @@ export function activate(context: vscode.ExtensionContext): void {
     new ConversationPanels(context.extensionUri, commsMonitor, liveMonitor),
     ...registerConnectNotifications(commsMonitor, liveMonitor),
     liveMonitor.onDidChange(() => {
-      adoptLiveCliSessions();
+      void adoptLiveCliSessions();
       updateReadySessions();
       refreshTree();
       void adoptRevivedTerminals();
@@ -615,6 +623,7 @@ export function activate(context: vscode.ExtensionContext): void {
       sessionAnalyzer,
       sessionFocus,
       shownTitle: titleOf,
+      adoptCliSessions: adoptLiveCliSessions,
       log,
     }),
     ...registerWorkspaceCommands({ registry, sessionIndex, liveMonitor, pinnedSessions, log }),

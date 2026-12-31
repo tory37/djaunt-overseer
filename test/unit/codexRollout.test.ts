@@ -173,6 +173,7 @@ describe("codex rows", () => {
   it("adds unpinned codex sessions after the pinned ones, once", () => {
     expect(withCliRows(["claude-1"], [codexSession])).toEqual(["claude-1", SESSION_ID]);
     expect(withCliRows([SESSION_ID, "claude-1"], [codexSession])).toEqual([SESSION_ID, "claude-1"]);
+    expect(withCliRows(["claude-1"], [codexSession], [SESSION_ID])).toEqual(["claude-1"]);
   });
 
   it("titles an Antigravity row with its folder and model", () => {

@@ -142,7 +142,7 @@ export class LiveSessionWatch {
     const freeSessions = liveSessions.filter(({ sessionId }) => !takenIds.has(sessionId));
     const launches = hostedSessions
       .filter(({ sessionId, cli }) => cli === ai && isCliLaunchId(sessionId) && !this.sessionIdByLaunchId.has(sessionId))
-      .map(({ sessionId, cwd, startedAtMs }) => ({ launchId: sessionId, cwd, launchedAtMs: startedAtMs }));
+      .map(({ sessionId, cwd, startedAtMs, answeredAtMs }) => ({ launchId: sessionId, cwd, launchedAtMs: startedAtMs, answeredAtMs }));
     const pairs =
       ai === "codex"
         ? pairCodexLaunches(launches, freeSessions).map(({ launch, codexSession }) => ({ launch, sessionId: codexSession.sessionId }))

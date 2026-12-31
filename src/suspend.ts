@@ -3,8 +3,8 @@ import { PinnedSession, pinnedSessionTitle } from "./grouping";
 import { LiveSessionMonitor } from "./liveSessions";
 import { isSessionRunningHere, suspendSession } from "./terminals";
 
-// Terminal rows are plain shells, so only Claude rows running in a terminal here or in the host can be suspended.
-export function runningClaudeSessions(pinnedSessions: PinnedSession[]): PinnedSession[] {
+// Terminal rows are plain shells, so only AI rows running in a terminal here or in the host can be suspended.
+export function runningSessionsHere(pinnedSessions: PinnedSession[]): PinnedSession[] {
   return pinnedSessions.filter((pinned) => pinned.terminal === undefined && isSessionRunningHere(pinned.sessionId));
 }
 
@@ -22,7 +22,7 @@ export async function confirmStopBusySessions(
     return true;
   }
   const busyTitles = busyPinnedSessions.map(pinnedSessionTitle).join(", ");
-  const choice = await vscode.window.showWarningMessage(`Claude is mid-task in: ${busyTitles}.`, { modal: true, detail }, proceedChoice);
+  const choice = await vscode.window.showWarningMessage(`Still mid-task: ${busyTitles}.`, { modal: true, detail }, proceedChoice);
   return choice === proceedChoice;
 }
 
