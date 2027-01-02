@@ -127,6 +127,12 @@ class HtmlPageTest {
     }
 
     @Test
+    fun thePageGetsAHeightToFill() {
+        val page = client().open(ApplicationProvider.getApplicationContext())
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, page.layoutParams?.height)
+    }
+
+    @Test
     fun aFileIsFetchedOnceForAPageAndManyFilesArePaced() {
         val client = client()
         val style = relative("../../assets/style.css")
