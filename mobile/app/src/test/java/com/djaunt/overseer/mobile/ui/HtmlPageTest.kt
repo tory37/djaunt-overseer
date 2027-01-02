@@ -127,6 +127,17 @@ class HtmlPageTest {
     }
 
     @Test
+    fun thePageGetsAHeightToFill() {
+        val viewer = SampleSessionFiles(initialViewer = SampleData.viewerHtml)
+        lateinit var root: View
+        compose.setContent {
+            root = LocalView.current
+            PhoneTheme(OverseerTheme.Comic) { FileViewer(viewer, {}, {}, {}) }
+        }
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, compose.runOnIdle { webViewIn(root)!!.layoutParams.height })
+    }
+
+    @Test
     fun aFileIsFetchedOnceForAPageAndManyFilesArePaced() {
         val client = client()
         val style = relative("../../assets/style.css")

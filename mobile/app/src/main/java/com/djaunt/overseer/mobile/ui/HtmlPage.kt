@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -199,6 +200,8 @@ internal class HtmlPageClient(
 
     @SuppressLint("SetJavaScriptEnabled")
     fun open(context: Context) = WebView(context).apply {
+        // With wrapped content, the default, a web view can tell its page that the screen has no height.
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         // What a browser shows behind a page that sets no color.
         setBackgroundColor(Color.WHITE)
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
